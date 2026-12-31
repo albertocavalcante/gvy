@@ -46,4 +46,20 @@ class SemanticTypeFormatterTest {
         assertNull(SemanticTypeFormatter.formatToFqn(SemanticType.Union(setOf(explicitlyObject, string))))
         assertNull(SemanticTypeFormatter.formatToFqn(SemanticType.Union(setOf(unknown, string))))
     }
+
+    @Test
+    fun `format renders source-style names for all SemanticType variants`() {
+        val union = SemanticType.Union(setOf(string, SemanticType.Primitive(PrimitiveKind.INT)))
+        val nestedArray = SemanticType.Array(SemanticType.Array(SemanticType.Primitive(PrimitiveKind.INT)))
+
+        assertEquals("String", SemanticTypeFormatter.format(string))
+        assertEquals("int", SemanticTypeFormatter.format(SemanticType.Primitive(PrimitiveKind.INT)))
+        assertEquals("def", SemanticTypeFormatter.format(SemanticType.Dynamic()))
+        assertEquals("might be String", SemanticTypeFormatter.format(SemanticType.Dynamic("might be String")))
+        assertEquals("def", SemanticTypeFormatter.format(unknown))
+        assertEquals("String | int", SemanticTypeFormatter.format(union))
+        assertEquals("null", SemanticTypeFormatter.format(SemanticType.Null))
+        assertEquals("String[]", SemanticTypeFormatter.format(SemanticType.Array(string)))
+        assertEquals("int[][]", SemanticTypeFormatter.format(nestedArray))
+    }
 }

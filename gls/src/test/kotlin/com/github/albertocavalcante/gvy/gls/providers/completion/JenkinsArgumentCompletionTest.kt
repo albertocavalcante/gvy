@@ -72,7 +72,7 @@ class JenkinsArgumentCompletionTest {
             line = line,
             character = character,
             compilationService = compilationService,
-            semanticResolver = mockk(relaxed = true),
+            semantics = mockk(relaxed = true),
             content = code,
         )
     }

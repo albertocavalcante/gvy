@@ -7,14 +7,16 @@ import com.github.albertocavalcante.gvy.gls.services.ClasspathIndex
 import com.github.albertocavalcante.gvy.gls.services.ClasspathService
 import com.github.albertocavalcante.gvy.gls.services.GroovyGdkProvider
 import com.github.albertocavalcante.gvy.gls.services.IndexedClass
-import com.github.albertocavalcante.gvy.gls.types.SemanticTypeResolver
 import com.github.albertocavalcante.gvy.semantics.SemanticType
+import com.github.albertocavalcante.gvy.semantics.native.GroovySemantics
 import io.mockk.every
 import io.mockk.mockk
+import org.codehaus.groovy.ast.ModuleNode
 import org.codehaus.groovy.ast.expr.ArgumentListExpression
 import org.codehaus.groovy.ast.expr.ConstantExpression
 import org.codehaus.groovy.ast.expr.MethodCallExpression
 import org.codehaus.groovy.ast.expr.VariableExpression
+import org.codehaus.groovy.control.SourceUnit
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -71,7 +73,7 @@ class MethodCallMetadataInitialiserTest {
         val gdk = mockk<GroovyGdkProvider> {
             every { getQualifiedMethodsForType(any()) } returns emptyList()
         }
-        val semantic = mockk<SemanticTypeResolver> {
+        val semantic = mockk<GroovySemantics> {
             every { resolveType(any(), any()) } returns SemanticType.Known("fixture.Child")
         }
         val resolver = MethodCallMetadataResolver(classpath, gdk, semantic)
@@ -81,7 +83,8 @@ class MethodCallMetadataInitialiserTest {
             ArgumentListExpression(listOf(ConstantExpression("text"))),
         ).apply { isImplicitThis = false }
 
-        val metadata = assertNotNull(resolver.resolveMethodCall(call, null))
+        val module = ModuleNode(SourceUnit.create("Child.groovy", ""))
+        val metadata = assertNotNull(resolver.resolveMethodCall(call, module))
 
         assertEquals("fixture.Subject", metadata.declaringClass)
         assertEquals("void tagged(String arg)", metadata.signature)

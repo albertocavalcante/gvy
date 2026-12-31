@@ -5,7 +5,7 @@ package com.github.albertocavalcante.gvy.gls.providers
 
 import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
 import com.github.albertocavalcante.gvy.gls.services.DocumentProvider
-import com.github.albertocavalcante.gvy.gls.types.SemanticTypeResolver
+import com.github.albertocavalcante.gvy.semantics.native.GroovySemantics
 import kotlinx.coroutines.runBlocking
 import org.eclipse.lsp4j.Position
 import org.junit.jupiter.api.BeforeEach
@@ -14,22 +14,22 @@ import java.net.URI
 import kotlin.test.assertTrue
 
 /**
- * TDD tests for SignatureHelpProvider receiver type resolution using SemanticTypeResolver.
- * These tests ensure the migration from TypeInferencer to SemanticTypeResolver maintains correctness.
+ * TDD tests for SignatureHelpProvider receiver type resolution using GroovySemantics.
+ * These tests ensure the migration from TypeInferencer to GroovySemantics maintains correctness.
  */
 class SignatureHelpReceiverTypeTest {
 
     private lateinit var compilationService: GroovyCompilationService
     private lateinit var documentProvider: DocumentProvider
     private lateinit var signatureHelpProvider: SignatureHelpProvider
-    private lateinit var semanticResolver: SemanticTypeResolver
+    private lateinit var semantics: GroovySemantics
 
     @BeforeEach
     fun setup() {
         compilationService = GroovyCompilationService()
         documentProvider = DocumentProvider()
-        semanticResolver = SemanticTypeResolver(compilationService.classpathService.getTypeLookup())
-        signatureHelpProvider = SignatureHelpProvider(compilationService, documentProvider, semanticResolver)
+        semantics = GroovySemantics(compilationService.classpathService.getTypeLookup())
+        signatureHelpProvider = SignatureHelpProvider(compilationService, documentProvider, semantics)
     }
 
     @Test
@@ -99,7 +99,7 @@ class SignatureHelpReceiverTypeTest {
         val position = positionAfter(source, "items.add(")
         val result = signatureHelpProvider.provideSignatureHelp(uri.toString(), position)
 
-        // SemanticTypeResolver should infer ArrayList from the initializer
+        // GroovySemantics should infer ArrayList from the initializer
         assertTrue(result.signatures.isNotEmpty(), "Should infer ArrayList type and find add() signatures")
         val labels = result.signatures.map { it.label }
         assertTrue(

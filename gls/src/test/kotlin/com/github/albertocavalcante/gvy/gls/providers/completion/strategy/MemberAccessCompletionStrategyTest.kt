@@ -6,10 +6,10 @@ package com.github.albertocavalcante.gvy.gls.providers.completion.strategy
 import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
 import com.github.albertocavalcante.gvy.gls.providers.completion.CompletionContext
 import com.github.albertocavalcante.gvy.gls.providers.completion.CompletionProvider
-import com.github.albertocavalcante.gvy.gls.types.SemanticTypeResolver
 import com.github.albertocavalcante.gvy.semantics.QualifiedClassName
 import com.github.albertocavalcante.gvy.semantics.Receiver
 import com.github.albertocavalcante.gvy.semantics.native.ClasspathTypeLookup
+import com.github.albertocavalcante.gvy.semantics.native.GroovySemantics
 import com.github.albertocavalcante.gvy.semantics.native.SymbolCompletionContext
 import kotlinx.coroutines.test.runTest
 import org.assertj.core.api.Assertions.assertThat
@@ -26,19 +26,19 @@ class MemberAccessCompletionStrategyTest {
 
     private lateinit var compilationService: GroovyCompilationService
     private lateinit var strategy: MemberAccessCompletionStrategy
-    private lateinit var semanticResolver: SemanticTypeResolver
+    private lateinit var semantics: GroovySemantics
 
     /**
-     * Creates a SemanticTypeResolver using [ClasspathTypeLookup.NONE].
+     * Creates a GroovySemantics using [ClasspathTypeLookup.NONE].
      * Allows semantic analysis to use AST-based type inference without classpath lookups.
      */
-    private fun createRealSemanticResolver() = SemanticTypeResolver(ClasspathTypeLookup.NONE)
+    private fun createRealSemanticResolver() = GroovySemantics(ClasspathTypeLookup.NONE)
 
     @BeforeEach
     fun setUp() {
         compilationService = GroovyCompilationService()
         strategy = MemberAccessCompletionStrategy(compilationService, null)
-        semanticResolver = createRealSemanticResolver()
+        semantics = createRealSemanticResolver()
     }
 
     // ========================================================================
@@ -65,7 +65,7 @@ class MemberAccessCompletionStrategyTest {
             tokenIndex = result.tokenIndex,
             compilationService = compilationService,
             content = content,
-            semanticResolver = semanticResolver,
+            semantics = semantics,
             moduleNode = result.ast,
         )
 
@@ -111,7 +111,7 @@ class MemberAccessCompletionStrategyTest {
             tokenIndex = result.tokenIndex,
             compilationService = compilationService,
             content = content,
-            semanticResolver = semanticResolver,
+            semantics = semantics,
             moduleNode = result.ast,
         )
 
@@ -161,7 +161,7 @@ class MemberAccessCompletionStrategyTest {
             tokenIndex = result.tokenIndex,
             compilationService = compilationService,
             content = content,
-            semanticResolver = semanticResolver,
+            semantics = semantics,
             moduleNode = result.ast,
         )
 
@@ -211,7 +211,7 @@ class MemberAccessCompletionStrategyTest {
             tokenIndex = result.tokenIndex,
             compilationService = compilationService,
             content = content,
-            semanticResolver = semanticResolver,
+            semantics = semantics,
             moduleNode = result.ast,
         )
 
@@ -257,7 +257,7 @@ class MemberAccessCompletionStrategyTest {
             tokenIndex = result.tokenIndex,
             compilationService = compilationService,
             content = content,
-            semanticResolver = semanticResolver,
+            semantics = semantics,
             moduleNode = result.ast,
         )
 
@@ -302,7 +302,7 @@ class MemberAccessCompletionStrategyTest {
             tokenIndex = result.tokenIndex,
             compilationService = compilationService,
             content = content,
-            semanticResolver = semanticResolver,
+            semantics = semantics,
             moduleNode = result.ast,
         )
 
@@ -354,7 +354,7 @@ class MemberAccessCompletionStrategyTest {
             tokenIndex = result.tokenIndex,
             compilationService = compilationService,
             content = content,
-            semanticResolver = semanticResolver,
+            semantics = semantics,
             moduleNode = result.ast,
             workspaceSymbolIndex = null, // No workspace index
         )
@@ -397,7 +397,7 @@ class MemberAccessCompletionStrategyTest {
             tokenIndex = result.tokenIndex,
             compilationService = compilationService,
             content = content,
-            semanticResolver = semanticResolver,
+            semantics = semantics,
             moduleNode = result.ast,
         )
 
@@ -433,7 +433,7 @@ class MemberAccessCompletionStrategyTest {
             tokenIndex = result.tokenIndex,
             compilationService = compilationService,
             content = content,
-            semanticResolver = semanticResolver,
+            semantics = semantics,
             moduleNode = result.ast,
         )
 
@@ -468,7 +468,7 @@ class MemberAccessCompletionStrategyTest {
             tokenIndex = result.tokenIndex,
             compilationService = compilationService,
             content = content,
-            semanticResolver = semanticResolver,
+            semantics = semantics,
             moduleNode = result.ast,
         )
 
@@ -500,7 +500,7 @@ class MemberAccessCompletionStrategyTest {
             tokenIndex = result.tokenIndex,
             compilationService = compilationService,
             content = content,
-            semanticResolver = semanticResolver,
+            semantics = semantics,
             moduleNode = result.ast,
         )
 

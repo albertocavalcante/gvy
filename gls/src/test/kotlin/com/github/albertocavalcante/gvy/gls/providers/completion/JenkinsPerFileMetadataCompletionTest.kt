@@ -115,7 +115,7 @@ class JenkinsPerFileMetadataCompletionTest {
             line = line,
             character = character,
             compilationService = compilationService,
-            semanticResolver = mockk(relaxed = true),
+            semantics = mockk(relaxed = true),
             content = code,
         ).map { it.label }.toSet()
     }
@@ -141,7 +141,7 @@ class JenkinsPerFileMetadataCompletionTest {
             line = 1,
             character = code.lines()[1].length,
             compilationService = compilationService,
-            semanticResolver = mockk(relaxed = true),
+            semantics = mockk(relaxed = true),
             content = code,
         )
         val item = items.single { it.label == "env" }

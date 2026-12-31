@@ -8,8 +8,8 @@ import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
 import com.github.albertocavalcante.gvy.gls.config.InlayHintsConfiguration
 import com.github.albertocavalcante.gvy.gls.services.ClasspathService
 import com.github.albertocavalcante.gvy.gls.services.ReflectedMethod
-import com.github.albertocavalcante.gvy.gls.types.SemanticTypeResolver
 import com.github.albertocavalcante.gvy.semantics.native.ClasspathTypeLookup
+import com.github.albertocavalcante.gvy.semantics.native.GroovySemantics
 import com.github.albertocavalcante.nativeapi.ParseRequest
 import io.github.oshai.kotlinlogging.KotlinLogging
 import io.mockk.every
@@ -47,9 +47,9 @@ class InlayHintsObjectPrimitiveAndUtf16Test {
         try {
             val uri = URI.create("file:///test/ObjectDecl.groovy")
             assertTrue(service.compile(uri, code).isSuccess, "Compilation should succeed")
-            val resolver = SemanticTypeResolver(
+            val resolver = GroovySemantics(
                 service.classpathService.getTypeLookup(),
-                service.getWorkspaceSymbolIndex(),
+                workspaceMemberLookup = service.getWorkspaceSymbolIndex(),
             )
             val provider = InlayHintsProvider(
                 service,
@@ -98,7 +98,7 @@ class InlayHintsObjectPrimitiveAndUtf16Test {
             symbolTable = parseResult.symbolTable,
             workspaceSymbols = emptyList(),
             compilationService = compilationService,
-            semanticResolver = SemanticTypeResolver(ClasspathTypeLookup.jre()),
+            semantics = GroovySemantics(ClasspathTypeLookup.jre()),
             config = InlayHintsConfiguration(typeHints = false, parameterHints = true),
             logger = logger,
             sourceText = code,
@@ -136,7 +136,7 @@ class InlayHintsObjectPrimitiveAndUtf16Test {
             symbolTable = parseResult.symbolTable,
             workspaceSymbols = emptyList(),
             compilationService = compilationService,
-            semanticResolver = SemanticTypeResolver(ClasspathTypeLookup.jre()),
+            semantics = GroovySemantics(ClasspathTypeLookup.jre()),
             config = InlayHintsConfiguration(typeHints = true, parameterHints = true),
             logger = logger,
             sourceText = code,
@@ -172,9 +172,9 @@ class InlayHintsObjectPrimitiveAndUtf16Test {
             try {
                 val uri = URI.create("file:///test/TypeUtf16.groovy")
                 assertTrue(service.compile(uri, code).isSuccess, "Compilation should succeed")
-                val resolver = SemanticTypeResolver(
+                val resolver = GroovySemantics(
                     service.classpathService.getTypeLookup(),
-                    service.getWorkspaceSymbolIndex(),
+                    workspaceMemberLookup = service.getWorkspaceSymbolIndex(),
                 )
                 val provider = InlayHintsProvider(
                     service,
@@ -214,9 +214,9 @@ class InlayHintsObjectPrimitiveAndUtf16Test {
             try {
                 val uri = URI.create("file:///test/ParamUtf16.groovy")
                 assertTrue(service.compile(uri, code).isSuccess, "Compilation should succeed")
-                val resolver = SemanticTypeResolver(
+                val resolver = GroovySemantics(
                     service.classpathService.getTypeLookup(),
-                    service.getWorkspaceSymbolIndex(),
+                    workspaceMemberLookup = service.getWorkspaceSymbolIndex(),
                 )
                 val provider = InlayHintsProvider(
                     service,

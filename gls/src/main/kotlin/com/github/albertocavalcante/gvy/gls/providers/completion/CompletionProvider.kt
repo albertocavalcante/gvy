@@ -25,12 +25,12 @@ import com.github.albertocavalcante.gvy.gls.providers.completion.strategy.Jenkin
 import com.github.albertocavalcante.gvy.gls.providers.completion.strategy.MemberAccessCompletionStrategy
 import com.github.albertocavalcante.gvy.gls.providers.completion.strategy.SpockCompletionStrategy
 import com.github.albertocavalcante.gvy.gls.providers.jenkins.isDeclarativeNodeAgentPath
-import com.github.albertocavalcante.gvy.gls.types.SemanticTypeResolver
 import com.github.albertocavalcante.gvy.gls.utils.TextIndex
 import com.github.albertocavalcante.gvy.jenkins.completion.JenkinsContextDetector
 import com.github.albertocavalcante.gvy.jenkins.metadata.MergedJenkinsMetadata
 import com.github.albertocavalcante.gvy.jenkins.metadata.declarative.DeclarativePipelineSchema
 import com.github.albertocavalcante.gvy.semantics.Receiver
+import com.github.albertocavalcante.gvy.semantics.native.GroovySemantics
 import com.github.albertocavalcante.gvy.semantics.native.SymbolExtractor
 import com.github.albertocavalcante.gvy.source.Utf16Offset
 import com.github.albertocavalcante.nativeapi.ParseResult
@@ -64,7 +64,7 @@ data class CompletionContext(
     val tokenIndex: GroovyTokenIndex?,
     val compilationService: GroovyCompilationService,
     val content: String,
-    val semanticResolver: SemanticTypeResolver,
+    val semantics: GroovySemantics,
     val moduleNode: ModuleNode?,
     val workspaceSymbolIndex: WorkspaceSymbolIndex? = null,
     val reliableSource: Boolean = false,
@@ -107,7 +107,7 @@ object CompletionProvider {
         line: Int,
         character: Int,
         compilationService: GroovyCompilationService,
-        semanticResolver: SemanticTypeResolver,
+        semantics: GroovySemantics,
         content: String,
     ): List<CompletionItem> {
         val uriObj = URI.create(uri)
@@ -142,7 +142,7 @@ object CompletionProvider {
                                 tokenIndex = contentTokenIndex,
                                 compilationService = compilationService,
                                 content = content,
-                                semanticResolver = semanticResolver,
+                                semantics = semantics,
                                 moduleNode = ast,
                                 workspaceSymbolIndex = compilationService.getWorkspaceSymbolIndex(),
                                 reliableSource = result.isSuccessful && !result.outcome.isDegraded,
@@ -324,7 +324,7 @@ object CompletionProvider {
     }
 
     private suspend fun buildCompletionsList(ctx: CompletionContext): List<CompletionItem> {
-        ctx.moduleNode?.let { ctx.semanticResolver.semantics.inject(it) }
+        ctx.moduleNode?.let { ctx.semantics.inject(it) }
 
         // Extract symbol context
         val parserPosition = TextIndex(ctx.content).codePointPosition(Position(ctx.line, ctx.character))
@@ -332,7 +332,7 @@ object CompletionProvider {
             ctx.ast,
             parserPosition?.line ?: ctx.line,
             parserPosition?.character ?: ctx.character,
-            ctx.semanticResolver.semantics,
+            ctx.semantics,
         )
 
         // Get Jenkins capabilities and create mode resolver
@@ -371,7 +371,7 @@ object CompletionProvider {
             CompletionContextDetector.detectCompletionContext(
                 nodeAtCursor,
                 ctx.astModel,
-                ctx.semanticResolver,
+                ctx.semantics,
                 ctx.moduleNode,
             )?.takeUnless {
                 // A command or Jenkins block followed by the marker can parse as a property without a dot.

@@ -6,7 +6,7 @@ package com.github.albertocavalcante.gvy.gls.providers
 import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
 import com.github.albertocavalcante.gvy.gls.services.DocumentProvider
 import com.github.albertocavalcante.gvy.gls.services.GroovyGdkProvider
-import com.github.albertocavalcante.gvy.gls.types.SemanticTypeResolver
+import com.github.albertocavalcante.gvy.semantics.native.GroovySemantics
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.test.runTest
@@ -20,8 +20,8 @@ class SignatureHelpProviderTest {
 
     private val compilationService = GroovyCompilationService()
     private val documentProvider = DocumentProvider()
-    private val semanticResolver = SemanticTypeResolver(compilationService.classpathService.getTypeLookup())
-    private val signatureHelpProvider = SignatureHelpProvider(compilationService, documentProvider, semanticResolver)
+    private val semantics = GroovySemantics(compilationService.classpathService.getTypeLookup())
+    private val signatureHelpProvider = SignatureHelpProvider(compilationService, documentProvider, semantics)
 
     @Test
     fun `returns signatures for method call`(): Unit = runTest {
@@ -218,7 +218,7 @@ class SignatureHelpProviderTest {
         val compilation = compilationWithGdk(uri, gdk)
         repeat(10) { run ->
             every { gdk.getMethodsForType("java.io.File") } returns if (run % 2 == 0) methods else methods.reversed()
-            val provider = SignatureHelpProvider(compilation, documentProvider, semanticResolver)
+            val provider = SignatureHelpProvider(compilation, documentProvider, semantics)
             val result = provider.provideSignatureHelp(uri.toString(), position)
             assertEquals(expected, result.signatures.map { it.label }, "run $run")
             assertEquals(1, result.activeSignature, "run $run")
@@ -250,7 +250,7 @@ class SignatureHelpProviderTest {
         val gdk = mockk<GroovyGdkProvider> {
             every { getMethodsForType("java.io.File") } returns methods
         }
-        val provider = SignatureHelpProvider(compilationWithGdk(uri, gdk), documentProvider, semanticResolver)
+        val provider = SignatureHelpProvider(compilationWithGdk(uri, gdk), documentProvider, semantics)
         val result = provider.provideSignatureHelp(uri.toString(), position)
         assertEquals(expected, result.signatures.map { it.label })
         assertEquals(1, result.activeSignature)

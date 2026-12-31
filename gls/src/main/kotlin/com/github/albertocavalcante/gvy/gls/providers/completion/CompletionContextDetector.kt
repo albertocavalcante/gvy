@@ -6,12 +6,12 @@ package com.github.albertocavalcante.gvy.gls.providers.completion
 import com.github.albertocavalcante.groovyparser.ast.GroovyAstModel
 import com.github.albertocavalcante.groovyparser.tokens.GroovyTokenIndex
 import com.github.albertocavalcante.gvy.gls.providers.inferCallReceiver
-import com.github.albertocavalcante.gvy.gls.types.SemanticTypeResolver
 import com.github.albertocavalcante.gvy.gls.utils.TextIndex
 import com.github.albertocavalcante.gvy.gls.utils.rethrowIfCancellationOrError
 import com.github.albertocavalcante.gvy.gls.utils.skipSourceTrivia
 import com.github.albertocavalcante.gvy.semantics.Receiver
 import com.github.albertocavalcante.gvy.semantics.SemanticType
+import com.github.albertocavalcante.gvy.semantics.native.GroovySemantics
 import com.github.albertocavalcante.gvy.semantics.receiverOf
 import groovyjarjarantlr4.v4.runtime.CharStreams
 import groovyjarjarantlr4.v4.runtime.Token
@@ -95,7 +95,7 @@ internal object CompletionContextDetector {
     fun detectCompletionContext(
         nodeAtCursor: ASTNode?,
         astModel: GroovyAstModel,
-        semanticResolver: SemanticTypeResolver,
+        semantics: GroovySemantics,
         moduleNode: ModuleNode?,
     ): CompletionProvider.ContextType? {
         val node = nodeAtCursor ?: return null
@@ -108,7 +108,7 @@ internal object CompletionContextDetector {
             parent is PropertyExpression && parent.property === node -> parent
             else -> null
         }
-        if (access != null) return memberAccess(access, astModel, semanticResolver, moduleNode)
+        if (access != null) return memberAccess(access, astModel, semantics, moduleNode)
 
         return when (node) {
             is VariableExpression -> completionFromVariableExpression(node, parent)
@@ -196,11 +196,13 @@ private fun lastNonWhitespaceCodePointColumn(lineText: String, maxCodePointColum
 internal fun memberAccess(
     access: Expression,
     model: GroovyAstModel,
-    resolver: SemanticTypeResolver,
+    semantics: GroovySemantics,
     module: ModuleNode?,
 ): CompletionProvider.ContextType.MemberAccess? {
     fun infer(target: Expression): SemanticType = inferCallReceiver(target, access, model) { expression ->
-        runCatching { resolver.resolveType(expression, module) }.getOrElse { error ->
+        runCatching {
+            module?.let { semantics.resolveType(expression, it) } ?: SemanticType.Unknown("No module context available")
+        }.getOrElse { error ->
             rethrowIfCancellationOrError(error)
             SemanticType.Unknown("Completion receiver inference failed")
         }

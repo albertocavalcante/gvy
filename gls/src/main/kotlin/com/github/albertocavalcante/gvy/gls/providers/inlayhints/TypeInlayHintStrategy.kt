@@ -3,6 +3,8 @@
 
 package com.github.albertocavalcante.gvy.gls.providers.inlayhints
 
+import com.github.albertocavalcante.gvy.semantics.SemanticType
+import com.github.albertocavalcante.gvy.semantics.SemanticTypeFormatter
 import org.codehaus.groovy.ast.ASTNode
 import org.codehaus.groovy.ast.expr.DeclarationExpression
 import org.codehaus.groovy.ast.expr.VariableExpression
@@ -40,12 +42,14 @@ class TypeInlayHintStrategy : InlayHintStrategy {
         }
 
         val rightExpr = decl.rightExpression
-        val semanticType = runCatching { context.semanticResolver.resolveType(rightExpr, context.moduleNode) }
-            .getOrElse {
-                context.logger.debug(it) { "Failed to resolve type for ${varExpr.name}" }
-                return emptyList()
-            }
-        val inferredType = context.semanticResolver.formatSemanticType(semanticType)
+        val semanticType = runCatching {
+            context.moduleNode?.let { context.semantics.resolveType(rightExpr, it) }
+                ?: SemanticType.Unknown("No module context available")
+        }.getOrElse {
+            context.logger.debug(it) { "Failed to resolve type for ${varExpr.name}" }
+            return emptyList()
+        }
+        val inferredType = SemanticTypeFormatter.format(semanticType)
 
         if (InlayHintsTypes.isDynamicType(inferredType)) {
             // Don't show hints for Object/def (no useful information)

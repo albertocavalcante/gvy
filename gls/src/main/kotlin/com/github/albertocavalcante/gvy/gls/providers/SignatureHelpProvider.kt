@@ -15,9 +15,9 @@ import com.github.albertocavalcante.gvy.gls.services.DocumentProvider
 import com.github.albertocavalcante.gvy.gls.services.DocumentSnapshot
 import com.github.albertocavalcante.gvy.gls.services.GdkExtensionMethod
 import com.github.albertocavalcante.gvy.gls.services.ReflectedMethod
-import com.github.albertocavalcante.gvy.gls.types.SemanticTypeResolver
 import com.github.albertocavalcante.gvy.gls.utils.runSuspendCatching
 import com.github.albertocavalcante.gvy.semantics.Receiver
+import com.github.albertocavalcante.gvy.semantics.native.GroovySemantics
 import com.github.albertocavalcante.gvy.semantics.native.displayName
 import com.github.albertocavalcante.gvy.semantics.native.displayType
 import com.github.albertocavalcante.gvy.semantics.receiverOf
@@ -50,7 +50,7 @@ private val SYNTHETIC_PARAM_PATTERN = Regex("arg\\d+")
 class SignatureHelpProvider(
     private val compilationService: GroovyCompilationService,
     private val documentProvider: DocumentProvider,
-    private val semanticResolver: SemanticTypeResolver,
+    private val semantics: GroovySemantics,
 ) {
 
     private val logger = KotlinLogging.logger {}
@@ -245,7 +245,7 @@ class SignatureHelpProvider(
 
     internal fun receiverFor(call: MethodCallExpression, model: GroovyAstModel, module: ModuleNode): Receiver =
         receiverOf(call, model::getParent) { target ->
-            inferCallReceiver(target, call, model) { semanticResolver.resolveType(it, module) }
+            inferCallReceiver(target, call, model) { semantics.resolveType(it, module) }
         }
 
     private fun buildSignatureHelp(context: SignatureContext, position: GroovyPosition): SignatureHelp {

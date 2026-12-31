@@ -127,7 +127,7 @@ class ParameterInlayHintStrategy : InlayHintStrategy {
         val argumentTypes =
             InlayHintsCandidates.resolveArgumentTypes(
                 arguments.expressions,
-                context.semanticResolver,
+                context.semantics,
                 context.moduleNode,
             )
         val isStaticCall = receiver.isStatic
@@ -174,7 +174,7 @@ class ParameterInlayHintStrategy : InlayHintStrategy {
         val argumentTypes =
             InlayHintsCandidates.resolveArgumentTypes(
                 arguments.expressions,
-                context.semanticResolver,
+                context.semantics,
                 context.moduleNode,
             )
         val typeName = call.type.name

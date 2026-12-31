@@ -7,7 +7,7 @@ import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
 import com.github.albertocavalcante.gvy.gls.services.DocumentProvider
 import com.github.albertocavalcante.gvy.gls.services.GroovyTextDocumentService
 import com.github.albertocavalcante.gvy.gls.services.GroovyTextDocumentServiceOptions
-import com.github.albertocavalcante.gvy.gls.types.SemanticTypeResolver
+import com.github.albertocavalcante.gvy.semantics.native.GroovySemantics
 import com.github.albertocavalcante.gvy.source.DocumentVersion
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -33,7 +33,7 @@ import org.eclipse.lsp4j.CompletionContext as LspCompletionContext
 class ColdLocalCompletionTest {
     private val uri = URI.create("file:///CompletionDogfood.groovy")
     private val compilation = GroovyCompilationService()
-    private val resolver = SemanticTypeResolver(compilation.classpathService.getTypeLookup())
+    private val resolver = GroovySemantics(compilation.classpathService.getTypeLookup())
     private val documents = DocumentProvider()
     private val scope = CoroutineScope(Dispatchers.Unconfined + SupervisorJob())
     private val declarations = """
@@ -573,7 +573,7 @@ class ColdLocalCompletionTest {
             line = position.line,
             character = position.character,
             compilationService = compilation,
-            semanticResolver = resolver,
+            semantics = resolver,
             content = source,
         )
 

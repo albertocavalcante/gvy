@@ -4,7 +4,7 @@
 package com.github.albertocavalcante.gvy.gls.providers.completion
 
 import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
-import com.github.albertocavalcante.gvy.gls.types.SemanticTypeResolver
+import com.github.albertocavalcante.gvy.semantics.native.GroovySemantics
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
@@ -14,7 +14,7 @@ import kotlin.test.assertTrue
 /** A receiver declared as an interface from another file completes with that interface's members (#2646). */
 class InterfaceReceiverCompletionTest {
     private val compilation = GroovyCompilationService()
-    private val resolver = SemanticTypeResolver(compilation.classpathService.getTypeLookup())
+    private val resolver = GroovySemantics(compilation.classpathService.getTypeLookup())
     private val shapes = """
         package demo
         interface Named { String label() }
@@ -61,7 +61,7 @@ class InterfaceReceiverCompletionTest {
             line = caretLine.lastIndex,
             character = caretLine.last().length,
             compilationService = compilation,
-            semanticResolver = resolver,
+            semantics = resolver,
             content = "$upToCaret\n    }\n}\n",
         ).map { it.label }
     }

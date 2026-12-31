@@ -8,7 +8,7 @@ import com.github.albertocavalcante.gvy.gls.providers.hover.HoverContentGenerato
 import com.github.albertocavalcante.gvy.gls.providers.hover.HoverProvider
 import com.github.albertocavalcante.gvy.gls.providers.references.ReferenceProvider
 import com.github.albertocavalcante.gvy.gls.services.DocumentProvider
-import com.github.albertocavalcante.gvy.gls.types.SemanticTypeResolver
+import com.github.albertocavalcante.gvy.semantics.native.GroovySemantics
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import org.eclipse.lsp4j.Position
@@ -35,8 +35,8 @@ class StaticMethodNavigationTest {
         documentProvider = DocumentProvider()
         definitionProvider = DefinitionProvider(compilationService = compilationService)
         referenceProvider = ReferenceProvider(compilationService = compilationService)
-        val semanticResolver = SemanticTypeResolver(compilationService.classpathService.getTypeLookup())
-        hoverProvider = HoverProvider(compilationService, documentProvider, HoverContentGenerator(semanticResolver))
+        val semantics = GroovySemantics(compilationService.classpathService.getTypeLookup())
+        hoverProvider = HoverProvider(compilationService, documentProvider, HoverContentGenerator(semantics))
     }
 
     @AfterEach

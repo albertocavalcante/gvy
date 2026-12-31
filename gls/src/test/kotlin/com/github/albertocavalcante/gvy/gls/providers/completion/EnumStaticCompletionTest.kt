@@ -4,7 +4,7 @@
 package com.github.albertocavalcante.gvy.gls.providers.completion
 
 import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
-import com.github.albertocavalcante.gvy.gls.types.SemanticTypeResolver
+import com.github.albertocavalcante.gvy.semantics.native.GroovySemantics
 import kotlinx.coroutines.runBlocking
 import org.eclipse.lsp4j.CompletionItem
 import org.eclipse.lsp4j.CompletionItemKind
@@ -19,7 +19,7 @@ import kotlin.test.assertEquals
 /** An enum class offers the `values()` and `valueOf(String)` the compiler generates for it (#2646). */
 class EnumStaticCompletionTest {
     private val compilation = GroovyCompilationService()
-    private val resolver = SemanticTypeResolver(compilation.classpathService.getTypeLookup())
+    private val resolver = GroovySemantics(compilation.classpathService.getTypeLookup())
     private val color = "enum Color { RED, GREEN }"
 
     @TempDir
@@ -90,7 +90,7 @@ class EnumStaticCompletionTest {
             line = caretLine.lastIndex,
             character = caretLine.last().length,
             compilationService = compilation,
-            semanticResolver = resolver,
+            semantics = resolver,
             content = "$upToCaret\n    }\n}\n",
         ).sortedBy { it.label }
     }

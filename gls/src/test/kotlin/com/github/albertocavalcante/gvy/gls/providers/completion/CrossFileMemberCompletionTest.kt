@@ -6,9 +6,9 @@ package com.github.albertocavalcante.gvy.gls.providers.completion
 import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
 import com.github.albertocavalcante.gvy.gls.indexing.WorkspaceSymbolIndex
 import com.github.albertocavalcante.gvy.gls.services.DocumentProvider
-import com.github.albertocavalcante.gvy.gls.types.SemanticTypeResolver
 import com.github.albertocavalcante.gvy.semantics.db.GroovySemanticDB
 import com.github.albertocavalcante.gvy.semantics.native.ClasspathTypeLookup
+import com.github.albertocavalcante.gvy.semantics.native.GroovySemantics
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
@@ -30,7 +30,7 @@ class CrossFileMemberCompletionTest {
 
     private lateinit var compilationService: GroovyCompilationService
     private lateinit var documentProvider: DocumentProvider
-    private lateinit var semanticResolver: SemanticTypeResolver
+    private lateinit var semantics: GroovySemantics
     private lateinit var semanticDb: GroovySemanticDB
     private lateinit var workspaceSymbolIndex: WorkspaceSymbolIndex
     private lateinit var tempDir: java.nio.file.Path
@@ -39,7 +39,7 @@ class CrossFileMemberCompletionTest {
     fun setUp() {
         compilationService = GroovyCompilationService()
         documentProvider = DocumentProvider()
-        semanticResolver = SemanticTypeResolver(ClasspathTypeLookup.jre())
+        semantics = GroovySemantics(ClasspathTypeLookup.jre())
         semanticDb = GroovySemanticDB()
         workspaceSymbolIndex = WorkspaceSymbolIndex(semanticDb)
 
@@ -92,7 +92,7 @@ class CrossFileMemberCompletionTest {
                 3, // Line with "person."
                 7, // Character after the dot
                 compilationService,
-                semanticResolver,
+                semantics,
                 mainContent,
             )
 
@@ -151,7 +151,7 @@ class CrossFileMemberCompletionTest {
                 3, // Line with "calc."
                 5, // Character after the dot
                 compilationService,
-                semanticResolver,
+                semantics,
                 mainContent,
             )
 
@@ -212,7 +212,7 @@ class CrossFileMemberCompletionTest {
                 3, // Line with "config."
                 7, // Character after the dot
                 compilationService,
-                semanticResolver,
+                semantics,
                 mainContent,
             )
 
@@ -281,7 +281,7 @@ class CrossFileMemberCompletionTest {
                 3, // Line with "dog."
                 4, // Character after the dot
                 compilationService,
-                semanticResolver,
+                semantics,
                 mainContent,
             )
 
@@ -358,7 +358,7 @@ class CrossFileMemberCompletionTest {
                 3, // Line with "car."
                 4, // Character after the dot
                 compilationService,
-                semanticResolver,
+                semantics,
                 mainContent,
             )
 
@@ -421,7 +421,7 @@ class CrossFileMemberCompletionTest {
                 3, // Line with "person."
                 7, // Character after the dot
                 compilationService,
-                semanticResolver,
+                semantics,
                 mainContent,
             )
 

@@ -39,11 +39,11 @@ import com.github.albertocavalcante.gvy.gls.providers.typedefinition.TypeDefinit
 import com.github.albertocavalcante.gvy.gls.sources.SourceNavigationService
 import com.github.albertocavalcante.gvy.gls.sources.SourceNavigator
 import com.github.albertocavalcante.gvy.gls.telemetry.LspRequestMetrics
-import com.github.albertocavalcante.gvy.gls.types.SemanticTypeResolver
 import com.github.albertocavalcante.gvy.gls.utils.TextIndex
 import com.github.albertocavalcante.gvy.gls.utils.rethrowIfCancellationOrError
 import com.github.albertocavalcante.gvy.jenkins.JenkinsDefaultImports
 import com.github.albertocavalcante.gvy.jenkins.WorkspaceRoots
+import com.github.albertocavalcante.gvy.semantics.native.GroovySemantics
 import com.github.albertocavalcante.gvy.source.DocumentVersion
 import com.github.albertocavalcante.nativeapi.ParseMode
 import io.github.oshai.kotlinlogging.KotlinLogging
@@ -298,7 +298,7 @@ class GroovyTextDocumentService(
     // Type definition provider - created lazily
     private val typeDefinitionProvider by lazy {
         TypeDefinitionProvider(
-            semanticResolver = semanticTypeResolver,
+            semantics = semantics,
             contextProvider = { uri -> compilationService.createContextWithSource(uri) },
             compilationService = compilationService,
         )
@@ -308,7 +308,7 @@ class GroovyTextDocumentService(
         SignatureHelpProvider(
             compilationService = compilationService,
             documentProvider = documentProvider,
-            semanticResolver = semanticTypeResolver,
+            semantics = semantics,
         )
     }
 
@@ -344,15 +344,15 @@ class GroovyTextDocumentService(
         CallHierarchyProvider(compilationService)
     }
 
-    private val semanticTypeResolver by lazy {
-        SemanticTypeResolver(
+    private val semantics by lazy {
+        GroovySemantics(
             compilationService.classpathService.getTypeLookup(),
-            compilationService.getWorkspaceSymbolIndex(),
+            workspaceMemberLookup = compilationService.getWorkspaceSymbolIndex(),
         )
     }
 
     private val inlayHintsProvider by lazy {
-        InlayHintsProvider(compilationService, semanticTypeResolver)
+        InlayHintsProvider(compilationService, semantics)
     }
 
     private val semanticTokensHandler by lazy {
@@ -540,7 +540,7 @@ class GroovyTextDocumentService(
     override fun completion(params: CompletionParams): CompletableFuture<Either<List<CompletionItem>, CompletionList>> {
         val request = runCatching { CompletionRequest(params, documentProvider, compilationService) }
         return requestMetrics.future(coroutineScope, "textDocument/completion") {
-            val items = request.getOrThrow().items(semanticTypeResolver)
+            val items = request.getOrThrow().items(semantics)
             Either.forLeft(items.forClient(labelDetailsSupport, snippetSupport))
         }
     }

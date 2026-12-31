@@ -4,7 +4,7 @@
 package com.github.albertocavalcante.gvy.gls.providers.completion
 
 import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
-import com.github.albertocavalcante.gvy.gls.types.SemanticTypeResolver
+import com.github.albertocavalcante.gvy.semantics.native.GroovySemantics
 import kotlinx.coroutines.runBlocking
 import org.codehaus.groovy.ast.expr.ClassExpression
 import org.junit.jupiter.api.Test
@@ -45,7 +45,7 @@ class StaticReceiverSourcePrecedenceTest {
                 line = 1,
                 character = 4,
                 compilationService = compilation,
-                semanticResolver = SemanticTypeResolver(compilation.classpathService.getTypeLookup()),
+                semantics = GroovySemantics(compilation.classpathService.getTypeLookup()),
                 content = request,
             )
             val labels = items.map { it.label }

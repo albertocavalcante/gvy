@@ -5,7 +5,7 @@ package com.github.albertocavalcante.gvy.gls.providers
 
 import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
 import com.github.albertocavalcante.gvy.gls.services.DocumentProvider
-import com.github.albertocavalcante.gvy.gls.types.SemanticTypeResolver
+import com.github.albertocavalcante.gvy.semantics.native.GroovySemantics
 import kotlinx.coroutines.test.runTest
 import org.eclipse.lsp4j.ParameterInformation
 import org.eclipse.lsp4j.Position
@@ -22,7 +22,7 @@ class SignatureHelpActiveSignatureTest {
     private val provider = SignatureHelpProvider(
         compilation,
         documents,
-        SemanticTypeResolver(compilation.classpathService.getTypeLookup()),
+        GroovySemantics(compilation.classpathService.getTypeLookup()),
     )
     private val uri = URI.create("file:///ActiveSignature.groovy")
     private val source = """

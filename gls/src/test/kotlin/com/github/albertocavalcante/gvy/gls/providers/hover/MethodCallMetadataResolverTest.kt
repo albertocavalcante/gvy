@@ -8,17 +8,19 @@ import com.github.albertocavalcante.gvy.gls.services.GdkExtensionMethod
 import com.github.albertocavalcante.gvy.gls.services.GroovyGdkProvider
 import com.github.albertocavalcante.gvy.gls.services.QualifiedGdkMethod
 import com.github.albertocavalcante.gvy.gls.services.ReflectedMethod
-import com.github.albertocavalcante.gvy.gls.types.SemanticTypeResolver
 import com.github.albertocavalcante.gvy.semantics.SemanticType
+import com.github.albertocavalcante.gvy.semantics.native.GroovySemantics
 import io.mockk.every
 import io.mockk.mockk
 import org.codehaus.groovy.ast.ClassHelper
 import org.codehaus.groovy.ast.ClassNode
+import org.codehaus.groovy.ast.ModuleNode
 import org.codehaus.groovy.ast.expr.ArgumentListExpression
 import org.codehaus.groovy.ast.expr.ClassExpression
 import org.codehaus.groovy.ast.expr.ConstantExpression
 import org.codehaus.groovy.ast.expr.MethodCallExpression
 import org.codehaus.groovy.ast.expr.VariableExpression
+import org.codehaus.groovy.control.SourceUnit
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
@@ -38,7 +40,7 @@ class MethodCallMetadataResolverTest {
 
     private lateinit var classpathService: ClasspathService
     private lateinit var gdkProvider: GroovyGdkProvider
-    private lateinit var semanticResolver: SemanticTypeResolver
+    private lateinit var semantics: GroovySemantics
     private lateinit var resolver: MethodCallMetadataResolver
 
     @BeforeEach
@@ -60,8 +62,8 @@ class MethodCallMetadataResolverTest {
                 }
             }
         }
-        semanticResolver = mockk()
-        resolver = MethodCallMetadataResolver(classpathService, gdkProvider, semanticResolver)
+        semantics = mockk()
+        resolver = MethodCallMetadataResolver(classpathService, gdkProvider, semantics)
     }
 
     @Test
@@ -114,8 +116,9 @@ class MethodCallMetadataResolverTest {
         every { call.isImplicitThis } returns false
         every { call.arguments } returns args
 
-        // Mock semantic resolver to return String type
-        every { semanticResolver.resolveType(receiver, null) } returns SemanticType.Known("java.lang.String")
+        val module = ModuleNode(SourceUnit.create("Test.groovy", ""))
+        // Mock semantics to return String type
+        every { semantics.resolveType(receiver, module) } returns SemanticType.Known("java.lang.String")
 
         // Mock GDK provider to return a GDK method
         val gdkMethod = GdkExtensionMethod(
@@ -129,7 +132,7 @@ class MethodCallMetadataResolverTest {
         every { gdkProvider.getMethodsForType("java.lang.String") } returns listOf(gdkMethod)
         every { classpathService.getMethods(any()) } returns emptyList()
 
-        val result = resolver.resolveMethodCall(call, null)
+        val result = resolver.resolveMethodCall(call, module)
 
         assertNotNull(result)
         assertEquals("String takeAfter(String prefix)", result?.signature)
@@ -185,8 +188,9 @@ class MethodCallMetadataResolverTest {
         every { call.isImplicitThis } returns false
         every { call.arguments } returns args
 
-        // Mock semantic resolver
-        every { semanticResolver.resolveType(receiver, null) } returns SemanticType.Known("java.util.List")
+        val module = ModuleNode(SourceUnit.create("Test.groovy", ""))
+        // Mock semantics
+        every { semantics.resolveType(receiver, module) } returns SemanticType.Known("java.util.List")
 
         // Mock GDK provider with overloaded methods
         val addMethod1 = GdkExtensionMethod(
@@ -208,7 +212,7 @@ class MethodCallMetadataResolverTest {
         every { gdkProvider.getMethodsForType("java.util.List") } returns listOf(addMethod1, addMethod2)
         every { classpathService.getMethods(any()) } returns emptyList()
 
-        val result = resolver.resolveMethodCall(call, null)
+        val result = resolver.resolveMethodCall(call, module)
 
         // Should match the method with 2 parameters
         assertNotNull(result)
@@ -228,14 +232,15 @@ class MethodCallMetadataResolverTest {
         every { call.isImplicitThis } returns false
         every { call.arguments } returns args
 
-        // Mock semantic resolver
-        every { semanticResolver.resolveType(receiver, null) } returns SemanticType.Known("java.lang.Object")
+        val module = ModuleNode(SourceUnit.create("Test.groovy", ""))
+        // Mock semantics
+        every { semantics.resolveType(receiver, module) } returns SemanticType.Known("java.lang.Object")
 
         // Mock both providers to return empty
         every { gdkProvider.getMethodsForType("java.lang.Object") } returns emptyList()
         every { classpathService.getMethods("java.lang.Object") } returns emptyList()
 
-        val result = resolver.resolveMethodCall(call, null)
+        val result = resolver.resolveMethodCall(call, module)
 
         assertNull(result)
     }

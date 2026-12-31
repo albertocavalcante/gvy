@@ -4,7 +4,7 @@
 package com.github.albertocavalcante.gvy.gls.providers.typedefinition
 
 import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
-import com.github.albertocavalcante.gvy.gls.types.SemanticTypeResolver
+import com.github.albertocavalcante.gvy.semantics.native.GroovySemantics
 import io.mockk.mockk
 import kotlinx.coroutines.runBlocking
 import org.eclipse.lsp4j.Position
@@ -22,7 +22,7 @@ class TypeDefinitionProviderTest {
     @Test
     fun `typeDefinitions returns empty list when no compilation context`(): Unit = runBlocking {
         val provider = TypeDefinitionProvider(
-            semanticResolver = mockk<SemanticTypeResolver>(relaxed = true),
+            semantics = mockk<GroovySemantics>(relaxed = true),
             contextProvider = { _: URI -> null },
             compilationService = GroovyCompilationService(),
         )
@@ -38,7 +38,7 @@ class TypeDefinitionProviderTest {
         val source = "class Foo {}\ndef s = '\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00'; Foo f = new Foo(); println f"
         assertTrue(compilationService.compile(uri, source).isSuccess)
         val provider = TypeDefinitionProvider(
-            semanticResolver = SemanticTypeResolver(compilationService.classpathService.getTypeLookup()),
+            semantics = GroovySemantics(compilationService.classpathService.getTypeLookup()),
             contextProvider = { compilationService.createContextWithSource(it) },
             compilationService = compilationService,
         )
@@ -58,7 +58,7 @@ class TypeDefinitionProviderTest {
                 val source = "def s = '$filler'; class Foo {}\nFoo f = new Foo(); println f"
                 assertTrue(compilationService.compile(uri, source).isSuccess)
                 val provider = TypeDefinitionProvider(
-                    semanticResolver = SemanticTypeResolver(compilationService.classpathService.getTypeLookup()),
+                    semantics = GroovySemantics(compilationService.classpathService.getTypeLookup()),
                     contextProvider = { compilationService.createContextWithSource(it) },
                     compilationService = compilationService,
                 )
@@ -83,7 +83,7 @@ class TypeDefinitionProviderTest {
             compilationService.compile(URI.create("file:///$name"), text)
         }
         return compilationService to TypeDefinitionProvider(
-            semanticResolver = SemanticTypeResolver(compilationService.classpathService.getTypeLookup()),
+            semantics = GroovySemantics(compilationService.classpathService.getTypeLookup()),
             contextProvider = { compilationService.createContextWithSource(it) },
             compilationService = compilationService,
         )

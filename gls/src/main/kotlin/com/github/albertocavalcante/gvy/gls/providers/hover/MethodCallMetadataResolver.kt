@@ -13,10 +13,10 @@ import com.github.albertocavalcante.gvy.gls.services.ClasspathService
 import com.github.albertocavalcante.gvy.gls.services.GdkExtensionMethod
 import com.github.albertocavalcante.gvy.gls.services.GroovyGdkProvider
 import com.github.albertocavalcante.gvy.gls.services.ReflectedMethod
-import com.github.albertocavalcante.gvy.gls.types.SemanticTypeResolver
 import com.github.albertocavalcante.gvy.gls.utils.rethrowIfCancellationOrError
 import com.github.albertocavalcante.gvy.semantics.Receiver
 import com.github.albertocavalcante.gvy.semantics.SemanticType
+import com.github.albertocavalcante.gvy.semantics.native.GroovySemantics
 import com.github.albertocavalcante.gvy.semantics.receiverOf
 import org.codehaus.groovy.ast.ClassHelper
 import org.codehaus.groovy.ast.ClassNode
@@ -34,7 +34,7 @@ import java.lang.reflect.Modifier
 class MethodCallMetadataResolver(
     private val classpathService: ClasspathService,
     private val gdkProvider: GroovyGdkProvider,
-    private val semanticResolver: SemanticTypeResolver,
+    private val semantics: GroovySemantics,
 ) {
     private val logger = LoggerFactory.getLogger(MethodCallMetadataResolver::class.java)
 
@@ -139,7 +139,7 @@ class MethodCallMetadataResolver(
         }
 
     private fun inferReceiver(expression: Expression, module: ModuleNode?): SemanticType = runCatching {
-        semanticResolver.resolveType(expression, module)
+        module?.let { semantics.resolveType(expression, it) } ?: SemanticType.Unknown("No module context available")
     }.getOrElse { error ->
         rethrowIfCancellationOrError(error)
         logger.debug("Failed to resolve receiver type for method call", error)

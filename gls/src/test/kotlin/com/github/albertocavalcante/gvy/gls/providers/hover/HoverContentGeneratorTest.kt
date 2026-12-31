@@ -3,9 +3,8 @@
 
 package com.github.albertocavalcante.gvy.gls.providers.hover
 
-import com.github.albertocavalcante.gvy.gls.types.SemanticTypeResolver
-import com.github.albertocavalcante.gvy.semantics.PrimitiveKind
 import com.github.albertocavalcante.gvy.semantics.SemanticType
+import com.github.albertocavalcante.gvy.semantics.native.GroovySemantics
 import io.mockk.every
 import io.mockk.mockk
 import org.codehaus.groovy.ast.ASTNode
@@ -45,23 +44,18 @@ import java.util.concurrent.TimeUnit
 
 class HoverContentGeneratorTest {
 
-    private lateinit var semanticResolver: SemanticTypeResolver
+    private lateinit var semantics: GroovySemantics
     private lateinit var generator: HoverContentGenerator
 
     @BeforeEach
     fun setup() {
-        semanticResolver = mockk()
-        generator = HoverContentGenerator(semanticResolver)
+        semantics = mockk()
+        generator = HoverContentGenerator(semantics)
     }
 
     @Test
     fun `generateHover for VariableExpression returns formatted code`() {
         val varExpr = VariableExpression("testVar", ClassHelper.STRING_TYPE)
-
-        // Mock semantic resolution
-        every { semanticResolver.toSemanticType(ClassHelper.STRING_TYPE) } returns
-            SemanticType.Known("java.lang.String")
-        every { semanticResolver.formatSemanticType(any()) } returns "String"
 
         val result = generator.generateHover(varExpr)
 
@@ -285,11 +279,11 @@ class HoverContentGeneratorTest {
     @Test
     fun `generateHover handles null type resolution gracefully`() {
         val varExpr = VariableExpression("unknownVar")
+        val moduleNode = mockk<ModuleNode>(relaxed = true)
 
-        every { semanticResolver.toSemanticType(any()) } returns SemanticType.Unknown("unknown")
-        every { semanticResolver.formatSemanticType(any<SemanticType.Unknown>()) } returns "unresolved"
+        every { semantics.resolveType(any(), moduleNode) } returns SemanticType.Unknown("unknown")
 
-        val result = generator.generateHover(varExpr)
+        val result = generator.generateHover(varExpr, moduleNode)
 
         assertTrue(result.isSuccess)
         val contents = result.getOrNull()!!.contents.right.value
@@ -306,6 +300,7 @@ class HoverContentGeneratorTest {
             Token.newSymbol("=", -1, -1),
             VariableExpression("missing"),
         )
+        val moduleNode = mockk<ModuleNode>(relaxed = true)
         val unknown = SemanticType.Unknown("internal diagnostic")
         val text = SemanticType.Known("java.lang.String")
         val cases = listOf(
@@ -316,9 +311,9 @@ class HoverContentGeneratorTest {
             SemanticType.Null to "null",
         )
         for ((type, expected) in cases) {
-            every { semanticResolver.toSemanticType(any()) } returns type
+            every { semantics.resolveType(any(), moduleNode) } returns type
             for (node in listOf(variable, declaration)) {
-                val contents = generator.generateHover(node).getOrThrow().contents.right.value
+                val contents = generator.generateHover(node, moduleNode).getOrThrow().contents.right.value
                 assertTrue(contents.contains("def item"), contents)
                 assertTrue(contents.contains("**Inferred Type**: $expected"), contents)
                 assertFalse(contents.contains("internal diagnostic"), contents)
@@ -334,9 +329,6 @@ class HoverContentGeneratorTest {
             Token.newSymbol("=", -1, -1),
             ConstantExpression(42),
         )
-
-        every { semanticResolver.toSemanticType(any()) } returns SemanticType.Primitive(PrimitiveKind.INT)
-        every { semanticResolver.formatSemanticType(any()) } returns "int"
 
         val result = generator.generateHover(declExpr)
 
@@ -475,19 +467,11 @@ class HoverContentGeneratorTest {
     }
 
     @Test
-    fun `toSemanticType is now safe and does not throw for static types`() {
-        // toSemanticType was refactored to be a direct conversion that doesn't
-        // go through GroovySemantics, so it won't throw for static type references.
-        // This test documents that behavior.
+    fun `static type hover does not invoke semantic resolution`() {
         val varExpr = VariableExpression("testVar", ClassHelper.STRING_TYPE)
-
-        // Since the generator uses a mocked resolver, we need to mock both methods
-        every { semanticResolver.toSemanticType(any()) } returns SemanticType.Known("java.lang.String")
-        every { semanticResolver.formatSemanticType(any()) } returns "String"
 
         val result = generator.generateHover(varExpr)
 
-        // Should succeed because toSemanticType is now a direct, safe conversion
         assertTrue(result.isSuccess, "Should succeed with static type reference")
     }
 
@@ -498,7 +482,7 @@ class HoverContentGeneratorTest {
         val moduleNode = mockk<ModuleNode>(relaxed = true)
 
         // resolveType throws exception for dynamic types
-        every { semanticResolver.resolveType(any(), any()) } throws RuntimeException("Resolution failed")
+        every { semantics.resolveType(any(), any()) } throws RuntimeException("Resolution failed")
 
         // The exception propagates up - this documents that HoverContentGenerator
         // doesn't catch resolveType exceptions (may want to add error handling later)

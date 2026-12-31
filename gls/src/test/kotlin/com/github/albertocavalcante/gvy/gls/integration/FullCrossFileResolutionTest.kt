@@ -7,8 +7,8 @@ import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
 import com.github.albertocavalcante.gvy.gls.providers.completion.CompletionProvider
 import com.github.albertocavalcante.gvy.gls.providers.definition.DefinitionProvider
 import com.github.albertocavalcante.gvy.gls.providers.definition.provideDefinitions
-import com.github.albertocavalcante.gvy.gls.types.SemanticTypeResolver
 import com.github.albertocavalcante.gvy.semantics.native.ClasspathTypeLookup
+import com.github.albertocavalcante.gvy.semantics.native.GroovySemantics
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.test.runTest
 import org.eclipse.lsp4j.Position
@@ -42,13 +42,13 @@ class FullCrossFileResolutionTest {
 
     private lateinit var compilationService: GroovyCompilationService
     private lateinit var definitionProvider: DefinitionProvider
-    private lateinit var semanticResolver: SemanticTypeResolver
+    private lateinit var semantics: GroovySemantics
 
     @BeforeEach
     fun setUp() {
         compilationService = GroovyCompilationService()
         definitionProvider = DefinitionProvider(compilationService)
-        semanticResolver = SemanticTypeResolver(ClasspathTypeLookup.jre())
+        semantics = GroovySemantics(ClasspathTypeLookup.jre())
     }
 
     @AfterEach
@@ -803,7 +803,7 @@ class FullCrossFileResolutionTest {
             4,
             33,
             compilationService,
-            semanticResolver,
+            semantics,
             usageContent,
         )
 
@@ -855,7 +855,7 @@ class FullCrossFileResolutionTest {
             2,
             25,
             compilationService,
-            semanticResolver,
+            semantics,
             childContent,
         )
 
@@ -906,7 +906,7 @@ class FullCrossFileResolutionTest {
             2,
             30,
             compilationService,
-            semanticResolver,
+            semantics,
             usageContent,
         )
 

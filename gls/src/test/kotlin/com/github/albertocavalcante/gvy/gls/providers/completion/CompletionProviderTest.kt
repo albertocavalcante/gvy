@@ -4,9 +4,9 @@
 package com.github.albertocavalcante.gvy.gls.providers.completion
 
 import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
-import com.github.albertocavalcante.gvy.gls.types.SemanticTypeResolver
 import com.github.albertocavalcante.gvy.semantics.SemanticType
 import com.github.albertocavalcante.gvy.semantics.native.ClasspathTypeLookup
+import com.github.albertocavalcante.gvy.semantics.native.GroovySemantics
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.test.runTest
@@ -19,19 +19,19 @@ import java.net.URI
 class CompletionProviderTest {
 
     private lateinit var compilationService: GroovyCompilationService
-    private lateinit var semanticResolver: SemanticTypeResolver
+    private lateinit var semantics: GroovySemantics
     private lateinit var moduleNode: ModuleNode
 
     /**
-     * Creates a SemanticTypeResolver using [ClasspathTypeLookup.NONE].
+     * Creates a GroovySemantics using [ClasspathTypeLookup.NONE].
      * Allows semantic analysis to use AST-based type inference without classpath lookups.
      */
-    private fun createRealSemanticResolver() = SemanticTypeResolver(ClasspathTypeLookup.NONE)
+    private fun createRealSemanticResolver() = GroovySemantics(ClasspathTypeLookup.NONE)
 
     @BeforeEach
     fun setUp() {
         compilationService = GroovyCompilationService()
-        semanticResolver = mockk(relaxed = true)
+        semantics = mockk(relaxed = true)
         moduleNode = mockk(relaxed = true)
     }
 
@@ -59,7 +59,7 @@ class CompletionProviderTest {
             2, // Line within class
             8, // Character position
             compilationService,
-            semanticResolver,
+            semantics,
             content,
         )
 
@@ -75,7 +75,7 @@ class CompletionProviderTest {
             0,
             0,
             compilationService,
-            semanticResolver,
+            semantics,
             "def x = 1",
         )
 
@@ -91,7 +91,7 @@ class CompletionProviderTest {
             0,
             0,
             compilationService,
-            semanticResolver,
+            semantics,
             "def x = 1",
         )
 
@@ -118,7 +118,7 @@ class CompletionProviderTest {
             1, // Empty line
             0,
             compilationService,
-            semanticResolver,
+            semantics,
             brokenContent,
         )
 
@@ -152,7 +152,7 @@ class CompletionProviderTest {
             0, // import line
             18, // After "import java.util.L"
             compilationService,
-            semanticResolver,
+            semantics,
             content,
         )
 
@@ -180,7 +180,7 @@ class CompletionProviderTest {
             1, // Empty line
             0,
             compilationService,
-            semanticResolver,
+            semantics,
             content,
         )
 
@@ -206,7 +206,7 @@ class CompletionProviderTest {
         compilationService.compile(URI.create(uri), content)
 
         // Mock semantic resolver to return ArrayList for 'list'
-        every { semanticResolver.resolveType(any(), any()) } returns SemanticType.Known("java.util.ArrayList")
+        every { semantics.resolveType(any(), any()) } returns SemanticType.Known("java.util.ArrayList")
 
         // Act
         val completions = CompletionProvider.getContextualCompletions(
@@ -214,7 +214,7 @@ class CompletionProviderTest {
             1, // Line 1 (0-indexed)
             5, // After 'list.'
             compilationService,
-            semanticResolver,
+            semantics,
             content,
         )
 
@@ -235,7 +235,7 @@ class CompletionProviderTest {
         compilationService.compile(URI.create(uri), content)
 
         // Mock semantic resolver to return String for 'text'
-        every { semanticResolver.resolveType(any(), any()) } returns SemanticType.Known("java.lang.String")
+        every { semantics.resolveType(any(), any()) } returns SemanticType.Known("java.lang.String")
 
         // Act
         val completions = CompletionProvider.getContextualCompletions(
@@ -243,7 +243,7 @@ class CompletionProviderTest {
             1,
             9,
             compilationService,
-            semanticResolver,
+            semantics,
             content,
         )
 
@@ -263,7 +263,7 @@ class CompletionProviderTest {
         compilationService.compile(URI.create(uri), content)
 
         // Mock semantic resolver to throw for type resolution
-        every { semanticResolver.resolveType(any(), any()) } throws RuntimeException("Type resolution failed")
+        every { semantics.resolveType(any(), any()) } throws RuntimeException("Type resolution failed")
 
         // The concrete declaration is sufficient even without inference.
         val completions = CompletionProvider.getContextualCompletions(
@@ -271,7 +271,7 @@ class CompletionProviderTest {
             1,
             5,
             compilationService,
-            semanticResolver,
+            semantics,
             content,
         )
 
@@ -280,14 +280,14 @@ class CompletionProviderTest {
 
     @Test
     fun `failed inference cannot expose the enclosing scope after a dot`(): Unit = runTest {
-        every { semanticResolver.resolveType(any(), any()) } throws IllegalStateException("Type resolution failed")
+        every { semantics.resolveType(any(), any()) } throws IllegalStateException("Type resolution failed")
         val content = "class Sample { def go(value) { value.read() } }"
         val items = CompletionProvider.getContextualCompletions(
             "file:///Sample.groovy",
             0,
             content.indexOf("read"),
             compilationService,
-            semanticResolver,
+            semantics,
             content,
         )
 
@@ -548,7 +548,7 @@ class SecondClass {
             6,
             16, // After "processM"
             compilationService,
-            semanticResolver,
+            semantics,
             content,
         )
 
@@ -579,7 +579,7 @@ class SecondClass {
             6,
             12, // After "proc"
             compilationService,
-            semanticResolver,
+            semantics,
             content,
         )
 
@@ -608,7 +608,7 @@ class SecondClass {
             6,
             15, // After "handleC"
             compilationService,
-            semanticResolver,
+            semantics,
             content,
         )
 
@@ -637,7 +637,7 @@ class SecondClass {
             6,
             11, // After "sav"
             compilationService,
-            semanticResolver,
+            semantics,
             content,
         )
 

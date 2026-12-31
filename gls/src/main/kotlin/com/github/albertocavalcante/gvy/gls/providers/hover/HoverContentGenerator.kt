@@ -27,7 +27,7 @@ import com.github.albertocavalcante.gvy.gls.providers.hover.MetadataNodeRenderer
 import com.github.albertocavalcante.gvy.gls.providers.hover.MetadataNodeRenderer.renderPackageNode
 import com.github.albertocavalcante.gvy.gls.providers.hover.MethodCallDisplayFormatter.renderConstructorCallExpression
 import com.github.albertocavalcante.gvy.gls.providers.hover.MethodCallDisplayFormatter.renderMethodCallExpression
-import com.github.albertocavalcante.gvy.gls.types.SemanticTypeResolver
+import com.github.albertocavalcante.gvy.semantics.native.GroovySemantics
 import org.codehaus.groovy.ast.ASTNode
 import org.codehaus.groovy.ast.AnnotationNode
 import org.codehaus.groovy.ast.ClassHelper
@@ -58,11 +58,11 @@ import org.eclipse.lsp4j.MarkupKind
 import org.eclipse.lsp4j.jsonrpc.messages.Either
 
 /**
- * Service to generate hover content for AST nodes using SemanticTypeResolver.
+ * Service to generate hover content for AST nodes using GroovySemantics.
  * Delegates rendering to specialized renderer objects for different node types.
  */
 class HoverContentGenerator(
-    private val semanticResolver: SemanticTypeResolver,
+    private val semantics: GroovySemantics,
     private val methodCallMetadataResolver: MethodCallMetadataResolver? = null,
 ) {
 
@@ -119,11 +119,11 @@ class HoverContentGenerator(
     private fun MarkdownBuilder.renderExpressionNode(node: ASTNode, moduleNode: ModuleNode?, model: GroovyAstModel?) =
         when (node) {
             is ClassExpression -> renderClassExpression(node)
-            is VariableExpression -> renderVariableExpression(node, moduleNode, semanticResolver)
-            is DeclarationExpression -> renderDeclarationExpression(node, moduleNode, semanticResolver)
+            is VariableExpression -> renderVariableExpression(node, moduleNode, semantics)
+            is DeclarationExpression -> renderDeclarationExpression(node, moduleNode, semantics)
             is MethodCallExpression -> renderMethodCallExpression(node, moduleNode, methodCallMetadataResolver, model)
             is ConstructorCallExpression -> renderConstructorCallExpression(node, model)
-            is PropertyExpression -> renderPropertyExpression(node, moduleNode, semanticResolver, model)
+            is PropertyExpression -> renderPropertyExpression(node, moduleNode, semantics, model)
             is BinaryExpression -> renderBinaryExpression(node)
             is ClosureExpression -> renderClosureExpression(node)
             is ListExpression -> renderListExpression(node)

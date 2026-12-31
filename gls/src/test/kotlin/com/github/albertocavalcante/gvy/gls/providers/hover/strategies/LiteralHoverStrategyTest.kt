@@ -7,7 +7,7 @@ import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
 import com.github.albertocavalcante.gvy.gls.providers.hover.HoverContentGenerator
 import com.github.albertocavalcante.gvy.gls.providers.hover.HoverProvider
 import com.github.albertocavalcante.gvy.gls.services.DocumentProvider
-import com.github.albertocavalcante.gvy.gls.types.SemanticTypeResolver
+import com.github.albertocavalcante.gvy.semantics.native.GroovySemantics
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.test.runTest
 import org.eclipse.lsp4j.MarkupKind
@@ -29,10 +29,10 @@ class LiteralHoverStrategyTest {
     private val compilationService = GroovyCompilationService()
     private val documentProvider = DocumentProvider()
 
-    private val semanticResolver = SemanticTypeResolver(
+    private val semantics = GroovySemantics(
         compilationService.classpathService.getTypeLookup(),
     )
-    private val contentGenerator = HoverContentGenerator(semanticResolver)
+    private val contentGenerator = HoverContentGenerator(semantics)
     private val hoverProvider = HoverProvider(compilationService, documentProvider, contentGenerator)
 
     @Test

@@ -4,9 +4,9 @@
 package com.github.albertocavalcante.gvy.gls
 
 import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
-import com.github.albertocavalcante.gvy.gls.types.SemanticTypeResolver
 import com.github.albertocavalcante.gvy.semantics.native.ClassSymbol
 import com.github.albertocavalcante.gvy.semantics.native.FieldSymbol
+import com.github.albertocavalcante.gvy.semantics.native.GroovySemantics
 import com.github.albertocavalcante.gvy.semantics.native.ImportSymbol
 import com.github.albertocavalcante.gvy.semantics.native.MethodSymbol
 import com.github.albertocavalcante.gvy.semantics.native.SymbolExtractor
@@ -26,12 +26,12 @@ import kotlin.test.assertTrue
 class SymbolExtractionTest {
 
     private lateinit var compilationService: GroovyCompilationService
-    private lateinit var semanticResolver: SemanticTypeResolver
+    private lateinit var semantics: GroovySemantics
 
     @BeforeEach
     fun setup() {
         compilationService = GroovyCompilationService(SymbolExtractionTest::class.java.classLoader)
-        semanticResolver = SemanticTypeResolver(compilationService.classpathService.getTypeLookup())
+        semantics = GroovySemantics(compilationService.classpathService.getTypeLookup())
     }
 
     @Test
@@ -231,7 +231,7 @@ class SymbolExtractionTest {
         val module = classNode.module
 
         // Use module-aware API for multi-document safety
-        val variables = SymbolExtractor.extractVariableSymbols(methodNode, semanticResolver.semantics, module)
+        val variables = SymbolExtractor.extractVariableSymbols(methodNode, semantics, module)
 
         assertEquals(3, variables.size)
 

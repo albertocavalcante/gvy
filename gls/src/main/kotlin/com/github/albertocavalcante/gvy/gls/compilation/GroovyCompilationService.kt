@@ -18,7 +18,6 @@ import com.github.albertocavalcante.gvy.gls.services.DocumentProvider
 import com.github.albertocavalcante.gvy.gls.services.DocumentSnapshot
 import com.github.albertocavalcante.gvy.gls.services.GroovyGdkProvider
 import com.github.albertocavalcante.gvy.gls.sources.SourceNavigator
-import com.github.albertocavalcante.gvy.gls.types.SemanticTypeResolver
 import com.github.albertocavalcante.gvy.gls.utils.rethrowIfCancellationOrError
 import com.github.albertocavalcante.gvy.gls.version.GroovyVersionInfo
 import com.github.albertocavalcante.gvy.gls.version.TargetGroovyVersion
@@ -29,6 +28,7 @@ import com.github.albertocavalcante.gvy.gls.worker.WorkerDescriptor
 import com.github.albertocavalcante.gvy.gls.worker.WorkerSession
 import com.github.albertocavalcante.gvy.gls.worker.WorkerSessionManager
 import com.github.albertocavalcante.gvy.semantics.db.GroovySemanticDB
+import com.github.albertocavalcante.gvy.semantics.native.GroovySemantics
 import com.github.albertocavalcante.nativeapi.ParseMode
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CompletableDeferred
@@ -383,16 +383,16 @@ class GroovyCompilationService internal constructor(
 
     /** Creates a native [HoverProvider] backed by the current classpath and workspace symbol index. */
     internal fun createHoverProvider(): HoverProvider {
-        val semanticResolver = SemanticTypeResolver(
+        val semantics = GroovySemantics(
             classpathService.getTypeLookup(),
-            getWorkspaceSymbolIndex(),
+            workspaceMemberLookup = getWorkspaceSymbolIndex(),
         )
         val methodCallMetadataResolver = MethodCallMetadataResolver(
             classpathService,
             gdkProvider,
-            semanticResolver,
+            semantics,
         )
-        val contentGenerator = HoverContentGenerator(semanticResolver, methodCallMetadataResolver)
+        val contentGenerator = HoverContentGenerator(semantics, methodCallMetadataResolver)
         return HoverProvider(this, documents, contentGenerator, sourceNavigator)
     }
 

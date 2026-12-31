@@ -5,8 +5,8 @@ package com.github.albertocavalcante.gvy.gls.providers.completion
 
 import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
 import com.github.albertocavalcante.gvy.gls.config.ServerConfiguration
-import com.github.albertocavalcante.gvy.gls.types.SemanticTypeResolver
 import com.github.albertocavalcante.gvy.gls.worker.WorkerSession
+import com.github.albertocavalcante.gvy.semantics.native.GroovySemantics
 import com.github.albertocavalcante.nativeapi.ParseRequest
 import com.github.albertocavalcante.nativeapi.ParseResult
 import kotlinx.coroutines.runBlocking
@@ -44,7 +44,7 @@ class CompletionCompileCountTest {
             }
         }
     })
-    private val resolver = SemanticTypeResolver(compilation.classpathService.getTypeLookup())
+    private val resolver = GroovySemantics(compilation.classpathService.getTypeLookup())
 
     @AfterEach
     fun close(): Unit = compilation.clearCaches()
@@ -158,7 +158,7 @@ class CompletionCompileCountTest {
         line = line,
         character = character,
         compilationService = compilation,
-        semanticResolver = resolver,
+        semantics = resolver,
         content = source,
     )
 }

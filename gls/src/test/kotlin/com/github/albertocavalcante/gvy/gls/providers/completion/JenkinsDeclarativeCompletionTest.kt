@@ -120,7 +120,7 @@ class JenkinsDeclarativeCompletionTest {
             line = 2,
             character = 12,
             compilationService = compilationService,
-            semanticResolver = mockk(relaxed = true),
+            semantics = mockk(relaxed = true),
             content = content,
         )
 
@@ -148,7 +148,7 @@ class JenkinsDeclarativeCompletionTest {
             line = 2,
             character = 12,
             compilationService = compilationService,
-            semanticResolver = mockk(relaxed = true),
+            semantics = mockk(relaxed = true),
             content = content,
         )
 
@@ -180,7 +180,7 @@ class JenkinsDeclarativeCompletionTest {
             line = 4,
             character = 16,
             compilationService = compilationService,
-            semanticResolver = mockk(relaxed = true),
+            semantics = mockk(relaxed = true),
             content = content,
         )
 
@@ -215,7 +215,7 @@ class JenkinsDeclarativeCompletionTest {
             line = 10,
             character = 8,
             compilationService = compilationService,
-            semanticResolver = mockk(relaxed = true),
+            semantics = mockk(relaxed = true),
             content = content,
         )
 
@@ -248,7 +248,7 @@ class JenkinsDeclarativeCompletionTest {
             line = 5,
             character = 12,
             compilationService = compilationService,
-            semanticResolver = mockk(relaxed = true),
+            semantics = mockk(relaxed = true),
             content = multiLineStage,
         ).map { it.label }
 
@@ -271,7 +271,7 @@ class JenkinsDeclarativeCompletionTest {
             line = 3,
             character = 12,
             compilationService = compilationService,
-            semanticResolver = mockk(relaxed = true),
+            semantics = mockk(relaxed = true),
             content = nestedParenStage,
         ).map { it.label }
 
@@ -306,7 +306,7 @@ class JenkinsDeclarativeCompletionTest {
             line = 7,
             character = 20,
             compilationService = compilationService,
-            semanticResolver = mockk(relaxed = true),
+            semantics = mockk(relaxed = true),
             content = content,
         )
 

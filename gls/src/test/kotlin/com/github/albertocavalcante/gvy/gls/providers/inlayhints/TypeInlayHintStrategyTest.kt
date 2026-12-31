@@ -6,9 +6,9 @@ package com.github.albertocavalcante.gvy.gls.providers.inlayhints
 import com.github.albertocavalcante.groovyparser.GroovyParserFacade
 import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
 import com.github.albertocavalcante.gvy.gls.config.InlayHintsConfiguration
-import com.github.albertocavalcante.gvy.gls.types.SemanticTypeResolver
 import com.github.albertocavalcante.gvy.semantics.SemanticType
 import com.github.albertocavalcante.gvy.semantics.native.ClasspathTypeLookup
+import com.github.albertocavalcante.gvy.semantics.native.GroovySemantics
 import com.github.albertocavalcante.nativeapi.ParseRequest
 import io.github.oshai.kotlinlogging.KotlinLogging
 import io.mockk.every
@@ -32,7 +32,7 @@ class TypeInlayHintStrategyTest {
 
     private lateinit var strategy: TypeInlayHintStrategy
     private lateinit var compilationService: GroovyCompilationService
-    private lateinit var semanticResolver: SemanticTypeResolver
+    private lateinit var semantics: GroovySemantics
     private lateinit var context: HintContext
 
     private val testUri = URI.create("file:///test/Test.groovy")
@@ -42,7 +42,7 @@ class TypeInlayHintStrategyTest {
     fun setup() {
         strategy = TypeInlayHintStrategy()
         compilationService = mockk(relaxed = true)
-        semanticResolver = spyk(SemanticTypeResolver(ClasspathTypeLookup.jre()))
+        semantics = spyk(GroovySemantics(ClasspathTypeLookup.jre()))
     }
 
     @Test
@@ -156,8 +156,7 @@ class TypeInlayHintStrategyTest {
         val parseResult = parseCode("def x = unknownMethod()")
         context = createContext(InlayHintsConfiguration(typeHints = true), parseResult)
 
-        every { semanticResolver.resolveType(any(), any()) } returns SemanticType.Known("java.lang.Object")
-        every { semanticResolver.formatSemanticType(any()) } returns "java.lang.Object"
+        every { semantics.resolveType(any(), any()) } returns SemanticType.Known("java.lang.Object")
 
         // When
         val hints = strategy.generateHints(declExpr, context)
@@ -184,8 +183,7 @@ class TypeInlayHintStrategyTest {
         val parseResult = parseCode("def x = unknownMethod()")
         context = createContext(InlayHintsConfiguration(typeHints = true), parseResult)
 
-        every { semanticResolver.resolveType(any(), any()) } returns SemanticType.Unknown("unresolved")
-        every { semanticResolver.formatSemanticType(any()) } returns "unresolved"
+        every { semantics.resolveType(any(), any()) } returns SemanticType.Unknown("unresolved")
 
         // When
         val hints = strategy.generateHints(declExpr, context)
@@ -212,7 +210,7 @@ class TypeInlayHintStrategyTest {
         val parseResult = parseCode("def x = \"test\"")
         context = createContext(InlayHintsConfiguration(typeHints = true), parseResult)
 
-        every { semanticResolver.resolveType(any(), any()) } throws RuntimeException("boom")
+        every { semantics.resolveType(any(), any()) } throws RuntimeException("boom")
 
         // When
         val hints = strategy.generateHints(declExpr, context)
@@ -268,7 +266,7 @@ class TypeInlayHintStrategyTest {
             symbolTable = null,
             workspaceSymbols = emptyList(),
             compilationService = compilationService,
-            semanticResolver = semanticResolver,
+            semantics = semantics,
             config = config,
             logger = logger,
         )
