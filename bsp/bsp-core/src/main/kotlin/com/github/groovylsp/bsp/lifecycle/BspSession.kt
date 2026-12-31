@@ -172,7 +172,7 @@ class BspSession(
         logger.info { "Cleaning cache for ${targetIds.size} targets" }
         return connection.buildTargetCleanCache(ch.epfl.scala.bsp4j.CleanCacheParams(targetIds))
             .mapLeft { error -> SessionError.OperationFailed("Cache clean failed", error.message) }
-            .map { Unit }
+            .map {}
     }
 
     /**

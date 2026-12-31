@@ -173,7 +173,9 @@ class MavenBuildServer private constructor(
     private fun scanWorkspace(): CompletableFuture<List<MavenModuleInfo>> {
         val published = CompletableFuture<List<MavenModuleInfo>>()
         val previous = latestModules.getAndSet(published)
-        val keepPrevious = { previous.thenAccept { kept -> published.complete(kept) } }
+        fun keepPrevious() {
+            previous.thenAccept { kept -> published.complete(kept) }
+        }
 
         @Suppress("TooGenericExceptionCaught") // Even an Error starting the scan must not leave requests waiting.
         val scanned = try {

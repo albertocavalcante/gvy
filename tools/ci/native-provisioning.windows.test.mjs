@@ -28,7 +28,7 @@ if (process.platform === 'win32') {
     const directory = realpathSync(mkdtempSync(join(tmpdir(), 'gvy-win-guard-')));
     t.after(() => rmSync(directory, { recursive: true, force: true }));
     const sourceRoot = join(directory, 'workspace 世界'); mkdirSync(join(sourceRoot, 'gradle'), { recursive: true });
-    writeFileSync(join(sourceRoot, 'gradle', 'libs.versions.toml'), '[versions]\nkotlin = "2.3.0"\n');
+    writeFileSync(join(sourceRoot, 'gradle', 'libs.versions.toml'), '[versions]\nkotlin = "2.5.0"\n');
     const runnerTemp = join(directory, 'runner-temp'); mkdirSync(runnerTemp);
     const producer = 'launcher-windows-x64', reportRoot = join(runnerTemp, 'evidence');
     const producerDir = join(reportRoot, `${producer}-${invocationId}`); mkdirSync(producerDir, { recursive: true });

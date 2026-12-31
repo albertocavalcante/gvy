@@ -172,7 +172,7 @@ class BspConnector(private val workspace: Path, private val config: BspConnector
                     process.errorStream.bufferedReader(Charsets.UTF_8).useLines { lines ->
                         lines.forEach { line -> logger.debug { "[BSP $serverName stderr] $line" } }
                     }
-                }
+                }.let {}
             },
             "bsp-$serverName-stderr",
         ).apply { isDaemon = true }.start()

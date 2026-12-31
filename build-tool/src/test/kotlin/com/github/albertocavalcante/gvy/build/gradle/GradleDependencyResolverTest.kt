@@ -147,7 +147,7 @@ class GradleDependencyResolverTest {
         )
 
         // Force resolution to trigger check
-        runCatching { resolver.resolveDependencies(Paths.get("/tmp/project")) }
+        runCatching { resolver.resolveDependencies(Paths.get("/tmp/project")) }.let {}
 
         // Then
         verify { compatibilityService.checkCompatibility("6.8", 8) }
@@ -179,7 +179,7 @@ class GradleDependencyResolverTest {
         )
 
         // Force resolution
-        runCatching { resolver.resolveDependencies(Paths.get("/tmp/project")) }
+        runCatching { resolver.resolveDependencies(Paths.get("/tmp/project")) }.let {}
 
         // Then
         verify { compatibilityService.checkCompatibility("8.0", runtimeVersion) }

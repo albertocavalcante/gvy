@@ -134,8 +134,9 @@ class IndexExportService(private val buildToolManagerProvider: () -> BuildToolMa
             } catch (_: AtomicMoveNotSupportedException) {
                 Files.move(tempFile, target, StandardCopyOption.REPLACE_EXISTING)
             }
+            Unit
         }.onFailure {
-            runCatching { Files.deleteIfExists(tempFile) }
+            runCatching { Files.deleteIfExists(tempFile) }.let {}
         }.getOrThrow()
     }
 
@@ -163,7 +164,7 @@ class IndexExportService(private val buildToolManagerProvider: () -> BuildToolMa
         }
             .onFailure { throwable ->
                 rethrowIfCancellationOrError(throwable)
-                runCatching { outputStream.close() }
+                runCatching { outputStream.close() }.let {}
                 throw throwable
             }
             .getOrThrow()

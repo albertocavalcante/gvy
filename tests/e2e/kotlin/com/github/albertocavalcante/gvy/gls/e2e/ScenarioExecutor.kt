@@ -97,7 +97,7 @@ class ScenarioExecutor internal constructor(
             }
             check.xfail?.let { xfail ->
                 require(xfail.issue > 0 && xfail.reason.isNotBlank()) { "A check xfail needs an issue and reason" }
-                xfail.match?.let(::Regex)
+                xfail.match?.let(::Regex).let {}
             }
         }
         val planned = authored.mapNotNull { it.second.id }

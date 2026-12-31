@@ -637,7 +637,7 @@ class MemberRenameUsesTest {
         result.fold(
             onSuccess = { assertEquals(fixture.source.replace(fixture.name, "renamed"), it) },
             onFailure = { assertInstanceOf(ResponseErrorException::class.java, it) },
-        )
+        ).let {}
     }
 
     private fun assertRefusedAt(line: Int, vararg lines: String) {

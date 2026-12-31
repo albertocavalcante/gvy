@@ -621,6 +621,6 @@ private fun copySourceJarAtomically(source: Path, target: Path) {
             Files.move(tempFile, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
         }
     } finally {
-        runCatching { Files.deleteIfExists(tempFile) }
+        runCatching { Files.deleteIfExists(tempFile) }.let {}
     }
 }

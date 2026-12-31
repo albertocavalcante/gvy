@@ -79,7 +79,7 @@ internal object BoundedProcessRunner {
                         output.append(buffer, count)
                     }
                 }
-            }
+            }.let {}
         }, "bounded-process-reader").apply { isDaemon = true }
         reader.start()
 
@@ -109,7 +109,7 @@ internal object BoundedProcessRunner {
             interrupted = true
         }
         if (reader.isAlive) {
-            runCatching { process.inputStream.close() }
+            runCatching { process.inputStream.close() }.let {}
             reader.interrupt()
             try {
                 reader.join(joinTimeout.inWholeMilliseconds)

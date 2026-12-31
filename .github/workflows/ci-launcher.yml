@@ -229,6 +229,8 @@ jobs:
 
       # This is the only job that provisions Kotlin/Native, so it also tests the other native-capable modules.
       # :common:concurrent's native targets are what keep JVM-only APIs out of its common code (#2474).
+      # Cap kotlin.native.parallelThreads to min(4, availableParallelism()) because KGP 2.5.0 defaults to 4
+      # and warns on 3-vCPU macOS runners.
       - name: Test native modules and link native launcher
         env:
           NATIVE_TEST_TASK: ${{ matrix.test-task }}
@@ -242,6 +244,7 @@ jobs:
           --no-daemon --no-parallel --build-cache --stacktrace --max-workers=2
           '-Dorg.gradle.jvmargs=-Xmx1536m -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8'
           -Pkotlin.native.jvmArgs=-Xmx1536m
+          "-Pkotlin.native.parallelThreads=$(node -e 'console.log(Math.min(4, require("node:os").availableParallelism()))')"
 
       - name: Upload Gradle diagnostic evidence
         if: ${{ always() }}

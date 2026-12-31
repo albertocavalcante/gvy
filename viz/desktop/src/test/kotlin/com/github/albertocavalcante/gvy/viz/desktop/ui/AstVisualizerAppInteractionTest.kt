@@ -138,7 +138,7 @@ class AstVisualizerAppInteractionTest {
         setContent { testApp(model, dialogs) }
         runOnIdle {}
 
-        onNodeWithContentDescription("Browse").performSemanticsAction(SemanticsActions.OnClick) { it() }
+        onNodeWithContentDescription("Browse").performSemanticsAction(SemanticsActions.OnClick) { assertTrue(it()) }
         runOnIdle {
             assertEquals("", model.sourceCode)
             assertTrue(files.reads.isEmpty())
@@ -146,7 +146,7 @@ class AstVisualizerAppInteractionTest {
         }
         val selected = File("selected/source.groovy").absoluteFile
         runOnIdle { dialogs.openResult = selected }
-        onNodeWithContentDescription("Browse").performSemanticsAction(SemanticsActions.OnClick) { it() }
+        onNodeWithContentDescription("Browse").performSemanticsAction(SemanticsActions.OnClick) { assertTrue(it()) }
         waitUntil(timeoutMillis = 10_000) { !model.isParsing && model.sourceCode == files.contents }
         runOnIdle {
             assertEquals(listOf(selected), files.reads.toList())
@@ -156,7 +156,7 @@ class AstVisualizerAppInteractionTest {
             files.readFailure.set("read denied")
             dialogs.openResult = File("failed.groovy").absoluteFile
         }
-        onNodeWithContentDescription("Browse").performSemanticsAction(SemanticsActions.OnClick) { it() }
+        onNodeWithContentDescription("Browse").performSemanticsAction(SemanticsActions.OnClick) { assertTrue(it()) }
         waitUntil(timeoutMillis = 10_000) { !model.isParsing && model.parseErrors.isNotEmpty() }
         onNodeWithText("Failed to load file: read denied", substring = true).assertExists()
         assertTrue(dialogs.dialogsOffUiThread.isEmpty(), "Dialogs off the UI thread: ${dialogs.dialogsOffUiThread}")
@@ -180,8 +180,8 @@ class AstVisualizerAppInteractionTest {
             model.parseCode()
         }
         waitUntil(timeoutMillis = 10_000) { !model.isParsing && model.astTree != null }
-        onNodeWithText("Export").performSemanticsAction(SemanticsActions.OnClick) { it() }
-        onNodeWithText("JSON").performSemanticsAction(SemanticsActions.OnClick) { it() }
+        onNodeWithText("Export").performSemanticsAction(SemanticsActions.OnClick) { assertTrue(it()) }
+        onNodeWithText("JSON").performSemanticsAction(SemanticsActions.OnClick) { assertTrue(it()) }
         runOnIdle {
             assertFalse(model.isExporting)
             assertTrue(files.writes.isEmpty())
@@ -190,8 +190,8 @@ class AstVisualizerAppInteractionTest {
             dialogs.saveResult = File("result.json").absoluteFile
             dialogs.onSave = { model.updateSourceCode("newer") }
         }
-        onNodeWithText("Export").performSemanticsAction(SemanticsActions.OnClick) { it() }
-        onNodeWithText("JSON").performSemanticsAction(SemanticsActions.OnClick) { it() }
+        onNodeWithText("Export").performSemanticsAction(SemanticsActions.OnClick) { assertTrue(it()) }
+        onNodeWithText("JSON").performSemanticsAction(SemanticsActions.OnClick) { assertTrue(it()) }
         waitUntil(timeoutMillis = 10_000) { files.writes.isNotEmpty() && !model.isExporting }
         val (file, contents) = files.writes.single()
         assertEquals("result.json", file.name)
@@ -204,8 +204,8 @@ class AstVisualizerAppInteractionTest {
             dialogs.saveResult = File("broken.json").absoluteFile
             dialogs.onSave = {}
         }
-        onNodeWithText("Export").performSemanticsAction(SemanticsActions.OnClick) { it() }
-        onNodeWithText("JSON").performSemanticsAction(SemanticsActions.OnClick) { it() }
+        onNodeWithText("Export").performSemanticsAction(SemanticsActions.OnClick) { assertTrue(it()) }
+        onNodeWithText("JSON").performSemanticsAction(SemanticsActions.OnClick) { assertTrue(it()) }
         waitUntil(timeoutMillis = 10_000) {
             !model.isExporting && model.operationMessage?.contains("disk full") == true
         }
@@ -232,15 +232,15 @@ class AstVisualizerAppInteractionTest {
             model.parseCode()
         }
         waitUntil(timeoutMillis = 10_000) { !model.isParsing && model.astTree != null }
-        onNodeWithText("Export").performSemanticsAction(SemanticsActions.OnClick) { it() }
-        onNodeWithText("DOT (Core)").performSemanticsAction(SemanticsActions.OnClick) { it() }
+        onNodeWithText("Export").performSemanticsAction(SemanticsActions.OnClick) { assertTrue(it()) }
+        onNodeWithText("DOT (Core)").performSemanticsAction(SemanticsActions.OnClick) { assertTrue(it()) }
         runOnIdle {
             assertFalse(model.isExporting)
             assertTrue(files.writes.isEmpty())
             dialogs.saveResult = File("result.dot").absoluteFile
         }
-        onNodeWithText("Export").performSemanticsAction(SemanticsActions.OnClick) { it() }
-        onNodeWithText("DOT (Core)").performSemanticsAction(SemanticsActions.OnClick) { it() }
+        onNodeWithText("Export").performSemanticsAction(SemanticsActions.OnClick) { assertTrue(it()) }
+        onNodeWithText("DOT (Core)").performSemanticsAction(SemanticsActions.OnClick) { assertTrue(it()) }
         waitUntil(timeoutMillis = 10_000) { files.writes.isNotEmpty() && !model.isExporting }
         assertTrue(files.writes.single().second.contains("digraph"))
         onNodeWithText("Saved result.dot").assertExists()
@@ -248,8 +248,8 @@ class AstVisualizerAppInteractionTest {
             files.writeFailure.set("disk full")
             dialogs.saveResult = File("broken.dot").absoluteFile
         }
-        onNodeWithText("Export").performSemanticsAction(SemanticsActions.OnClick) { it() }
-        onNodeWithText("DOT (Core)").performSemanticsAction(SemanticsActions.OnClick) { it() }
+        onNodeWithText("Export").performSemanticsAction(SemanticsActions.OnClick) { assertTrue(it()) }
+        onNodeWithText("DOT (Core)").performSemanticsAction(SemanticsActions.OnClick) { assertTrue(it()) }
         waitUntil(timeoutMillis = 10_000) {
             !model.isExporting && model.operationMessage?.contains("disk full") == true
         }
@@ -289,7 +289,7 @@ class AstVisualizerAppInteractionTest {
             if (visible.value) testApp(model, dialogs)
         }
         runOnIdle {}
-        onNodeWithContentDescription("Browse").performSemanticsAction(SemanticsActions.OnClick) { it() }
+        onNodeWithContentDescription("Browse").performSemanticsAction(SemanticsActions.OnClick) { assertTrue(it()) }
         waitUntil(timeoutMillis = 10_000) { started.get() }
         runOnIdle { visible.value = false }
         waitUntil(timeoutMillis = 10_000) { cancelled.get() }

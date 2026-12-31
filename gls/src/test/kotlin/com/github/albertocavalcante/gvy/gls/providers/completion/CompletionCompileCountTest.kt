@@ -38,7 +38,7 @@ class CompletionCompileCountTest {
                 val initial = request.content.contains(CompletionProvider.DUMMY_IDENTIFIER) &&
                     !request.content.contains(DEF_DUMMY)
                 if (observeMiss.get() && request.uri == uri && initial) {
-                    request.workspaceClassLocator?.invoke("pkg.Hidden")
+                    request.workspaceClassLocator?.invoke("pkg.Hidden").let {}
                 }
                 return delegate.parse(request)
             }

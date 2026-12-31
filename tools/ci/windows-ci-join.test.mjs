@@ -34,20 +34,21 @@ test('Windows historical deprecations preserve provenance and require exactly on
   assert.equal(diagnostics.length, 13);
   const projected = collectDiagnostics(projectHistoricalToGradle994(log), { rootDir: 'D:/a/gvy/gvy', gradleVersion: '9.9.4' });
   assert.equal(projected.length, 13);
+  // KGP 2.3.0 Native deprecation debt is retired on Kotlin 2.5.0: all 13 historical events must fail against the live ledger.
   const windows = entries().filter(entry => entry.diagnostic.includes('windows-x86_64@zip'));
-  assert.equal(windows.length, 1);
-  assert.equal(evaluate(projected, entries(), now).accepted.length, 13);
+  assert.equal(windows.length, 0);
+  assert.equal(evaluate(projected, entries(), now).accepted.length, 0);
+  assert.equal(evaluate(projected, entries(), now).unexpected.length, 13);
   assert.equal(evaluate(diagnostics, entries(), now).ok, false);
-  assert.equal(evaluate(projected, entries().filter(entry => !windows.some(value => value.diagnostic === entry.diagnostic)), now).unexpected.length, 1);
   assert.equal(check(projectHistoricalToGradle994(log), entries(), { gradleVersion: '9.9.4' }).complete, false, 'selective historical traces do not invent command completion');
 });
 
-test('all Windows Native events retain first-party compiler debt and unproved overwrite diagnostics', () => {
+test('all Windows Native events retain first-party compiler debt, retired KGP deprecations and unproved overwrite diagnostics', () => {
   const log = fixture('native-windows-x64.txt');
   const result = check(projectHistoricalToGradle994(log), [...entries(), ...loadNativeDiagnosticPolicy(now)], { gradleVersion: '9.9.4' });
   assert.equal(result.diagnostics.length, 15);
-  assert.equal(result.accepted.length, 13);
-  assert.equal(result.unexpected.length, 2);
+  assert.equal(result.accepted.length, 0);
+  assert.equal(result.unexpected.length, 15);
   assert.ok(result.unexpected.some(value => value.includes('WindowsPaths.kt:95:22 Redundant call')));
   assert.ok(result.unexpected.some(value => value.startsWith('[emitter kotlin-native bundle provisioning]')));
   assert.equal(result.complete, false);
@@ -57,12 +58,12 @@ test('all Windows Native events retain first-party compiler debt and unproved ov
 test('Windows conditional debt remains denied by default with exact owned expiring metadata', () => {
   const policy = loadNativeDiagnosticPolicy(now);
   assert.equal(policy.length, 3);
-  const entry = policy.find(value => value.diagnostic.includes('windows-x86_64-2.3.0'));
+  const entry = policy.find(value => value.diagnostic.includes('windows-x86_64-2.5.0'));
   assert.equal(entry.requiresProof, 'native-provisioning-v1');
   assert.equal(entry.issue, 'https://github.com/albertocavalcante/gvy/issues/1603');
   assert.equal(entry.owner, 'gvy build and CI and Native maintainers');
   assert.equal(entry.expires, '2027-01-05');
-  const warning = 'Kotlin/Native bundle directory C:\\owned\\.konan\\kotlin-native-prebuilt-windows-x86_64-2.3.0 is not empty. Native bundle files will be overwritten.';
+  const warning = 'Kotlin/Native bundle directory C:\\owned\\.konan\\kotlin-native-prebuilt-windows-x86_64-2.5.0 is not empty. Native bundle files will be overwritten.';
   const log = warning + '\nBUILD SUCCESSFUL in 1s\n';
   const result = check(log, [...entries(), ...policy]);
   assert.equal(result.complete, true);

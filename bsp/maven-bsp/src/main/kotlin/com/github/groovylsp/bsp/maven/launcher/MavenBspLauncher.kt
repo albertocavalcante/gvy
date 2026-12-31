@@ -173,7 +173,7 @@ object MavenBspLauncher {
             // startListening() returns a plain Future, so a waiter bridges end of input into the same signal.
             val listening = launcher.startListening()
             executor.execute {
-                runCatching { listening.get() }
+                runCatching { listening.get() }.let {}
                 exitRequested.complete(Unit)
             }
             exitRequested.get()

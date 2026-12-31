@@ -116,7 +116,7 @@ class JacksonScenarioParser : ScenarioParser {
         scenario.xfail?.let { xfail ->
             require(xfail.issue > 0) { "xfail.issue must be a gvy issue number" }
             require(xfail.reason.isNotBlank()) { "xfail.reason must say what is wrong" }
-            xfail.match?.let { Regex(it) } // an invalid regex is a parse error, not a runtime surprise
+            xfail.match?.let { Regex(it) }.let {} // an invalid regex is a parse error, not a runtime surprise
         }
         ScenarioDefinition(scenario = scenario)
     } catch (e: JsonProcessingException) {

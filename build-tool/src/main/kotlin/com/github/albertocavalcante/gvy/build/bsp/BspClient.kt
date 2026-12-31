@@ -134,7 +134,7 @@ class BspClient(private val connection: BspConnectionDetails, private val worksp
                     newProcess.errorStream.bufferedReader(Charsets.UTF_8).useLines { lines ->
                         lines.forEach { logger.warn { "[BSP stderr] $it" } }
                     }
-                }
+                }.let {}
             },
             "bsp-client-${connection.name}-stderr",
         ).apply { isDaemon = true }.start()

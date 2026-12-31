@@ -70,5 +70,14 @@
     "nextAction": "Track an IntelliJ Platform Gradle Plugin release that removes Task.getAnt() usage in InstrumentCodeTask, validate the JetBrains plugin build and verifier against it, and remove these entries.",
     "acceptance": "JetBrains plugin validation passes on Gradle 9.9.4+ without Task.getAnt() deprecations; remove all eight entries.",
     "expires": "2027-01-05"
+  },
+  {
+    "diagnostic": "[task :compileTestKotlin] w: [DEPRECATED_LANGUAGE_VERSION] Language version 2.2 is deprecated and its support will be removed in a future version of Kotlin. Update the version to 2.3.",
+    "owner": "gvy JetBrains plugin and CI maintainers",
+    "issue": "https://github.com/albertocavalcante/gvy/issues/2920",
+    "reason": "editors/jetbrains pins KotlinVersion.KOTLIN_2_2 for IntelliJ Platform 2025.3-2026.2 binary compatibility while building with Kotlin 2.5.0, which emits DEPRECATED_LANGUAGE_VERSION during :compileTestKotlin.",
+    "nextAction": "Raise editors/jetbrains languageVersion/apiVersion to Kotlin 2.3+ once the minimum supported IntelliJ Platform sinceBuild bundles Kotlin 2.3 runtime compatibility, then remove this entry.",
+    "acceptance": "JetBrains plugin validation passes without DEPRECATED_LANGUAGE_VERSION diagnostics after raising sinceBuild and Kotlin languageVersion/apiVersion to 2.3+; remove this entry.",
+    "expires": "2027-01-05"
   }
 ]

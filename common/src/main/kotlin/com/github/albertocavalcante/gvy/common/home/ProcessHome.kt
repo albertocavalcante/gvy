@@ -63,7 +63,7 @@ object ProcessHome {
     @OptIn(ExperimentalPathApi::class)
     private fun createPrivateHomeDirectory(): Path =
         Files.createTempDirectory("gvy-no-home-").toAbsolutePath().also { dir ->
-            Runtime.getRuntime().addShutdownHook(Thread { runCatching { dir.deleteRecursively() } })
+            Runtime.getRuntime().addShutdownHook(Thread { runCatching { dir.deleteRecursively() }.let {} })
         }
 
     private fun acceptable(value: String?): Path? {

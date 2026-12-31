@@ -121,7 +121,7 @@ class RetiredWaiterTest {
         // The retirement woke the waiter at once; the stale compile it shared is still running (#1429)
         assertFalse(owner.isCompleted, "the waiter waited for the retired compile to finish")
         released.countDown()
-        runCatching { owner.await() }
+        runCatching { owner.await() }.let {}
         assertFalse(latchTimedOut.get(), "the test reached its answer only because a latch timed out")
 
         assertEquals("class OnDisk {}", answer?.sourceText, "the waiter must re-resolve to the file on disk")

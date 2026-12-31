@@ -48,8 +48,11 @@ class PluginDownloader internal constructor(
     private val ownsHttpClient: Boolean,
     private val maxDownloadBytes: Long,
 ) : Closeable {
+    /** Creates a downloader with its own HTTP client lifecycle. */
+    constructor(cacheDir: Path) : this(cacheDir, httpClient = null)
+
     /** When a client is supplied, its lifecycle remains the caller's responsibility. */
-    constructor(cacheDir: Path, httpClient: HttpClient? = null) : this(
+    constructor(cacheDir: Path, httpClient: HttpClient?) : this(
         cacheDir,
         httpClient ?: createHttpClient(),
         ownsHttpClient = httpClient == null,
@@ -196,8 +199,8 @@ class PluginDownloader internal constructor(
             logger.info { "Downloaded plugin to: $cachedPath" }
         }.onFailure { failure ->
             // Cancel the response rather than draining an oversized or interrupted body.
-            runCatching { channel.cancel(failure) }
-            runCatching { Files.deleteIfExists(tempFile) }
+            runCatching { channel.cancel(failure) }.let {}
+            runCatching { Files.deleteIfExists(tempFile) }.let {}
         }.getOrThrow()
     }
 

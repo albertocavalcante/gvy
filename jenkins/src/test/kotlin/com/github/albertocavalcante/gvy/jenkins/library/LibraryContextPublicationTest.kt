@@ -109,7 +109,7 @@ class LibraryContextPublicationTest {
             { request.analysis.copy(target = " ") },
             { request.analysis.copy(indexSchema = "") },
         )
-        invalidIdentities.forEach { create -> assertThrows<IllegalArgumentException> { create() } }
+        invalidIdentities.forEach { create -> assertThrows<IllegalArgumentException> { create().let {} } }
     }
 
     @Test

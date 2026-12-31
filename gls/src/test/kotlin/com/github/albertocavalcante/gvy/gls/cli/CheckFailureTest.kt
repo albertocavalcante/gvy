@@ -76,7 +76,7 @@ class CheckFailureTest {
             FormatCommand(),
             CheckCommand(analyze = { requested, _ ->
                 requested.delete()
-                requested.readText()
+                requested.readText().let {}
                 DiagnosticsCollectionResult(emptyList(), emptyList(), emptyList())
             }),
         )

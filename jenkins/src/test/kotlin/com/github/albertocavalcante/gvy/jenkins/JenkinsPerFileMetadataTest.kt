@@ -95,8 +95,12 @@ class JenkinsPerFileMetadataTest {
         val manager = manager()
         val a = jenkinsfile("a")
         val b = jenkinsfile("b")
-        val compileA = { manager.getClasspathForFile(a, "@Library('a') _\nnode { aStep() }") }
-        val compileB = { manager.getClasspathForFile(b, "@Library('b') _\nnode { bStep() }") }
+        fun compileA() {
+            manager.getClasspathForFile(a, "@Library('a') _\nnode { aStep() }").let {}
+        }
+        fun compileB() {
+            manager.getClasspathForFile(b, "@Library('b') _\nnode { bStep() }").let {}
+        }
 
         if (compileAFirst) {
             compileA()

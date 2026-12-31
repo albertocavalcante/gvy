@@ -21,7 +21,7 @@ function fixture(t, platform = 'linux', arch = 'x64') {
   const directory = realpathSync(mkdtempSync(join(tmpdir(), 'gvy-native-provisioning-test-')));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   const sourceRoot = join(directory, 'workspace'); mkdirSync(join(sourceRoot, 'gradle'), { recursive: true });
-  writeFileSync(join(sourceRoot, 'gradle/libs.versions.toml'), '[versions]\nkotlin = "2.3.0"\n');
+  writeFileSync(join(sourceRoot, 'gradle/libs.versions.toml'), '[versions]\nkotlin = "2.5.0"\n');
   const runnerTemp = join(directory, 'runner-temp'); mkdirSync(runnerTemp);
   const producer = platform === 'linux' ? 'launcher-linux-x64' : 'launcher-macos-arm64';
   const reportRoot = join(runnerTemp, 'launcher-gradle-evidence');
@@ -62,8 +62,8 @@ function fixture(t, platform = 'linux', arch = 'x64') {
 }
 
 test('version is pinned to the known catalog section and rejects ambiguity/unsupported versions', () => {
-  assert.equal(readPinnedKotlinVersion('[versions]\nkotlin = "2.3.0"\n[libraries]\nkotlin = "ignored"\n'), '2.3.0');
-  for (const text of ['', '[versions]\nkotlin = "2.3.20"\n', '[versions]\nkotlin = "2.3.0"\nkotlin = "2.3.0"\n']) invalid(() => readPinnedKotlinVersion(text));
+  assert.equal(readPinnedKotlinVersion('[versions]\nkotlin = "2.5.0"\n[libraries]\nkotlin = "ignored"\n'), '2.5.0');
+  for (const text of ['', '[versions]\nkotlin = "2.3.20"\n', '[versions]\nkotlin = "2.5.0"\nkotlin = "2.5.0"\n']) invalid(() => readPinnedKotlinVersion(text));
 });
 
 for (const [platform, arch] of [['linux', 'x64'], ['darwin', 'arm64']]) {
@@ -72,7 +72,7 @@ for (const [platform, arch] of [['linux', 'x64'], ['darwin', 'arm64']]) {
     assert.deepEqual(preflight.context, context);
     assert.equal(preflight.invocationId, invocationId);
     assert.equal(preflight.target, f.options.target);
-    assert.equal(preflight.kotlinVersion, '2.3.0');
+    assert.equal(preflight.kotlinVersion, '2.5.0');
     assert.equal(lstatSync(preflight.freshRoot.path).mode & 0o777, 0o700);
     assert.equal(lstatSync(preflight.freshRoot.path).uid, process.getuid());
     assert.deepEqual(readdirSync(preflight.freshRoot.path), []);
@@ -191,7 +191,7 @@ test('verification rejects failed/incomplete/mismatched preliminary report and e
 test('verification rejects wrong/duplicate/malformed provisioning messages and incomplete raw capture', t => {
   for (const mutate of [
     x => x.raw.replace(x.home, '/CANARY/shared/.konan/other'), x => x.raw.replace('linux-x86_64', 'windows-x86_64'),
-    x => x.raw.replace('2.3.0', '2.3.20'), x => x.raw.replace(x.message, x.message + '\n' + x.message),
+    x => x.raw.replace('2.5.0', '2.3.20'), x => x.raw.replace(x.message, x.message + '\n' + x.message),
     x => x.raw.replace('files will be overwritten.', 'files will be overwritten!'),
     x => x.raw.replace(x.message, '  ' + x.message.replace(x.home, '/CANARY/unsafe')),
     x => x.raw.replace('BUILD SUCCESSFUL in 1s\n', ''),

@@ -64,7 +64,7 @@ class GradleDistributionInstallFailureTest {
     fun tearDown() {
         // Release stalled handlers first so server threads can finish, then close everything the test opened.
         releases.forEach { it.countDown() }
-        connections.forEach { runCatching { it.close() } }
+        connections.forEach { runCatching { it.close() }.let {} }
         servers.forEach { it.stop(0) }
         serverExecutors.forEach { it.shutdownNow() }
     }

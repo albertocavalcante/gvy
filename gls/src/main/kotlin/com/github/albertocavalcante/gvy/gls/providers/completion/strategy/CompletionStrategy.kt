@@ -79,10 +79,9 @@ internal fun interface CompletionStrategy {
                     notApplicable(strategy::class.simpleName ?: "unknown")
                 }
 
-                result.fold(
-                    ifLeft = { /* skip non-applicable strategies */ },
-                    ifRight = { items -> allItems.addAll(items) },
-                )
+                if (result is Either.Right) {
+                    allItems.addAll(result.value)
+                }
             }
 
             allItems.right()

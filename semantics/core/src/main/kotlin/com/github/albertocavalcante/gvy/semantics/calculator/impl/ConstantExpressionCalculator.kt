@@ -66,7 +66,7 @@ class ConstantExpressionCalculator : TypeCalculator<Any> {
     }
 
     private fun readValueProperty(node: Any): ValuePropertyResult {
-        val accessor = accessorCache.get(node.javaClass)
+        val accessor: ValueAccessor = accessorCache.get(node.javaClass)
         val valueResult = when (accessor) {
             ValueAccessor.Missing -> return ValuePropertyResult.Missing
             is ValueAccessor.Getter -> runCatching { accessor.method.invoke(node) }

@@ -108,7 +108,7 @@ class IdleReleasingCacheTest {
 
     @Test
     fun `lease releases its hold when the block throws`() {
-        runCatching { cache.lease("a") { error("boom") } }
+        runCatching { cache.lease("a") { error("boom") } }.let {}
 
         advance(6.minutes)
         assertEquals(1, cache.releaseIdle())
