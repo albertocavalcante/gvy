@@ -1363,7 +1363,7 @@ jobs:
             exit 1
           fi
           if grep -qxF scorecard-ack <<<"${labels}"; then
-            echo "::warning title=Scenario removal gate::scenarios removed or disabled, acknowledged by scorecard-ack"
+            echo "::notice title=Scenario removal gate::scenarios removed or disabled, acknowledged by scorecard-ack"
             exit 0
           fi
           echo "::error title=Scenario removal gate::this pull request removes or disables scenarios (see the job" \
