@@ -228,7 +228,8 @@ test('all transitive tools/ci inputs of run-gradle.mjs trigger the JetBrains pro
 
 test('website and VS Code client paths narrow PR coverage without changing push coverage', () => {
   const websitePaths = ['docs/website/package.json', 'docs/website/bun.lock', 'docs/website/src/content/docs/example.mdx',
-    'docs/website/scripts/generate.mjs', 'docs/website/tests/e2e/fixtures.ts', 'docs/website/experiments/tests/journeys.spec.js',
+    'docs/website/scripts/generate.mjs', 'docs/website/scripts/generate.mts', 'docs/website/scripts/compat.cts',
+    'docs/website/tests/e2e/fixtures.ts', 'docs/website/experiments/tests/journeys.spec.js',
     'docs/website/.gitignore', 'docs/website/public/favicon.svg', 'docs/website/tests/e2e/matrix.spec.ts-snapshots/home.png.license'];
   const clientPaths = ['editors/code/client/src/extension.ts', 'editors/code/client/src/features/fileExecution/javaArguments.ts',
     'editors/code/client/src/test/new.test.ts'];
@@ -388,6 +389,7 @@ test('granular PR scoping narrows maven, launcher and server E2E while keeping p
   assert.equal(classifyPaths(['gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/services/Foo.kt'], { pullRequest: true }).runMemorySamplerCheck, false);
   assert.equal(classifyPaths(['tools/ci/gradle-memory-probe.mjs'], { pullRequest: true }).runMemorySamplerCheck, true);
   assert.equal(classifyPaths(['tools/ci/run-gradle.mjs'], { pullRequest: true }).runMemorySamplerCheck, true);
+  assert.equal(classifyPaths(['tools/ci/run-gradle.mts'], { pullRequest: true }).runMemorySamplerCheck, true);
   assert.equal(classifyPaths(['gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/services/Foo.kt'], { pullRequest: false }).runMemorySamplerCheck, true);
   // build-tool edits need maven + server E2E, not launcher.
   assert.deepEqual(subflags(['build-tool/src/main/kotlin/Maven.kt'], true), [true, true, false, true]);
@@ -397,4 +399,21 @@ test('granular PR scoping narrows maven, launcher and server E2E while keeping p
   for (const path of ['build.gradle.kts', 'gradle/libs.versions.toml', '.github/workflows/ci.yml', 'new-module/src/Foo.kt']) {
     assert.deepEqual(subflags([path], true), [true, true, true, true], `conservative PR: ${path}`);
   }
+});
+
+test('.mts paths under docs/website skip JVM CI on PRs while tools .mts inputs stay gated', () => {
+  for (const path of ['docs/website/scripts/build.mts', 'docs/website/src/utils/nav.mts']) {
+    const pr = classifyPaths([path], { pullRequest: true });
+    assert.deepEqual(applicability(pr), [false, false, false, false], `PR: ${path}`);
+    assert.equal(pr.paths[0].reason, 'documentation website input');
+    const push = classifyPaths([path], { pullRequest: false });
+    assert.deepEqual(applicability(push), [true, true, false, false], `push: ${path}`);
+  }
+  for (const path of ['tools/ci/example.mts', 'tools/tsconfig.json']) {
+    const pr = classifyPaths([path], { pullRequest: true });
+    assert.deepEqual(applicability(pr), [true, true, false, false], `PR: ${path}`);
+    assert.equal(pr.paths[0].reason, 'build or executable input');
+  }
+  const perfPr = classifyPaths(['tools/perf/example.mts'], { pullRequest: true });
+  assert.deepEqual([perfPr.runMain, perfPr.runMaven, perfPr.runLauncher, perfPr.runProtoCheck], [true, false, false, false]);
 });

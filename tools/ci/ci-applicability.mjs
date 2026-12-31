@@ -32,7 +32,7 @@ const sharedJetbrainsCiInputs = new Set([
 // CodeNarc tests load the documented `.codenarc` snippet (#1477); startup smoke tests read the server-stats contract.
 const executableDocs = new Set(['docs/user/jenkins.md', 'docs/lsp/server-stats.md']);
 // Website code, content and assets have their own build/browser tests. Unknown inputs stay conservative.
-const websiteInput = /^docs\/website\/(?:.*\.(?:astro|css|html|js|mjs|cjs|ts|tsx|jsx|json|md|mdx|svg|png|jpe?g|webp|gif|ico|woff2?|ya?ml|license)|(?:.*\/)?(?:bun\.lockb?|\.gitignore))$/;
+const websiteInput = /^docs\/website\/(?:.*\.(?:astro|css|html|js|mjs|cjs|ts|mts|cts|tsx|jsx|json|md|mdx|svg|png|jpe?g|webp|gif|ico|woff2?|ya?ml|license)|(?:.*\/)?(?:bun\.lockb?|\.gitignore))$/;
 // The Jenkins test and startup stats consume client files from the JVM CI jobs.
 const clientSource = /^editors\/code\/client\/src\/.*\.ts$/;
 const clientFixture = /(?:^|\/)(?:resources|fixtures|snapshots|workspaces|testdata)(?:\/|$)/;
@@ -48,7 +48,7 @@ const launcherIndependentModule = /^(?:parser|semantics|semantics-native|diagnos
 const glsLauncherIndependent = /^gls\/src\/main\/kotlin\/com\/github\/albertocavalcante\/gvy\/gls\/(?!cli\/|execution\/|Main\.kt$|GroovyLanguageServer\.kt$|ParentProcessWatchdog\.kt$|RuntimeFacts\.kt$)/;
 const serverE2eIndependentModule = /^(?:viz\/desktop|repl|jupyter|refactor|bsp|launcher|jvm-metadata|tools\/jenkins-extractor)\//;
 const protoIndependentModule = /^(?:gls|parser|semantics|semantics-native|diagnostics|jenkins|dsl|ext|fmt|indexer\/core|markdown|reports|source|viz|repl|jupyter|refactor|bsp|build-tool|launcher|tests|jvm-metadata|test-utils|editors\/code|tools\/detekt-rules|tools\/lint|tools\/perf|tools\/quality|tools\/jenkins-extractor)\//;
-const memorySamplerInput = /^(?:tools\/ci\/(?:gradle-memory-.*|run-gradle\.mjs)|\.github\/workflows\/ci\.yml)$/;
+const memorySamplerInput = /^(?:tools\/ci\/(?:gradle-memory-.*|run-gradle\.(?:mjs|mts))|\.github\/workflows\/ci\.yml)$/;
 
 /** Unknown inputs are conservatively tested. Fixtures are never excluded by suffix. */
 export function classifyPaths(paths, { pullRequest = false } = {}) {

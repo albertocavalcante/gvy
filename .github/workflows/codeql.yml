@@ -13,6 +13,8 @@ on:
     paths:
       - 'editors/code/**'
       - '**/*.ts'
+      - '**/*.mts'
+      - '**/*.cts'
       - '**/*.js'
       - '**/*.mjs'
       - '**/*.cjs'

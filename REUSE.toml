@@ -405,6 +405,7 @@ path = [
   "tools/release-please/README.md",
   "tools/release-please/config.json",
   "tools/release-please/manifest.json",
+  "tools/tsconfig.json",
   "user.bazelrc.template",
   "viz/desktop/README.md",
 ]
