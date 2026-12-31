@@ -48,6 +48,7 @@ test('binds complete evidence to source, run, invocation and command and reports
   assert.equal(result.tests.locallyCachedAttempts, 1);
   assert.equal(result.metrics.actionSummary.actionsExecuted, '1');
   assert.equal(result.timing.elapsedMillis, 1000);
+  assert.equal(result.repeatedFetches, 0);
 });
 
 test('requires positive test execution evidence even for cached passing summaries', () => {
@@ -298,5 +299,112 @@ test('accepts sharded test targets across raw and projected BEP evidence', () =>
     assert.equal(result.tests.summaries[0].runs, 4);
     assert.equal(result.tests.summaries[0].cachedRuns, 2);
     assert.equal(result.tests.locallyCachedAttempts, 2);
+  }
+});
+
+test('allows repeated fetch event IDs with matching payloads across raw and projected BEP', () => {
+  const fetchId = { fetch: { url: 'https://example.invalid/archive.tar.gz', downloader: 'HTTP' } };
+  const repeated = events();
+  repeated.splice(2, 0, { id: fetchId, fetch: {} }, { id: { fetch: { downloader: 'HTTP', url: 'https://example.invalid/archive.tar.gz' } }, fetch: {} });
+  repeated[0].children.push(fetchId);
+  for (const projected of [false, true]) {
+    const text = projected ? projectBep(serialize(repeated), context) : serialize(repeated);
+    const result = evaluateEvidence(text, context, 0);
+    assert.equal(result.ok, true, result.errors.join('\n'));
+    assert.equal(result.complete, true);
+    assert.deepEqual(result.errors, []);
+    assert.equal(result.repeatedFetches, 1);
+  }
+});
+
+test('allows repeated fetch event IDs with differing payloads from retried downloads', () => {
+  const fetchId = { fetch: { url: 'https://example.invalid/retry.tar.gz', downloader: 'HTTP' } };
+  const retried = events();
+  retried.splice(2, 0,
+    { id: fetchId, fetch: {} },
+    { id: fetchId, fetch: { success: true } },
+  );
+  retried[0].children.push(fetchId);
+  for (const projected of [false, true]) {
+    const text = projected ? projectBep(serialize(retried), context) : serialize(retried);
+    const result = evaluateEvidence(text, context, 0);
+    assert.equal(result.ok, true, result.errors.join('\n'));
+    assert.equal(result.complete, true);
+    assert.deepEqual(result.errors, []);
+    assert.equal(result.repeatedFetches, 1);
+  }
+});
+
+test('still rejects repeated event IDs for every non-fetch event kind', () => {
+  const cases = [
+    { name: 'buildMetadata', duplicate: list => list.splice(2, 0, structuredClone(list[1])) },
+    { name: 'actionCompleted', duplicate: list => list.splice(3, 0, structuredClone(list[2])) },
+    { name: 'targetCompleted', duplicate: list => list.splice(4, 0, structuredClone(list[3])) },
+    {
+      name: 'progress',
+      duplicate: list => {
+        const progress = { id: { progress: { opaqueCount: 1 } }, progress: {} };
+        list[0].children.push(progress.id);
+        list.splice(2, 0, progress, structuredClone(progress));
+      },
+    },
+  ];
+  for (const { name, duplicate } of cases) {
+    const list = events();
+    duplicate(list);
+    for (const projected of [false, true]) {
+      const text = projected ? projectBep(serialize(list), context) : serialize(list);
+      const result = evaluateEvidence(text, context, 0);
+      assert.equal(result.ok, false, `${name} (projected=${projected})`);
+      assert.equal(result.complete, false, `${name} (projected=${projected})`);
+      assert.equal(result.repeatedFetches, 0, `${name} (projected=${projected})`);
+      assert.ok(result.errors.includes('Duplicate event ID'), `${name}: ${result.errors.join('; ')}`);
+    }
+  }
+});
+
+test('still fails when a build fails or aborts despite repeated fetch events', () => {
+  const fetchId = { fetch: { url: 'https://example.invalid/broken.tar.gz', downloader: 'HTTP' } };
+
+  const failedExit = events();
+  failedExit.splice(2, 0, { id: fetchId, fetch: {} }, { id: fetchId, fetch: {} });
+  failedExit[0].children.push(fetchId);
+  failedExit[8].finished.exitCode = { name: 'BUILD_FAILURE', code: 1 };
+  for (const projected of [false, true]) {
+    const text = projected ? projectBep(serialize(failedExit), context) : serialize(failedExit);
+    const result = evaluateEvidence(text, context, 1);
+    assert.equal(result.ok, false);
+    assert.equal(result.complete, true);
+    assert.equal(result.bazelExitCode, 1);
+    assert.equal(result.repeatedFetches, 1);
+    assert.ok(result.errors.includes('Bazel invocation failed'));
+  }
+
+  const abortedTarget = events();
+  abortedTarget.splice(2, 0, { id: fetchId, fetch: {} }, { id: fetchId, fetch: { success: true } });
+  abortedTarget[0].children.push(fetchId);
+  abortedTarget[5] = { id: abortedTarget[5].id, aborted: { reason: 'LOADING_FAILURE' } };
+  for (const projected of [false, true]) {
+    const text = projected ? projectBep(serialize(abortedTarget), context) : serialize(abortedTarget);
+    const result = evaluateEvidence(text, context, 0);
+    assert.equal(result.ok, false);
+    assert.equal(result.targets.aborted, 1);
+    assert.equal(result.repeatedFetches, 1);
+    assert.ok(result.errors.includes('Aborted build event'));
+  }
+
+  const abortedFetch = events();
+  abortedFetch.splice(2, 0,
+    { id: fetchId, fetch: {} },
+    { id: fetchId, aborted: { reason: 'LOADING_FAILURE' } },
+  );
+  abortedFetch[0].children.push(fetchId);
+  for (const projected of [false, true]) {
+    const text = projected ? projectBep(serialize(abortedFetch), context) : serialize(abortedFetch);
+    const result = evaluateEvidence(text, context, 0);
+    assert.equal(result.ok, false);
+    assert.equal(result.targets.aborted, 1);
+    assert.equal(result.repeatedFetches, 1);
+    assert.ok(result.errors.includes('Aborted build event'));
   }
 });

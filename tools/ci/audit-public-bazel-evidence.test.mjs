@@ -201,3 +201,23 @@ test('public profile audit rejects gzip bytes, legacy gzip files and mixed contr
     assert.equal(auditPublicRoot(mixed.root).ok, false);
   }
 });
+
+test('privacy audit accepts repeated fetch events and rejects tampered repeatedFetches counts', t => {
+  const f = fixture(t);
+  const events = readFileSync(join(f.invocation, 'bep.json'), 'utf8').trim().split('\n').map(line => JSON.parse(line));
+  const fetchId = { fetch: { url: 'https://example.invalid/shared.tar.gz', downloader: 'HTTP' } };
+  events.splice(2, 0, { id: fetchId, fetch: {} }, { id: fetchId, fetch: { success: true } });
+  events[0].children.push(fetchId);
+  const bep = projectBep(events.map(event => JSON.stringify(event)).join('\n'), context);
+  const summary = publicSummary(bep, context, { commandExitCode: 0, captureExitCode: 0, commandSignal: null }, 'bazel-build', false);
+  assert.equal(summary.ok, true);
+  assert.equal(summary.complete, true);
+  assert.equal(summary.repeatedFetches, 1);
+  writeFileSync(join(f.invocation, 'bep.json'), bep);
+  writeFileSync(join(f.invocation, 'summary.json'), canonicalJson(summary));
+  f.reseal();
+  assert.equal(auditPublicRoot(f.root).ok, true);
+  writeFileSync(join(f.invocation, 'summary.json'), canonicalJson({ ...summary, repeatedFetches: 0 }));
+  f.reseal();
+  assert.equal(auditPublicRoot(f.root).ok, false);
+});
