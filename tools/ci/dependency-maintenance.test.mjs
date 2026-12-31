@@ -332,7 +332,7 @@ test('synthetic CLI tests leave an inherited CI summary untouched', t => {
     '--test', '--test-reporter=tap',
     '--test-name-pattern=^(?:CLI fails closed|a failed build still reports)',
     fileURLToPath(new URL('./dependency-maintenance.test.mjs', import.meta.url)),
-    fileURLToPath(new URL('./bazel-diagnostics.test.mjs', import.meta.url)),
+    fileURLToPath(new URL('./bazel-diagnostics.test.mts', import.meta.url)),
   ], { encoding: 'utf8', env, timeout: 30_000 });
   assert.equal(result.status, 0, result.stdout + result.stderr);
   assert.match(result.stdout, /# pass 3\b/);

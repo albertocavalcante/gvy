@@ -4,16 +4,19 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import { checkGradleDiagnostics, collectDiagnostics, loadNativeDiagnosticPolicy, validateNativeDiagnosticPolicy } from './check-gradle-diagnostics.mjs';
-import { evaluate, expandDiagnosticExceptions } from './bazel-diagnostics.mjs';
+import { checkGradleDiagnostics, collectDiagnostics, loadNativeDiagnosticPolicy, validateNativeDiagnosticPolicy } from './check-gradle-diagnostics.mts';
+import type { CheckGradleDiagnosticsInput } from './check-gradle-diagnostics.mts';
+import { evaluate, expandDiagnosticExceptions } from './bazel-diagnostics.mts';
 
 const now = new Date('2026-11-12T00:00:00Z');
-const fixture = name => readFileSync(new URL(`./fixtures/${name}`, import.meta.url), 'utf8');
+const fixture = (name: string): string => readFileSync(new URL(`./fixtures/${name}`, import.meta.url), 'utf8');
 const entries = () => expandDiagnosticExceptions(JSON.parse(readFileSync(new URL('./gradle-diagnostics.json', import.meta.url), 'utf8')));
-const check = (log, exceptions, extra = {}) => checkGradleDiagnostics({ log, exceptions, now,
-  rootDir: 'D:/a/gvy/gvy', gradleVersion: '9.8.2', commandExitCode: 0, captureExitCode: 0, ...extra });
+const check = (log: string, exceptions: unknown, extra: Partial<CheckGradleDiagnosticsInput> = {}) => checkGradleDiagnostics({
+  log, exceptions, now,
+  rootDir: 'D:/a/gvy/gvy', gradleVersion: '9.8.2', commandExitCode: 0, captureExitCode: 0, ...extra,
+});
 // Adapt immutable Gradle 9.8.2 historical fixture to Gradle 9.9.4's updated KGP wording and codec line shift.
-const projectHistoricalToGradle994 = log => log
+const projectHistoricalToGradle994 = (log: string): string => log
   .replaceAll('docs.gradle.org/9.8.2/userguide/', 'docs.gradle.org/9.9.4/userguide/')
   .replaceAll(
     'This enum type is used by the Kotlin Gradle Plugin 2.0.x line. Upgrade to KGP 2.1.0 or later,',
@@ -23,13 +26,17 @@ const projectHistoricalToGradle994 = log => log
 
 test('Windows historical deprecations preserve provenance and require exactly one new notation identity', () => {
   const log = fixture('gradle-native-windows-x64.txt');
-  const provenance = JSON.parse(fixture('gradle-native-windows-provenance.json'));
+  const provenance = JSON.parse(fixture('gradle-native-windows-provenance.json')) as {
+    sourceHead: string;
+    runId: string;
+    fixtures: { jobConclusion: string; sha256: string; events: unknown[] }[];
+  };
   assert.equal(provenance.sourceHead, '67ff51dc47c7fdc328d6518dcd45a99e263ac8cd');
   assert.equal(provenance.runId, '43178483058');
   assert.equal(provenance.fixtures[0].jobConclusion, 'failure');
   assert.equal(provenance.fixtures[0].sha256, createHash('sha256').update(log).digest('hex'));
   assert.equal(provenance.fixtures[0].events.length, 13);
-  assert.equal(log.match(/has been deprecated/g).length, 13);
+  assert.equal(log.match(/has been deprecated/g)?.length, 13);
   const diagnostics = collectDiagnostics(log, { rootDir: 'D:/a/gvy/gvy', gradleVersion: '9.8.2' });
   assert.equal(diagnostics.length, 13);
   const projected = collectDiagnostics(projectHistoricalToGradle994(log), { rootDir: 'D:/a/gvy/gvy', gradleVersion: '9.9.4' });
@@ -59,6 +66,7 @@ test('Windows conditional debt remains denied by default with exact owned expiri
   const policy = loadNativeDiagnosticPolicy(now);
   assert.equal(policy.length, 3);
   const entry = policy.find(value => value.diagnostic.includes('windows-x86_64-2.5.0'));
+  assert.ok(entry, 'expected Windows native provisioning policy entry');
   assert.equal(entry.requiresProof, 'native-provisioning-v1');
   assert.equal(entry.issue, 'https://github.com/albertocavalcante/gvy/issues/1603');
   assert.equal(entry.owner, 'gvy build and CI and Native maintainers');

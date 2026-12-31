@@ -5,9 +5,29 @@ import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+export interface DiagnosticException {
+  diagnostic: string;
+  owner: string;
+  issue: string;
+  reason: string;
+  nextAction: string;
+  acceptance: string;
+  expires: string;
+  requiresProof?: string;
+}
+
+export interface DiagnosticEvaluation {
+  ok: boolean;
+  unexpected: string[];
+  accepted: DiagnosticException[];
+  exceptions: DiagnosticException[];
+}
+
+const errorMessage = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+
 // Exact diagnostics, never regex allowlists: another file/target is new debt.
-export function collectDiagnostics(log) {
-  const diagnostics = new Set();
+export function collectDiagnostics(log: string): string[] {
+  const diagnostics = new Set<string>();
   let dependency = '';
   let action = 'unknown target';
   for (const raw of log.split(/\r?\n/)) {
@@ -44,16 +64,17 @@ const GROUP_V2_KEYS = new Set([
   'id', 'owner', 'issue', 'expires', 'reason', 'nextAction', 'acceptance', 'diagnostics', 'requiresProof',
 ]);
 const DIAGNOSTIC_ITEM_KEYS = new Set(['diagnostic', 'requiresProof']);
+const REQUIRED_FIELDS = ['diagnostic', 'owner', 'issue', 'reason', 'nextAction', 'acceptance', 'expires'] as const;
 
-function normalizeTextField(value, field) {
+function normalizeTextField(value: unknown, field: string): string {
   if (typeof value === 'string') return value;
-  if (Array.isArray(value) && value.length > 0 && value.every(line => typeof line === 'string' && line.trim())) {
+  if (Array.isArray(value) && value.length > 0 && value.every((line): line is string => typeof line === 'string' && line.trim().length > 0)) {
     return value.join(' ');
   }
   throw new Error(`Exception requires ${field}`);
 }
 
-function isPlainObject(value) {
+function isPlainObject(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
@@ -61,16 +82,16 @@ function isPlainObject(value) {
  * Expands either a v1 flat exception array or a v2 grouped diagnostic ledger
  * ({ schemaVersion: 2, groups: [...] }) into flat exact-diagnostic entries.
  */
-export function expandDiagnosticExceptions(raw) {
-  if (Array.isArray(raw)) return raw;
+export function expandDiagnosticExceptions(raw: unknown): DiagnosticException[] {
+  if (Array.isArray(raw)) return raw as DiagnosticException[];
   if (!isPlainObject(raw)) throw new Error('Exceptions must be an array or schemaVersion 2 ledger');
   for (const key of Object.keys(raw)) {
     if (!LEDGER_V2_KEYS.has(key)) throw new Error(`Unknown diagnostic ledger key: ${key}`);
   }
-  if (raw.schemaVersion !== 2) throw new Error(`Unsupported diagnostic ledger schemaVersion: ${raw.schemaVersion}`);
+  if (raw.schemaVersion !== 2) throw new Error(`Unsupported diagnostic ledger schemaVersion: ${String(raw.schemaVersion)}`);
   if (!Array.isArray(raw.groups)) throw new Error('Diagnostic ledger groups must be an array');
-  const groupIds = new Set();
-  const expanded = [];
+  const groupIds = new Set<string>();
+  const expanded: DiagnosticException[] = [];
   for (const group of raw.groups) {
     if (!isPlainObject(group)) throw new Error('Diagnostic ledger group must be an object');
     for (const key of Object.keys(group)) {
@@ -88,8 +109,8 @@ export function expandDiagnosticExceptions(raw) {
     const nextAction = normalizeTextField(group.nextAction, 'nextAction');
     const acceptance = normalizeTextField(group.acceptance, 'acceptance');
     for (const item of group.diagnostics) {
-      let diagnostic;
-      let itemRequiresProof;
+      let diagnostic: unknown;
+      let itemRequiresProof: unknown;
       if (typeof item === 'string') {
         diagnostic = item;
       } else if (isPlainObject(item)) {
@@ -101,7 +122,7 @@ export function expandDiagnosticExceptions(raw) {
       } else {
         throw new Error(`Diagnostic group ${group.id} contains an invalid diagnostic item`);
       }
-      const entry = {
+      const entry: Record<string, unknown> = {
         diagnostic,
         owner: group.owner,
         issue: group.issue,
@@ -112,18 +133,20 @@ export function expandDiagnosticExceptions(raw) {
       };
       const requiresProof = itemRequiresProof ?? group.requiresProof;
       if (requiresProof !== undefined) entry.requiresProof = requiresProof;
-      expanded.push(entry);
+      expanded.push(entry as unknown as DiagnosticException);
     }
   }
   return expanded;
 }
 
-export function evaluate(diagnostics, exceptions, now = new Date()) {
+export function evaluate(diagnostics: readonly string[], exceptions: unknown, now: Date = new Date()): DiagnosticEvaluation {
   const expanded = expandDiagnosticExceptions(exceptions);
-  const known = new Map();
+  const known = new Map<string, DiagnosticException>();
   for (const entry of expanded) {
-    for (const field of ['diagnostic', 'owner', 'issue', 'reason', 'nextAction', 'acceptance', 'expires']) {
-      if (typeof entry?.[field] !== 'string' || !entry[field].trim()) {
+    if (!isPlainObject(entry)) throw new Error('Exception requires diagnostic');
+    for (const field of REQUIRED_FIELDS) {
+      const value = entry[field];
+      if (typeof value !== 'string' || !value.trim()) {
         throw new Error(`Exception requires ${field}`);
       }
     }
@@ -138,41 +161,44 @@ export function evaluate(diagnostics, exceptions, now = new Date()) {
     known.set(entry.diagnostic, entry);
   }
   const unexpected = diagnostics.filter(value => !known.has(value));
-  const accepted = diagnostics.filter(value => known.has(value)).map(value => known.get(value));
+  const accepted = diagnostics.flatMap(value => {
+    const entry = known.get(value);
+    return entry ? [entry] : [];
+  });
   return { ok: unexpected.length === 0, unexpected, accepted, exceptions: expanded };
 }
 
-function main(args) {
-  let baseline;
-  let report;
-  const logs = [];
+function main(args: readonly string[]): void {
+  let baseline: string | undefined;
+  let report: string | undefined;
+  const logs: string[] = [];
   for (let index = 0; index < args.length; index++) {
     if (args[index] === '--baseline') baseline = args[++index];
     else if (args[index] === '--report') report = args[++index];
     else logs.push(args[index]);
   }
-  if (!baseline || !report || !logs.length) throw new Error('Usage: bazel-diagnostics.mjs --baseline FILE --report DIR LOG...');
+  if (!baseline || !report || !logs.length) throw new Error('Usage: bazel-diagnostics.mts --baseline FILE --report DIR LOG...');
   mkdirSync(report, { recursive: true });
-  const errors = [];
-  let result = { ok: false, unexpected: [], accepted: [], exceptions: [] };
-  const contents = [];
+  const errors: string[] = [];
+  let result: DiagnosticEvaluation = { ok: false, unexpected: [], accepted: [], exceptions: [] };
+  const contents: string[] = [];
   for (const path of logs) {
     try {
       const log = readFileSync(path, 'utf8');
       if (!/INFO: Build completed successfully,/.test(log)) errors.push(`Missing successful completion in ${path}`);
       contents.push(log);
     } catch (error) {
-      errors.push(error.message);
+      errors.push(errorMessage(error));
     }
   }
   try {
     result = evaluate(collectDiagnostics(contents.join('\n')), JSON.parse(readFileSync(baseline, 'utf8')));
   } catch (error) {
-    errors.push(error.message);
+    errors.push(errorMessage(error));
   }
   result.ok &&= errors.length === 0;
-  const escape = value => String(value).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
-  const debts = new Map();
+  const escape = (value: unknown): string => String(value).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+  const debts = new Map<string, DiagnosticException & { count: number }>();
   for (const entry of result.exceptions) {
     const key = JSON.stringify([entry.owner, entry.issue, entry.reason, entry.nextAction, entry.acceptance, entry.expires]);
     const debt = debts.get(key) ?? { ...entry, count: 0 };
@@ -206,5 +232,5 @@ function main(args) {
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try { main(process.argv.slice(2)); }
-  catch (error) { console.error(error.message); process.exitCode = 1; }
+  catch (error) { console.error(errorMessage(error)); process.exitCode = 1; }
 }

@@ -146,7 +146,7 @@ jobs:
         run: node tools/ci/dependency-maintenance.mjs ${OVERDUE_FLAG:+"$OVERDUE_FLAG"}
       - name: Classify exact revisions
         id: filter
-        run: node tools/ci/ci-applicability.mjs "$RUNNER_TEMP/ci-applicability.json"
+        run: node tools/ci/ci-applicability.mts "$RUNNER_TEMP/ci-applicability.json"
       # The standalone Sanity Check workflow covers stacked PRs. Main-targeted PRs share this required runner.
       - name: Run PR sanity checks
         id: sanity
@@ -327,7 +327,7 @@ jobs:
       - name: Run Lint
         env:
           GVY_MAVEN_CENTRAL_FALLBACK: 'false'
-        run: node tools/ci/run-gradle.mjs --report-root "$RUNNER_TEMP/gradle-evidence" --producer lint lint --parallel --max-workers=4 --build-cache --stacktrace
+        run: node tools/ci/run-gradle.mts --report-root "$RUNNER_TEMP/gradle-evidence" --producer lint lint --parallel --max-workers=4 --build-cache --stacktrace
 
       - name: Record job identity
         if: ${{ !cancelled() }}
@@ -416,7 +416,7 @@ jobs:
           persist-credentials: false
 
       - name: Set up Node.js for profiling tools
-        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
 
@@ -483,7 +483,7 @@ jobs:
         timeout-minutes: 2
         env:
           GVY_MEMORY_PROBE_NATIVE_TEST: 'true'
-        run: node --test tools/ci/gradle-memory-probe.test.mjs
+        run: node --test tools/ci/gradle-memory-probe.test.mts
       - name: Setup licensing tools
         uses: ./.github/actions/setup-licensing
 
@@ -543,7 +543,7 @@ jobs:
         env:
           GVY_GRADLE_MEMORY_PROBE: ${{ runner.os == 'Linux' && runner.environment == 'github-hosted' && 'true' || 'false' }}
         run: >-
-          node tools/ci/run-gradle.mjs --report-root "$RUNNER_TEMP/gradle-evidence" --producer proto-generation
+          node tools/ci/run-gradle.mts --report-root "$RUNNER_TEMP/gradle-evidence" --producer proto-generation
           :schemas:generateProtos :indexer:scip:generateProtos --rerun-tasks --max-workers=2 --build-cache --stacktrace
 
       - name: Compile and Run Unit Tests
@@ -566,7 +566,7 @@ jobs:
           if [[ -n "${GRADLE_SCAN_FLAG}" ]]; then
             args+=("${GRADLE_SCAN_FLAG}")
           fi
-          node tools/ci/run-gradle.mjs --report-root "$RUNNER_TEMP/gradle-evidence" --producer unit "${args[@]}"
+          node tools/ci/run-gradle.mts --report-root "$RUNNER_TEMP/gradle-evidence" --producer unit "${args[@]}"
 
       # Required desktop verification reuses this job's unit-test execution data.
       - name: Verify Desktop Coverage
@@ -579,7 +579,7 @@ jobs:
             echo "::error::Desktop coverage data from the unit producer is missing."
             exit 1
           fi
-          node tools/ci/run-gradle.mjs --report-root "$RUNNER_TEMP/gradle-evidence" --producer desktop-coverage :viz:desktop:koverXmlReport :viz:desktop:koverVerify --no-parallel --max-workers=2 --build-cache --stacktrace
+          node tools/ci/run-gradle.mts --report-root "$RUNNER_TEMP/gradle-evidence" --producer desktop-coverage :viz:desktop:koverXmlReport :viz:desktop:koverVerify --no-parallel --max-workers=2 --build-cache --stacktrace
 
       - name: Require Desktop Coverage Verification
         if: ${{ !cancelled() }}
@@ -607,7 +607,7 @@ jobs:
         if: env.COVERAGE == 'true' && matrix.os == env.PRIMARY_OS && matrix.java == 17
         env:
           GVY_GRADLE_MEMORY_PROBE: ${{ runner.os == 'Linux' && runner.environment == 'github-hosted' && 'true' || 'false' }}
-        run: node tools/ci/run-gradle.mjs --report-root "$RUNNER_TEMP/gradle-evidence" --producer coverage koverXmlReport koverHtmlReport --parallel --max-workers=2 --build-cache --stacktrace
+        run: node tools/ci/run-gradle.mts --report-root "$RUNNER_TEMP/gradle-evidence" --producer coverage koverXmlReport koverHtmlReport --parallel --max-workers=2 --build-cache --stacktrace
 
       - name: Upload Coverage Reports
         if: env.COVERAGE == 'true' && matrix.os == env.PRIMARY_OS && matrix.java == 17
@@ -655,7 +655,7 @@ jobs:
         env:
           GVY_GRADLE_MEMORY_PROBE: ${{ runner.os == 'Linux' && runner.environment == 'github-hosted' && 'true' || 'false' }}
         if: matrix.os == env.PRIMARY_OS && matrix.java == 17
-        run: node tools/ci/run-gradle.mjs --report-root "$RUNNER_TEMP/gradle-evidence" --producer shadow-jar :gls:shadowJar --parallel --max-workers=2 --build-cache --stacktrace
+        run: node tools/ci/run-gradle.mts --report-root "$RUNNER_TEMP/gradle-evidence" --producer shadow-jar :gls:shadowJar --parallel --max-workers=2 --build-cache --stacktrace
 
       - name: Record job identity
         if: ${{ always() }}
@@ -1174,7 +1174,7 @@ jobs:
           if [[ -n "${GRADLE_SCAN_FLAG}" ]]; then
             args+=("${GRADLE_SCAN_FLAG}")
           fi
-          node tools/ci/run-gradle.mjs --report-root "$RUNNER_TEMP/gradle-evidence" --producer e2e "${args[@]}"
+          node tools/ci/run-gradle.mts --report-root "$RUNNER_TEMP/gradle-evidence" --producer e2e "${args[@]}"
 
       - name: Record job identity
         if: ${{ always() }}
@@ -1511,7 +1511,7 @@ jobs:
             caches/*/transforms
       - name: Test, package and verify plugin
         run: >-
-          node tools/ci/run-gradle.mjs --report-root "$RUNNER_TEMP/jetbrains-gradle-evidence"
+          node tools/ci/run-gradle.mts --report-root "$RUNNER_TEMP/jetbrains-gradle-evidence"
           --producer jetbrains -p editors/jetbrains spotlessCheck test testIde20262 buildPlugin verifyPlugin --stacktrace
       - name: Require plugin and test evidence
         shell: bash
@@ -1583,13 +1583,13 @@ jobs:
         if: ${{ !cancelled() }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: node tools/ci/check-runner-diagnostics.mjs --report "$RUNNER_TEMP/runner-diagnostics"
+        run: node tools/ci/check-runner-diagnostics.mts --report "$RUNNER_TEMP/runner-diagnostics"
       - name: Require complete current-run validation
         if: ${{ !cancelled() }}
         env:
           NEEDS_JSON: ${{ toJSON(needs) }}
           SOURCE_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-        run: node tools/ci/check-readiness.mjs "$RUNNER_TEMP/ci-readiness.json" "$RUNNER_TEMP/runner-diagnostics/diagnostics.json"
+        run: node tools/ci/check-readiness.mts "$RUNNER_TEMP/ci-readiness.json" "$RUNNER_TEMP/runner-diagnostics/diagnostics.json"
       - name: Upload required verdict
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

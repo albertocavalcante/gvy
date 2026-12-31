@@ -7,8 +7,9 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { collectDiagnostics, checkGradleDiagnostics, GRADLE_DOCS_VERSION_TOKEN, loadNativeDiagnosticPolicy, readWrapperGradleVersion, renderSummary, validateNativeDiagnosticPolicy } from './check-gradle-diagnostics.mjs';
-import { evaluate, expandDiagnosticExceptions } from './bazel-diagnostics.mjs';
+import { collectDiagnostics, checkGradleDiagnostics, GRADLE_DOCS_VERSION_TOKEN, loadNativeDiagnosticPolicy, readWrapperGradleVersion, renderSummary, validateNativeDiagnosticPolicy } from './check-gradle-diagnostics.mts';
+import type { CheckGradleDiagnosticsInput, GradleDiagnosticsReport } from './check-gradle-diagnostics.mts';
+import { evaluate, expandDiagnosticExceptions } from './bazel-diagnostics.mts';
 
 const now = new Date('2026-11-11T00:00:00Z');
 const warning = "The ReportingExtension.file(String) method has been deprecated. This is scheduled to be removed in Gradle 10.";
@@ -24,12 +25,12 @@ const exception = {
 };
 const historicalVersion = '9.8.2';
 const historicalOptions = { gradleVersion: historicalVersion };
-const normalizeHistorical = text => text.replaceAll(`docs.gradle.org/${historicalVersion}/userguide/`, `docs.gradle.org/${GRADLE_DOCS_VERSION_TOKEN}/userguide/`);
-const collectHistorical = log => collectDiagnostics(log, historicalOptions);
+const normalizeHistorical = (text: string): string => text.replaceAll(`docs.gradle.org/${historicalVersion}/userguide/`, `docs.gradle.org/${GRADLE_DOCS_VERSION_TOKEN}/userguide/`);
+const collectHistorical = (log: string): string[] => collectDiagnostics(log, historicalOptions);
 // Adapt immutable Gradle 9.8.2 historical fixtures to the live Gradle 9.9.4 ledger wording and codec line shifts
 // (gradle/gradle v9.8.2...v9.9.4: KGP version-range wording update; CalculateArtifactsCodec.kt:71->75;
 // LocalFileDependencyBackedArtifactSetCodec.kt:137->135) without altering fixture bytes or provenance hashes.
-const projectHistoricalToGradle994 = log => log
+const projectHistoricalToGradle994 = (log: string): string => log
   .replaceAll('docs.gradle.org/9.8.2/userguide/', 'docs.gradle.org/9.9.4/userguide/')
   .replaceAll(
     'This enum type is used by the Kotlin Gradle Plugin 2.0.x line. Upgrade to KGP 2.1.0 or later,',
@@ -37,8 +38,8 @@ const projectHistoricalToGradle994 = log => log
   )
   .replaceAll('CalculateArtifactsCodec.kt:71', 'CalculateArtifactsCodec.kt:75')
   .replaceAll('LocalFileDependencyBackedArtifactSetCodec.kt:137', 'LocalFileDependencyBackedArtifactSetCodec.kt:135');
-const collectProjected994 = log => collectDiagnostics(projectHistoricalToGradle994(log), { gradleVersion: '9.9.4' });
-const check = (log, extra = {}) => checkGradleDiagnostics({
+const collectProjected994 = (log: string): string[] => collectDiagnostics(projectHistoricalToGradle994(log), { gradleVersion: '9.9.4' });
+const check = (log: string | undefined, extra: Partial<CheckGradleDiagnosticsInput> = {}): GradleDiagnosticsReport => checkGradleDiagnostics({
   log, commandExitCode: 0, captureExitCode: 0, exceptions: [], now, gradleVersion: historicalVersion, ...extra,
 });
 
@@ -60,15 +61,23 @@ test('conditional policy rejects absent, duplicate, expired and unrecognized met
 });
 
 test('summary schema requires bound hashes and completed proof for conditional acceptance', () => {
-  const schema = JSON.parse(readFileSync(new URL('./check-gradle-diagnostics.schema.json', import.meta.url)));
-  const accepted = schema.allOf.find(rule => rule.if?.properties?.accepted);
-  assert.equal(accepted.if.properties.accepted.type, 'array');
-  assert.equal(accepted.if.properties.accepted.contains.type, 'object');
-  assert.deepEqual(accepted.if.properties.accepted.contains.required, ['requiresProof']);
-  assert.deepEqual(accepted.then.required, ['nativeProvisioning']);
-  assert.equal(accepted.then.properties.nativeProvisioning.properties.complete.const, true);
-  const incomplete = schema.allOf.find(rule => rule.if?.properties?.nativeProvisioning);
-  assert.equal(incomplete.then.properties.ok.const, false);
+  interface SchemaRule {
+    if?: { properties?: { accepted?: { type: string; contains: { type: string; required: string[] } }; nativeProvisioning?: unknown } };
+    then?: { required?: string[]; properties?: { nativeProvisioning?: { properties: { complete: { const: boolean } } }; ok?: { const: boolean } } };
+  }
+  const schema = JSON.parse(readFileSync(new URL('./check-gradle-diagnostics.schema.json', import.meta.url), 'utf8')) as {
+    allOf: SchemaRule[];
+    properties: { nativeProvisioning: { allOf: { if: { properties: { complete: { const: boolean } } }; then: { properties: Record<string, { $ref: string }> } }[] } };
+    $defs: { hash: { type: string; pattern: string } };
+  };
+  const accepted = schema.allOf.find(rule => rule.if?.properties?.accepted)!;
+  assert.equal(accepted.if?.properties?.accepted?.type, 'array');
+  assert.equal(accepted.if?.properties?.accepted?.contains.type, 'object');
+  assert.deepEqual(accepted.if?.properties?.accepted?.contains.required, ['requiresProof']);
+  assert.deepEqual(accepted.then?.required, ['nativeProvisioning']);
+  assert.equal(accepted.then?.properties?.nativeProvisioning?.properties.complete.const, true);
+  const incomplete = schema.allOf.find(rule => rule.if?.properties?.nativeProvisioning)!;
+  assert.equal(incomplete.then?.properties?.ok?.const, false);
   const complete = schema.properties.nativeProvisioning.allOf[0];
   assert.equal(complete.if.properties.complete.const, true);
   for (const field of ['preflightSha256', 'preliminaryDiagnosticsSha256', 'proofSha256']) {
@@ -126,7 +135,7 @@ const daemonMemoryAdvice = [
   "To disable this warning, set 'org.gradle.daemon.performance.disable-logging=true'.",
   'Daemon will be stopped at the end of the build after running out of JVM Metaspace',
 ];
-const daemonDiagnostic = line => `[gradle daemon] ${line}`;
+const daemonDiagnostic = (line: string): string => `[gradle daemon] ${line}`;
 
 test('actual plain daemon memory advice fails a successful command without borrowing the nearest task identity', () => {
   for (const header of ['> Task :gls:processTestResources', '> Task :fmt:koverFindJar', '> Configure project :schemas']) {
@@ -391,14 +400,14 @@ const koverLazyOrigins = [
 const koverLazyDiagnostics = koverLazyOrigins.map(origin => `[emitter kover lazy configuration] ${koverVisibilityMessage} [origin ${origin}]`);
 
 test('cold Kover traces after project evaluation use their proven lazy emitter instead of the last project', () => {
-  const provenance = JSON.parse(readFileSync(new URL('./fixtures/gradle-kover-lazy-provenance.json', import.meta.url)));
+  const provenance = JSON.parse(readFileSync(new URL('./fixtures/gradle-kover-lazy-provenance.json', import.meta.url), 'utf8')) as { source: { sha256: string; bytes: number }; sourceTree: string; runId: string; runAttempt: number; fixture: { sha256: string; events: number } };
   assert.equal(provenance.source.sha256, 'a9faf2df0fcafd62cca454670ad142c8cde864c0eb8411209e0394d353b0d0f8');
   assert.equal(provenance.source.bytes, 782340);
   assert.equal(provenance.sourceTree, '723dc26257397a36d8a5148f98874ee838d28b31');
   assert.equal(provenance.runId, '43243639625');
   assert.equal(provenance.runAttempt, 1);
   assert.equal(createHash('sha256').update(koverLazyLog).digest('hex'), provenance.fixture.sha256);
-  assert.equal(koverLazyLog.match(/^The Configuration.setVisible/gm).length, provenance.fixture.events);
+  assert.equal(koverLazyLog.match(/^The Configuration.setVisible/gm)?.length, provenance.fixture.events);
   assert.ok(koverLazyLog.includes('All projects evaluated.'));
   assert.ok(koverLazyLog.includes("Selected primary task 'harnessTest' from project :tests"));
   assert.ok(!koverLazyLog.includes('BUILD SUCCESSFUL'), 'captured snippets do not invent completion');
@@ -487,7 +496,7 @@ const nativeCodecOrigins = [
 const nativeDownloadOrigin = 'org.jetbrains.kotlin.gradle.targets.native.toolchain.KotlinNativeBundleArtifactFormat$addKotlinNativeBundleConfiguration$1$1.execute(KotlinNativeBundleArtifactFormat.kt:79)';
 
 test('historical Native fixtures retain all thirteen events per OS and bind to the actual source and job logs', () => {
-  const provenance = JSON.parse(readFileSync(new URL('./fixtures/gradle-native-provenance.json', import.meta.url)));
+  const provenance = JSON.parse(readFileSync(new URL('./fixtures/gradle-native-provenance.json', import.meta.url), 'utf8')) as { sourceHead: string; testedSha: string; runId: string; runAttempt: number; fixtures: { file: string; sha256: string; events: { eventId: string; origin: string }[] }[] };
   assert.equal(provenance.sourceHead, '0408df0fece209f36f06ec31c3bd040d98ace5df');
   assert.equal(provenance.testedSha, '4503e6ef826ea88063f7d973535daed8497c06c0');
   assert.equal(provenance.runId, '43159076362');
@@ -496,7 +505,7 @@ test('historical Native fixtures retain all thirteen events per OS and bind to t
     const fixture = provenance.fixtures[index];
     assert.equal(createHash('sha256').update(log).digest('hex'), fixture.sha256);
     assert.equal(fixture.events.length, 13);
-    assert.equal(log.match(/^.*\bhas been deprecated\b.*$/gm).length, 13);
+    assert.equal(log.match(/^.*\bhas been deprecated\b.*$/gm)?.length, 13);
     assert.equal(log.includes('BUILD SUCCESSFUL'), false, 'selective traces do not invent command completion');
     const diagnostics = collectHistorical(log);
     assert.equal(diagnostics.length, 13, fixture.file);
@@ -534,7 +543,7 @@ const concurrentVisibilityOrigins = [
   'org.jetbrains.kotlin.gradle.plugin.mpp.compilationImpl.factory.KotlinCompilationDependencyConfigurationsFactoriesKt.KotlinCompilationDependencyConfigurationsContainer(KotlinCompilationDependencyConfigurationsFactories.kt:172)',
   'org.jetbrains.kotlin.gradle.targets.CreateTargetConfigurationsSideEffectKt$CreateTargetConfigurationsSideEffect$1.invoke(CreateTargetConfigurationsSideEffect.kt:64)',
 ];
-const nativeVisibilityMessage = nativeLogs[0].split('\n').find(line => line.startsWith('The Configuration.setVisible'));
+const nativeVisibilityMessage = nativeLogs[0].split('\n').find(line => line.startsWith('The Configuration.setVisible')) ?? '';
 const normalizedNativeVisibilityMessage = normalizeHistorical(nativeVisibilityMessage);
 const concurrentVisibilityEvents = concurrentVisibilityOrigins.map(origin => `${nativeVisibilityMessage}\n` +
   '\tat org.gradle.api.internal.artifacts.configurations.DefaultConfiguration.setVisible(DefaultConfiguration.java:376)\n' +
@@ -618,17 +627,17 @@ test('only frames inside the Kotlin plugin and Kover Gradle packages take a shar
 });
 
 const codecConsumerLog = readFileSync(new URL('./fixtures/gradle-native-codec-consumers.txt', import.meta.url), 'utf8');
-const nativeBundleMessage = normalizeHistorical(codecConsumerLog.split('\n').find(line => line.startsWith('Using the enum type KotlinNativeBundleArtifactsTypes')));
+const nativeBundleMessage = normalizeHistorical(codecConsumerLog.split('\n').find(line => line.startsWith('Using the enum type KotlinNativeBundleArtifactsTypes')) ?? '');
 
 test('Native codec consumers of a project with JVM tests bind to their source job and use the emitter identity', () => {
-  const provenance = JSON.parse(readFileSync(new URL('./fixtures/gradle-native-codec-consumers-provenance.json', import.meta.url)));
+  const provenance = JSON.parse(readFileSync(new URL('./fixtures/gradle-native-codec-consumers-provenance.json', import.meta.url), 'utf8')) as { sourceHead: string; runId: string; runAttempt: number; fixtures: { sha256: string; events: { origin: string }[] }[] };
   assert.equal(provenance.sourceHead, '572b3ee7c6f579238cb4a56c0be964faee386380');
   assert.equal(provenance.runId, '45861379962');
   assert.equal(provenance.runAttempt, 1);
   const [fixture] = provenance.fixtures;
   assert.equal(createHash('sha256').update(codecConsumerLog).digest('hex'), fixture.sha256);
   assert.equal(fixture.events.length, 4);
-  assert.equal(codecConsumerLog.match(/^Using the enum type KotlinNativeBundleArtifactsTypes\b/gm).length, 4);
+  assert.equal(codecConsumerLog.match(/^Using the enum type KotlinNativeBundleArtifactsTypes\b/gm)?.length, 4);
   assert.equal(codecConsumerLog.includes('BUILD SUCCESSFUL'), false, 'selective traces do not invent command completion');
   const expected = fixture.events.map(event => `[emitter gradle configuration-cache] ${nativeBundleMessage} [origin ${event.origin}]`);
   const diagnostics = collectHistorical(codecConsumerLog);
@@ -799,7 +808,7 @@ test('Gradle Wire identities normalize only the supplied macOS, Linux or Windows
 
 test('a different Wire task, file, line, message or first-party source remains unexpected', async t => {
   const exceptions = gradleExceptions();
-  const changes = [
+  const changes: readonly [string, string, string, number][] = [
     ['task', ':indexer:scip:compileKotlin', ':indexer:scip:compileTestKotlin', 5],
     ['file', '/Descriptor.kt', '/Another.kt', 1],
     ['line', 'Descriptor.kt:226', 'Descriptor.kt:227', 1],
@@ -846,7 +855,7 @@ const compilerRoot = '/Users/runner/work/gvy/gvy';
 const compilerLog = readFileSync(new URL('./fixtures/gradle-kotlin-compiler-warnings.txt', import.meta.url), 'utf8');
 // The recorded log is hash-pinned to its Wire 5.5.1 run. Wire 6.4.5 emits the same two generated-code warnings at
 // shifted columns, so the debt-matching tests rewrite those columns instead of editing the recorded evidence.
-const wire6Columns = text => text.replace('Occurrence.kt:349:20', 'Occurrence.kt:349:57').replace('Occurrence.kt:368:30', 'Occurrence.kt:368:67');
+const wire6Columns = (text: string): string => text.replace('Occurrence.kt:349:20', 'Occurrence.kt:349:57').replace('Occurrence.kt:368:30', 'Occurrence.kt:368:67');
 const historicalWireDiagnostics = wireDiagnostics.map(line =>
   line.replace('Occurrence.kt:349:57', 'Occurrence.kt:349:20').replace('Occurrence.kt:368:67', 'Occurrence.kt:368:30'));
 const compilerLogWire6 = wire6Columns(compilerLog);
@@ -857,13 +866,13 @@ const firstPartyCompilerDiagnostics = [
 ];
 
 test('compiler warnings from the Build Tools API runner bind to their source job and keep task, path, line and message', () => {
-  const provenance = JSON.parse(readFileSync(new URL('./fixtures/gradle-kotlin-compiler-warnings-provenance.json', import.meta.url)));
+  const provenance = JSON.parse(readFileSync(new URL('./fixtures/gradle-kotlin-compiler-warnings-provenance.json', import.meta.url), 'utf8')) as { sourceHead: string; runId: string; runAttempt: number; fixtures: { sha256: string; excerpts: { warnings: number }[] }[] };
   assert.equal(provenance.sourceHead, '7c8f2927e2857436f3864445f0e80faf1ae1a037');
   assert.equal(provenance.runId, '45874396275');
   assert.equal(provenance.runAttempt, 1);
   const [fixture] = provenance.fixtures;
   assert.equal(createHash('sha256').update(compilerLog).digest('hex'), fixture.sha256);
-  assert.equal(compilerLog.match(/^\[KOTLIN\] w: file:\/\/\//gm).length, fixture.excerpts.reduce((sum, excerpt) => sum + excerpt.warnings, 0));
+  assert.equal(compilerLog.match(/^\[KOTLIN\] w: file:\/\/\//gm)?.length, fixture.excerpts.reduce((sum, excerpt) => sum + excerpt.warnings, 0));
   assert.equal(compilerLog.includes('BUILD SUCCESSFUL'), false, 'selective traces do not invent command completion');
   assert.deepEqual(collectDiagnostics(compilerLog, { rootDir: compilerRoot }), [...firstPartyCompilerDiagnostics, ...historicalWireDiagnostics].sort());
 });
@@ -970,25 +979,25 @@ test('CLI always publishes structured evidence and a raw copy, including warning
   });
   writeFileSync(liveSummary, 'Live job evidence only.\n');
   writeFileSync(baseline, '[]\n');
-  const run = (exit = '0') => spawnSync(process.execPath, ['tools/ci/check-gradle-diagnostics.mjs',
+  const run = (exit = '0') => spawnSync(process.execPath, ['tools/ci/check-gradle-diagnostics.mts',
     '--log', log, '--exit-code', exit, '--capture-exit-code', '0', '--producer', 'gradle-lint',
     '--baseline', baseline, '--report', report], {
     encoding: 'utf8', env: { ...process.env, GITHUB_STEP_SUMMARY: '' },
   });
   assert.notEqual(run().status, 0);
-  assert.equal(JSON.parse(readFileSync(join(report, 'diagnostics.json'))).complete, false);
+  assert.equal((JSON.parse(readFileSync(join(report, 'diagnostics.json'), 'utf8')) as GradleDiagnosticsReport).complete, false);
   const text = `> Configure project :\n${warning}\nBUILD FAILED in 1s\n`;
   writeFileSync(log, text);
   assert.notEqual(run('1').status, 0);
-  const result = JSON.parse(readFileSync(join(report, 'diagnostics.json')));
+  const result = JSON.parse(readFileSync(join(report, 'diagnostics.json'), 'utf8')) as GradleDiagnosticsReport;
   assert.equal(result.schemaVersion, 1);
   assert.equal(result.producer, 'gradle-lint');
   assert.equal(result.complete, true);
   assert.equal(result.ok, false);
   assert.deepEqual(result.unexpected, [diagnostic]);
-  assert.equal(result.log.bytes, Buffer.byteLength(text));
-  assert.match(result.log.sha256, /^[a-f0-9]{64}$/);
-  const schema = JSON.parse(readFileSync(new URL('./check-gradle-diagnostics.schema.json', import.meta.url)));
+  assert.equal(result.log?.bytes, Buffer.byteLength(text));
+  assert.match(result.log?.sha256 ?? '', /^[a-f0-9]{64}$/);
+  const schema = JSON.parse(readFileSync(new URL('./check-gradle-diagnostics.schema.json', import.meta.url), 'utf8')) as { properties: { schemaVersion: { const: number } }; required: string[] };
   assert.equal(result.schemaVersion, schema.properties.schemaVersion.const);
   assert.deepEqual(Object.keys(result).sort(), schema.required.toSorted());
   assert.equal(readFileSync(join(report, 'raw.log'), 'utf8'), text);
@@ -998,7 +1007,7 @@ test('CLI always publishes structured evidence and a raw copy, including warning
   const memoryLog = `> Task :gls:compileKotlin\n${daemonMemoryAdvice.join('\n')}\nBUILD SUCCESSFUL in 1s\n`;
   writeFileSync(log, memoryLog);
   assert.notEqual(run().status, 0);
-  const memoryResult = JSON.parse(readFileSync(join(report, 'diagnostics.json')));
+  const memoryResult = JSON.parse(readFileSync(join(report, 'diagnostics.json'), 'utf8')) as GradleDiagnosticsReport;
   assert.equal(memoryResult.complete, true);
   assert.equal(memoryResult.commandExitCode, 0);
   assert.equal(memoryResult.ok, false);
@@ -1009,13 +1018,13 @@ test('CLI always publishes structured evidence and a raw copy, including warning
     Buffer.from([0xff, 0x0a]), Buffer.from('BUILD SUCCESSFUL in 1s\n'),
   ]));
   assert.notEqual(run().status, 0);
-  const invalidEncoding = JSON.parse(readFileSync(join(report, 'diagnostics.json')));
+  const invalidEncoding = JSON.parse(readFileSync(join(report, 'diagnostics.json'), 'utf8')) as GradleDiagnosticsReport;
   assert.equal(invalidEncoding.complete, false);
   assert.deepEqual(invalidEncoding.unexpected, ['[task :gls:compileKotlin] w: gls/src/Foo.kt:4:3 warning before invalid bytes']);
   assert.match(invalidEncoding.errors.join(' '), /encoding/);
   writeFileSync(baseline, '{malformed');
   writeFileSync(log, text);
   assert.notEqual(run('1').status, 0);
-  assert.deepEqual(JSON.parse(readFileSync(join(report, 'diagnostics.json'))).diagnostics, [diagnostic]);
+  assert.deepEqual((JSON.parse(readFileSync(join(report, 'diagnostics.json'), 'utf8')) as GradleDiagnosticsReport).diagnostics, [diagnostic]);
   assert.equal(readFileSync(liveSummary, 'utf8').length, 'Live job evidence only.\n'.length);
 });

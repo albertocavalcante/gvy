@@ -7,17 +7,21 @@ import { chmodSync, closeSync, constants, existsSync, fstatSync, lstatSync, mkdi
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
-import { checkGradleDiagnostics, collectDiagnostics } from './check-gradle-diagnostics.mjs';
-import { prepareNativeProvisioning, readPinnedKotlinVersion, verifyNativeProvisioning } from './native-provisioning.mjs';
+import type { TestContext } from 'node:test';
+import { checkGradleDiagnostics, collectDiagnostics } from './check-gradle-diagnostics.mts';
+import type { GradleDiagnosticsReport, GradleInvocationContext } from './check-gradle-diagnostics.mts';
+import { prepareNativeProvisioning, readPinnedKotlinVersion, verifyNativeProvisioning } from './native-provisioning.mts';
+import type { NativeProvisioningPlan, NativeProvisioningPreflight, VerifyNativeProvisioningInput } from './native-provisioning.mts';
 
 const invocationId = '12345678-1234-4234-8234-123456789abc';
-const context = { schemaVersion: 1, headSha: 'a'.repeat(40), testedSha: 'b'.repeat(40), runId: '12345', runAttempt: 2, invocationId, command: 'gradle' };
-const digest = bytes => createHash('sha256').update(bytes).digest('hex');
-const invalid = operation => assert.throws(operation, error => /^Invalid Native provisioning (?:preparation|evidence)$/.test(error.message));
-const record = path => JSON.parse(readFileSync(path, 'utf8'));
-const put = (path, value) => writeFileSync(path, JSON.stringify(value) + '\n');
+const context: GradleInvocationContext = { schemaVersion: 1, headSha: 'a'.repeat(40), testedSha: 'b'.repeat(40), runId: '12345', runAttempt: 2, invocationId, command: 'gradle' };
+const digest = (bytes: Buffer | string): string => createHash('sha256').update(bytes).digest('hex');
+const invalid = (operation: () => unknown): void =>
+  assert.throws(operation, (error: unknown) => error instanceof Error && /^Invalid Native provisioning (?:preparation|evidence)$/.test(error.message));
+function record<T = Record<string, unknown>>(path: string): T { return JSON.parse(readFileSync(path, 'utf8')) as T; }
+const put = (path: string, value: unknown): void => writeFileSync(path, JSON.stringify(value) + '\n');
 
-function fixture(t, platform = 'linux', arch = 'x64') {
+function fixture(t: TestContext, platform: 'linux' | 'darwin' = 'linux', arch: 'x64' | 'arm64' = 'x64') {
   const directory = realpathSync(mkdtempSync(join(tmpdir(), 'gvy-native-provisioning-test-')));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   const sourceRoot = join(directory, 'workspace'); mkdirSync(join(sourceRoot, 'gradle'), { recursive: true });
@@ -31,7 +35,7 @@ function fixture(t, platform = 'linux', arch = 'x64') {
     target: platform === 'linux' ? 'linuxX64' : 'macosArm64' };
   const io = { checkoutSha: () => context.testedSha };
   const prepare = () => prepareNativeProvisioning(options, io);
-  const provision = (plan, warning = true) => {
+  const provision = (plan: NativeProvisioningPlan, warning = true) => {
     const home = plan.preflight.expectedBundleHome;
     mkdirSync(join(home, 'bin'), { recursive: true });
     mkdirSync(join(home, 'konan', 'lib'), { recursive: true });
@@ -44,13 +48,14 @@ function fixture(t, platform = 'linux', arch = 'x64') {
     const raw = `> Task :launcher:downloadKotlinNativeDistribution\n${warning ? message + '\n' : ''}> Task :launcher:${options.target}Test\nBUILD SUCCESSFUL in 1s\n`;
     writeFileSync(join(producerDir, 'console.log'), raw);
     const diagnostics = collectDiagnostics(raw);
-    const report = { schemaVersion: 1, producer, context, complete: true, ok: !warning, commandExitCode: 0, captureExitCode: 0,
+    const report: GradleDiagnosticsReport = { schemaVersion: 1, producer, context, complete: true, ok: !warning, commandExitCode: 0, captureExitCode: 0,
       diagnostics, unexpected: diagnostics, accepted: [], exceptions: [], errors: [], commandSignal: null,
       log: { bytes: Buffer.byteLength(raw), sha256: digest(raw) } };
-    const verifyOptions = { plan, context, producer, rawBytes: Buffer.from(raw), preliminaryDiagnostics: report };
-    return { home, raw, message, report, verifyOptions,
+    const verifyOptions: VerifyNativeProvisioningInput = { plan, context, producer, rawBytes: Buffer.from(raw), preliminaryDiagnostics: report };
+    return {
+      home, raw, message, report, verifyOptions,
       verify: () => verifyNativeProvisioning(verifyOptions, io),
-      writeRaw: next => {
+      writeRaw: (next: string) => {
         writeFileSync(join(producerDir, 'console.log'), next);
         verifyOptions.rawBytes = Buffer.from(next);
         verifyOptions.preliminaryDiagnostics = { ...report, diagnostics: collectDiagnostics(next), unexpected: collectDiagnostics(next),
@@ -61,20 +66,24 @@ function fixture(t, platform = 'linux', arch = 'x64') {
   return { directory, options, reportRoot, prepare, provision, io };
 }
 
+type Fixture = ReturnType<typeof fixture>;
+type Observed = ReturnType<Fixture['provision']>;
+
 test('version is pinned to the known catalog section and rejects ambiguity/unsupported versions', () => {
   assert.equal(readPinnedKotlinVersion('[versions]\nkotlin = "2.5.0"\n[libraries]\nkotlin = "ignored"\n'), '2.5.0');
   for (const text of ['', '[versions]\nkotlin = "2.3.20"\n', '[versions]\nkotlin = "2.5.0"\nkotlin = "2.5.0"\n']) invalid(() => readPinnedKotlinVersion(text));
 });
 
-for (const [platform, arch] of [['linux', 'x64'], ['darwin', 'arm64']]) {
+const hosts: readonly ['linux' | 'darwin', 'x64' | 'arm64'][] = [['linux', 'x64'], ['darwin', 'arm64']];
+for (const [platform, arch] of hosts) {
   test(`prepare ${platform} binds the UUID and creates a unique private namespace outside artifacts`, t => {
-    const f = fixture(t, platform, arch), plan = f.prepare(), preflight = record(plan.preflightPath);
+    const f = fixture(t, platform, arch), plan = f.prepare(), preflight = record<NativeProvisioningPreflight>(plan.preflightPath);
     assert.deepEqual(preflight.context, context);
     assert.equal(preflight.invocationId, invocationId);
     assert.equal(preflight.target, f.options.target);
     assert.equal(preflight.kotlinVersion, '2.5.0');
     assert.equal(lstatSync(preflight.freshRoot.path).mode & 0o777, 0o700);
-    assert.equal(lstatSync(preflight.freshRoot.path).uid, process.getuid());
+    assert.equal(lstatSync(preflight.freshRoot.path).uid, process.getuid?.());
     assert.deepEqual(readdirSync(preflight.freshRoot.path), []);
     assert.equal(existsSync(plan.childEnv.KONAN_DATA_DIR), false);
     assert.equal(dirname(preflight.freshRoot.path), f.options.runnerTemp);
@@ -116,7 +125,7 @@ for (const [platform, arch] of [['linux', 'x64'], ['darwin', 'arm64']]) {
 }
 
 test('prepare rejects invalid CI context, producer/UUID, host/target/version, workspace/artifact paths and controls', t => {
-  const changes = [
+  const changes: Record<string, unknown>[] = [
     { platform: 'win32' }, { arch: 'arm64' }, { target: 'macosArm64' }, { producer: 'launcher-server' }, { invocationId: 'bad' },
     ...[{ headSha: '' }, { testedSha: 'c'.repeat(40) }, { runId: 'local-1' }, { runId: '9007199254740992' },
       { runAttempt: 0 }, { invocationId: '22345678-1234-4234-8234-123456789abc' }].map(change => ({ context: { ...context, ...change } })),
@@ -152,7 +161,7 @@ test('already accepted diagnostic debt remains visible and is not eligible for p
   const verified = observed.verify();
   assert.equal(verified.eligibleDiagnostics.length, 1);
   assert.ok(!verified.eligibleDiagnostics.includes(diagnostic));
-  const preserved = record(join(f.options.producerDir, 'native-provisioning-unapproved-diagnostics.json'));
+  const preserved = record<GradleDiagnosticsReport>(join(f.options.producerDir, 'native-provisioning-unapproved-diagnostics.json'));
   assert.ok(preserved.diagnostics.includes(diagnostic));
   assert.deepEqual(preserved.accepted, [exception]);
 });
@@ -163,10 +172,12 @@ test('verification rejects changed actual context, plan binding, producer or che
   ]) {
     const f = fixture(t), observed = f.provision(f.prepare()); invalid(() => verifyNativeProvisioning({ ...observed.verifyOptions, ...changed }, f.io));
   }
-  for (const change of [
-    plan => { plan.preflightSha256 = '0'.repeat(64); }, plan => { plan.childEnv.KONAN_DATA_DIR = '/CANARY/shared-cache'; },
+  const planMutations: readonly ((plan: NativeProvisioningPlan) => void)[] = [
+    plan => { plan.preflightSha256 = '0'.repeat(64); },
+    plan => { plan.childEnv.KONAN_DATA_DIR = '/CANARY/shared-cache'; },
     plan => { plan.gradleArgs = ['-Pkonan.data.dir=/CANARY/shared-cache']; },
-  ]) {
+  ];
+  for (const change of planMutations) {
     const f = fixture(t), plan = f.prepare(), observed = f.provision(plan); change(plan); invalid(observed.verify);
   }
   const f = fixture(t), observed = f.provision(f.prepare());
@@ -189,26 +200,28 @@ test('verification rejects failed/incomplete/mismatched preliminary report and e
 });
 
 test('verification rejects wrong/duplicate/malformed provisioning messages and incomplete raw capture', t => {
-  for (const mutate of [
+  const mutators: readonly ((x: Observed) => string)[] = [
     x => x.raw.replace(x.home, '/CANARY/shared/.konan/other'), x => x.raw.replace('linux-x86_64', 'windows-x86_64'),
     x => x.raw.replace('2.5.0', '2.3.20'), x => x.raw.replace(x.message, x.message + '\n' + x.message),
     x => x.raw.replace('files will be overwritten.', 'files will be overwritten!'),
     x => x.raw.replace(x.message, '  ' + x.message.replace(x.home, '/CANARY/unsafe')),
     x => x.raw.replace('BUILD SUCCESSFUL in 1s\n', ''),
-  ]) {
+  ];
+  for (const mutate of mutators) {
     const f = fixture(t), observed = f.provision(f.prepare()); observed.writeRaw(mutate(observed)); invalid(observed.verify);
   }
 });
 
 test('missing/unsafe marker or compiler fails even with zero warnings', t => {
-  for (const mutate of [
+  const mutators: readonly ((x: Observed) => void)[] = [
     x => rmSync(join(x.home, 'provisioned.ok')),
     x => { rmSync(join(x.home, 'provisioned.ok')); symlinkSync(join(x.home, 'bin', 'konanc'), join(x.home, 'provisioned.ok')); },
     x => rmSync(join(x.home, 'konan', 'lib', 'kotlin-native-compiler-embeddable.jar')),
     x => truncateSync(join(x.home, 'bin', 'konanc'), 0), x => chmodSync(join(x.home, 'bin', 'konanc'), 0o644),
     x => chmodSync(join(x.home, 'konan', 'konan.properties'), 0o666),
     x => { renameSync(join(x.home, 'bin'), join(x.home, 'other-bin')); symlinkSync(join(x.home, 'other-bin'), join(x.home, 'bin')); },
-  ]) {
+  ];
+  for (const mutate of mutators) {
     const f = fixture(t), observed = f.provision(f.prepare(), false); mutate(observed); invalid(observed.verify);
   }
   const f = fixture(t), plan = f.prepare(), observed = f.provision(plan);
@@ -216,16 +229,17 @@ test('missing/unsafe marker or compiler fails even with zero warnings', t => {
 });
 
 test('verification rejects extra invocation, symlinked, oversized, malformed or missing evidence without dumping paths', t => {
-  for (const mutate of [
-    (x, f) => mkdirSync(join(f.reportRoot, 'launcher-linux-x64-22345678-1234-4234-8234-123456789abc')),
-    (x, f) => rmSync(join(f.options.producerDir, 'context.json')),
-    (x, f) => writeFileSync(join(f.options.producerDir, 'context.json'), '{malformed CANARY'),
-    (x, f) => { rmSync(join(f.options.producerDir, 'console.log')); symlinkSync(join(f.options.producerDir, 'context.json'), join(f.options.producerDir, 'console.log')); },
-    (x, f) => truncateSync(join(f.options.producerDir, 'context.json'), 16 * 1024 + 1),
-    (x, f) => truncateSync(join(f.options.producerDir, 'console.log'), 128 * 1024 * 1024 + 1),
-    (x, f) => writeFileSync(join(f.options.producerDir, 'console.log'), Buffer.from([0xff, 0x0a])),
+  const mutators: readonly ((x: Observed, f: Fixture) => void)[] = [
+    (_x, f) => { mkdirSync(join(f.reportRoot, 'launcher-linux-x64-22345678-1234-4234-8234-123456789abc')); },
+    (_x, f) => rmSync(join(f.options.producerDir, 'context.json')),
+    (_x, f) => writeFileSync(join(f.options.producerDir, 'context.json'), '{malformed CANARY'),
+    (_x, f) => { rmSync(join(f.options.producerDir, 'console.log')); symlinkSync(join(f.options.producerDir, 'context.json'), join(f.options.producerDir, 'console.log')); },
+    (_x, f) => truncateSync(join(f.options.producerDir, 'context.json'), 16 * 1024 + 1),
+    (_x, f) => truncateSync(join(f.options.producerDir, 'console.log'), 128 * 1024 * 1024 + 1),
+    (_x, f) => writeFileSync(join(f.options.producerDir, 'console.log'), Buffer.from([0xff, 0x0a])),
     x => { x.verifyOptions.rawBytes = Buffer.from('mismatched CANARY'); },
-  ]) {
+  ];
+  for (const mutate of mutators) {
     const f = fixture(t), observed = f.provision(f.prepare()); mutate(observed, f); invalid(observed.verify);
   }
 });

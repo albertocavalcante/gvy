@@ -45,7 +45,7 @@ jobs:
           java-version: 21
 
       - name: Setup Node.js
-        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
 
@@ -64,7 +64,7 @@ jobs:
 
       - name: Stage candidate server
         run: >-
-          node tools/ci/run-gradle.mjs --report-root "$RUNNER_TEMP/launcher-gradle-evidence" --producer launcher-server
+          node tools/ci/run-gradle.mts --report-root "$RUNNER_TEMP/launcher-gradle-evidence" --producer launcher-server
           :gls:stageEditorServer --no-daemon --no-parallel --build-cache --stacktrace
           --max-workers=2 '-Dorg.gradle.jvmargs=-Xmx3g -XX:MaxMetaspaceSize=2g -Dfile.encoding=UTF-8'
 
@@ -145,7 +145,7 @@ jobs:
           java-version: 21
 
       - name: Setup Node.js
-        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
 
@@ -218,14 +218,14 @@ jobs:
 
       - name: Verify Gradle capture and evidence reads
         run: >-
-          node --test --test-concurrency=1 tools/ci/gradle-launch.test.mjs
+          node --test --test-concurrency=1 tools/ci/gradle-launch.test.mts
           tools/ci/read-evidence.test.mts tools/ci/windows-evidence.test.mts
 
       - name: Verify Windows provisioning boundary
         if: runner.os == 'Windows'
         run: >-
-          node --test --test-concurrency=1 tools/ci/windows-private-root.test.mjs
-          tools/ci/native-provisioning.windows.test.mjs
+          node --test --test-concurrency=1 tools/ci/windows-private-root.test.mts
+          tools/ci/native-provisioning.windows.test.mts
 
       # This is the only job that provisions Kotlin/Native, so it also tests the other native-capable modules.
       # :common:concurrent's native targets are what keep JVM-only APIs out of its common code (#2474).
@@ -238,7 +238,7 @@ jobs:
           NATIVE_PRODUCER: ${{ matrix.producer }}
           NATIVE_TARGET: ${{ matrix.target }}
         run: >-
-          node tools/ci/run-gradle.mjs --report-root "$RUNNER_TEMP/launcher-gradle-evidence" --producer "$NATIVE_PRODUCER"
+          node tools/ci/run-gradle.mts --report-root "$RUNNER_TEMP/launcher-gradle-evidence" --producer "$NATIVE_PRODUCER"
           --native-provisioning "$NATIVE_TARGET"
           ":common:concurrent:$NATIVE_TEST_TASK" ":launcher:$NATIVE_TEST_TASK" ":launcher:$NATIVE_LINK_TASK"
           --no-daemon --no-parallel --build-cache --stacktrace --max-workers=2

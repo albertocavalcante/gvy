@@ -261,7 +261,7 @@ tests/corpus/
 
 - **Identity, not paths.** A case is its `id` plus its files' digests, never its path under the root, so moving a suite
   does not invalidate observations.
-- **Applicability.** `ci-applicability.mjs` treats as narrative only root `README.md`, `AGENTS.md`, `CONTRIBUTING.md`,
+- **Applicability.** `ci-applicability.mts` treats as narrative only root `README.md`, `AGENTS.md`, `CONTRIBUTING.md`,
   `REVIEW.md`, `CHANGELOG.md`, `LICENSE*` and Markdown under `kb/`, `docs/`, `.agent/`, so all of `tests/corpus/` runs
   CI.
 - **REUSE decision.** `case.toml`, `suite.toml` and original fixtures carry SPDX headers. Byte-sensitive fixtures
@@ -504,12 +504,12 @@ The only ways back to green are fixing the cause or a reviewed `case.toml` chang
 
 - **Where.** Job `jenkins-cps-oracle` ("Jenkins CPS oracle lanes") in `.github/workflows/ci.yml`, named apart from the
   Declarative oracle's `tools/ci/jenkins-oracle.test.mjs`. It has `needs: [check-paths, license]`, runs on
-  `${{ vars.CI_FAST_RUNNER || 'ubuntu-24.04' }}`, and joins Validation Check's `needs`. `tools/ci/ci-applicability.mjs`
-  gains a `run_jenkins_cps_oracle_ci` output, and `tools/ci/check-readiness.mjs` accepts a skip only when it is false,
+  `${{ vars.CI_FAST_RUNNER || 'ubuntu-24.04' }}`, and joins Validation Check's `needs`. `tools/ci/ci-applicability.mts`
+  gains a `run_jenkins_cps_oracle_ci` output, and `tools/ci/check-readiness.mts` accepts a skip only when it is false,
   as for Zed and JetBrains.
 - **Applicable paths:** `tests/corpus/**`, `tools/jenkins_cps_oracle/**`, `tools/jenkins-extractor/oracle/locks/**`,
-  `.reuse/**` (the Python toolchain lock), `.github/workflows/ci.yml`, `tools/ci/ci-applicability.mjs`,
-  `tools/ci/check-readiness.mjs`, and an empty change list (manual runs).
+  `.reuse/**` (the Python toolchain lock), `.github/workflows/ci.yml`, `tools/ci/ci-applicability.mts`,
+  `tools/ci/check-readiness.mts`, and an empty change list (manual runs).
 - **Steps:**
   1. checkout (`persist-credentials: false`); the lock's exact JDK; Python 3.11 with the pinned `.reuse` bootstrap;
   2. format, lint, type-check and unit-test the tool; then `gate` offline (no network, no Java);

@@ -191,7 +191,7 @@ jobs:
         run: |
           shopt -s nullglob
           logs=("$RUNNER_TEMP"/bazel-private/*/console.log)
-          node tools/ci/bazel-diagnostics.mjs \
+          node tools/ci/bazel-diagnostics.mts \
             --baseline tools/ci/bazel-diagnostics.json \
             --report "$RUNNER_TEMP/bazel-diagnostics-private" "${logs[@]}"
 

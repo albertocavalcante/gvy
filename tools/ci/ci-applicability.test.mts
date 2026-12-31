@@ -7,7 +7,8 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { classifyPaths } from './ci-applicability.mjs';
+import { classifyPaths } from './ci-applicability.mts';
+import type { ApplicabilityReport } from './ci-applicability.mts';
 
 test('known narrative changes exclude runtime suites with explicit reasons', () => {
   const report = classifyPaths(['README.md', 'AGENTS.md', 'docs/ci-diagnostics.md', 'kb/testing/plan.md', 'tests/e2e/README.md']);
@@ -55,7 +56,7 @@ test('Zed executable, configuration and manifest inputs require only the Zed pro
     'editors/zed/fixtures/example.md', 'editors/zed/README.sh', 'editors/zed/LICENSE.json']) {
     const report = classifyPaths([path, 'docs/ci-diagnostics.md']);
     assert.deepEqual([report.runMain, report.runBazel, report.runZed], [false, false, true], path);
-    assert.equal(report.paths.find(entry => entry.path === path).reason, 'Zed extension input');
+    assert.equal(report.paths.find(entry => entry.path === path)?.reason, 'Zed extension input');
   }
 });
 
@@ -64,20 +65,21 @@ test('explicit Zed narrative files exclude runtime while mixed build inputs reta
     const report = classifyPaths([path]);
     assert.deepEqual([report.runMain, report.runBazel, report.runZed], [false, false, false], path);
   }
-  for (const [paths, expected] of [
+  const cases: readonly [readonly string[], readonly [boolean, boolean, boolean]][] = [
     [['editors/zed/src/lib.rs', '.bazelrc'], [false, true, true]],
     [['gls/src/main/kotlin/Foo.kt'], [true, true, false]],
     [['editors/zed-other/src/lib.rs'], [true, true, false]],
     [['Makefile'], [true, true, true]],
     [['.github/workflows/ci.yml'], [true, true, true]],
-  ]) {
+  ];
+  for (const [paths, expected] of cases) {
     const report = classifyPaths(paths);
     assert.deepEqual([report.runMain, report.runBazel, report.runZed], expected, paths.join(', '));
   }
 });
 
 test('new code and release branches cannot bypass validation', () => {
-  for (const path of ['new-module/src/Foo.kt', 'build.gradle.kts', '.github/workflows/ci.yml', 'tools/ci/check-readiness.mjs',
+  for (const path of ['new-module/src/Foo.kt', 'build.gradle.kts', '.github/workflows/ci.yml', 'tools/ci/check-readiness.mts',
     'buildSrc/src/main/kotlin/Example.kt', 'buildSrc/build.gradle.kts',
     'gradle/plugins/settings.gradle.kts', 'gradle/plugins/build.gradle.kts',
     'gradle/plugins/src/main/kotlin/gvy.kotlin-library.gradle.kts']) {
@@ -99,7 +101,7 @@ test('CLI binds checkout and exact event revisions, including deleted and rename
   // Tiny synthetic fixture repository, not a project checkout or clone.
   const dir = mkdtempSync(join(tmpdir(), 'gvy-applicability-test-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const git = (...args) => execFileSync('git', args, { cwd: dir, encoding: 'utf8' }).trim();
+  const git = (...args: string[]): string => execFileSync('git', args, { cwd: dir, encoding: 'utf8' }).trim();
   git('init', '-q');
   git('config', 'user.email', 'fixture@example.invalid');
   git('config', 'user.name', 'CI fixture');
@@ -119,15 +121,15 @@ test('CLI binds checkout and exact event revisions, including deleted and rename
   writeFileSync(event, JSON.stringify({ pull_request: { base: { sha: base }, head: { sha: source } } }));
   const env = { ...process.env, GITHUB_EVENT_NAME: 'pull_request', GITHUB_EVENT_PATH: event, GITHUB_SHA: tested,
     GITHUB_RUN_ID: '123', GITHUB_RUN_ATTEMPT: '2', GITHUB_OUTPUT: output };
-  const script = resolve('tools/ci/ci-applicability.mjs');
+  const script = resolve('tools/ci/ci-applicability.mts');
   const result = spawnSync(process.execPath, [script, report], { cwd: dir, env, encoding: 'utf8' });
   assert.equal(result.status, 0, result.stderr);
-  const receipt = JSON.parse(readFileSync(report, 'utf8'));
+  const receipt = JSON.parse(readFileSync(report, 'utf8')) as ApplicabilityReport;
   assert.deepEqual(receipt.paths.map(({ path }) => path), ['README.md', 'tests/fixtures/README.md']);
-  assert.equal(receipt.context.headSha, source);
-  assert.equal(receipt.context.testedSha, tested);
-  assert.equal(receipt.context.runId, '123');
-  assert.equal(receipt.context.runAttempt, '2');
+  assert.equal(receipt.context?.headSha, source);
+  assert.equal(receipt.context?.testedSha, tested);
+  assert.equal(receipt.context?.runId, '123');
+  assert.equal(receipt.context?.runAttempt, '2');
   assert.match(readFileSync(output, 'utf8'), /run_main_ci=true/);
   assert.match(readFileSync(output, 'utf8'), /run_zed_ci=false/);
   assert.notEqual(spawnSync(process.execPath, [script, report], { cwd: dir,
@@ -136,7 +138,7 @@ test('CLI binds checkout and exact event revisions, including deleted and rename
   const manual = spawnSync(process.execPath, [script, report], { cwd: dir,
     env: { ...env, GITHUB_EVENT_NAME: 'workflow_dispatch' }, encoding: 'utf8' });
   assert.equal(manual.status, 0, manual.stderr);
-  const manualReceipt = JSON.parse(readFileSync(report, 'utf8'));
+  const manualReceipt = JSON.parse(readFileSync(report, 'utf8')) as ApplicabilityReport;
   assert.deepEqual(manualReceipt.paths, []);
   assert.deepEqual([manualReceipt.runMain, manualReceipt.runBazel, manualReceipt.runZed], [true, true, true]);
   assert.deepEqual(manualReceipt.context, { headSha: tested, testedSha: tested, runId: '123', runAttempt: '2' });
@@ -147,7 +149,7 @@ test('CLI binds checkout and exact event revisions, including deleted and rename
 test('CLI includes deleted Zed manifests and both sides of fixtures renamed to narrative paths', (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'gvy-zed-applicability-test-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const git = (...args) => execFileSync('git', args, { cwd: dir, encoding: 'utf8' }).trim();
+  const git = (...args: string[]): string => execFileSync('git', args, { cwd: dir, encoding: 'utf8' }).trim();
   git('init', '-q');
   git('config', 'user.email', 'fixture@example.invalid');
   git('config', 'user.name', 'CI fixture');
@@ -165,12 +167,12 @@ test('CLI includes deleted Zed manifests and both sides of fixtures renamed to n
   const output = join(dir, 'output');
   const report = join(dir, 'report.json');
   writeFileSync(event, JSON.stringify({ pull_request: { base: { sha: base }, head: { sha: source } } }));
-  const result = spawnSync(process.execPath, [resolve('tools/ci/ci-applicability.mjs'), report], {
+  const result = spawnSync(process.execPath, [resolve('tools/ci/ci-applicability.mts'), report], {
     cwd: dir, encoding: 'utf8', env: { ...process.env, GITHUB_EVENT_NAME: 'pull_request',
       GITHUB_EVENT_PATH: event, GITHUB_SHA: source, GITHUB_RUN_ID: '123', GITHUB_RUN_ATTEMPT: '1', GITHUB_OUTPUT: output },
   });
   assert.equal(result.status, 0, result.stderr);
-  const receipt = JSON.parse(readFileSync(report, 'utf8'));
+  const receipt = JSON.parse(readFileSync(report, 'utf8')) as ApplicabilityReport;
   assert.deepEqual(receipt.paths.map(({ path }) => path), [
     'editors/zed/Cargo.toml', 'editors/zed/README.md', 'editors/zed/src/README.md',
   ]);
@@ -181,16 +183,15 @@ test('CLI includes deleted Zed manifests and both sides of fixtures renamed to n
   );
 });
 
-
 test('JetBrains inputs and wrapper require the standalone producer', () => {
   for (const path of [
     'editors/jetbrains/build.gradle.kts',
     'editors/jetbrains/src/test/Foo.kt',
     'gradlew',
     'gradle/wrapper/gradle-wrapper.properties',
-    'tools/ci/run-gradle.mjs',
-    'tools/ci/check-gradle-diagnostics.mjs',
-    'tools/ci/ci-applicability.mjs',
+    'tools/ci/run-gradle.mts',
+    'tools/ci/check-gradle-diagnostics.mts',
+    'tools/ci/ci-applicability.mts',
     '.github/workflows/ci.yml',
   ]) {
     assert.equal(classifyPaths([path]).runJetbrains, true, path);
@@ -206,11 +207,11 @@ test('JetBrains inputs and wrapper require the standalone producer', () => {
   assert.equal(classifyPaths([]).runJetbrains, true);
 });
 
-test('all transitive tools/ci inputs of run-gradle.mjs trigger the JetBrains producer', () => {
-  const seen = new Set(['tools/ci/run-gradle.mjs']);
-  const queue = ['tools/ci/run-gradle.mjs'];
+test('all transitive tools/ci inputs of run-gradle.mts trigger the JetBrains producer', () => {
+  const seen = new Set(['tools/ci/run-gradle.mts']);
+  const queue = ['tools/ci/run-gradle.mts'];
   while (queue.length) {
-    const file = queue.shift();
+    const file = queue.shift()!;
     const text = readFileSync(new URL(`../../${file}`, import.meta.url), 'utf8');
     for (const match of text.matchAll(/(?:from|import|URL\()\s*['"](\.\/[^'"]+)['"]/g)) {
       const target = `tools/ci/${match[1].slice(2)}`;
@@ -225,12 +226,12 @@ test('all transitive tools/ci inputs of run-gradle.mjs trigger the JetBrains pro
   }
 });
 
-
-test('website and VS Code client paths narrow PR coverage without changing push coverage', () => {
+test('website, docs workflows and VS Code client paths narrow PR coverage without changing push coverage', () => {
   const websitePaths = ['docs/website/package.json', 'docs/website/bun.lock', 'docs/website/src/content/docs/example.mdx',
-    'docs/website/scripts/generate.mjs', 'docs/website/scripts/generate.mts', 'docs/website/scripts/compat.cts',
+    'docs/website/scripts/generate.mts', 'docs/website/scripts/generate.mjs', 'docs/website/scripts/compat.cts',
     'docs/website/tests/e2e/fixtures.ts', 'docs/website/experiments/tests/journeys.spec.js',
-    'docs/website/.gitignore', 'docs/website/public/favicon.svg', 'docs/website/tests/e2e/matrix.spec.ts-snapshots/home.png.license'];
+    'docs/website/.gitignore', 'docs/website/public/favicon.svg', 'docs/website/tests/e2e/matrix.spec.ts-snapshots/home.png.license',
+    '.github/workflows/docs.yml', '.github/workflows/docs-experiments.yml'];
   const clientPaths = ['editors/code/client/src/extension.ts', 'editors/code/client/src/features/fileExecution/javaArguments.ts',
     'editors/code/client/src/test/new.test.ts'];
   for (const path of websitePaths) {
@@ -248,7 +249,7 @@ test('website and VS Code client paths narrow PR coverage without changing push 
     [false, true, false, false]);
 });
 
-function applicability({ runMain, runBazel, runZed, runJetbrains }) {
+function applicability({ runMain, runBazel, runZed, runJetbrains }: Pick<ApplicabilityReport, 'runMain' | 'runBazel' | 'runZed' | 'runJetbrains'>): [boolean, boolean, boolean, boolean] {
   return [runMain, runBazel, runZed, runJetbrains];
 }
 
@@ -274,7 +275,7 @@ test('PR pruning retains shared runtime and build-system inputs', () => {
 test('CLI retains exact PR receipts for website/client changes, renames and deleted shared inputs', (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'gvy-pr-applicability-test-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const git = (...args) => execFileSync('git', args, { cwd: dir, encoding: 'utf8' }).trim();
+  const git = (...args: string[]): string => execFileSync('git', args, { cwd: dir, encoding: 'utf8' }).trim();
   git('init', '-q');
   git('config', 'user.email', 'fixture@example.invalid');
   git('config', 'user.name', 'CI fixture');
@@ -292,8 +293,8 @@ test('CLI retains exact PR receipts for website/client changes, renames and dele
   const event = join(dir, 'event.json');
   const output = join(dir, 'output');
   const report = join(dir, 'report.json');
-  const script = resolve('tools/ci/ci-applicability.mjs');
-  function run(eventName, baseSha, headSha) {
+  const script = resolve('tools/ci/ci-applicability.mts');
+  function run(eventName: string, baseSha: string, headSha: string): ApplicabilityReport {
     const payload = eventName === 'pull_request' ? { pull_request: { base: { sha: baseSha }, head: { sha: headSha } } }
       : eventName === 'push' ? { before: baseSha } : {};
     writeFileSync(event, JSON.stringify(payload));
@@ -303,7 +304,7 @@ test('CLI retains exact PR receipts for website/client changes, renames and dele
       GITHUB_RUN_ID: '123', GITHUB_RUN_ATTEMPT: '2', GITHUB_OUTPUT: output,
     } });
     assert.equal(result.status, 0, result.stderr);
-    const receipt = JSON.parse(readFileSync(report, 'utf8'));
+    const receipt = JSON.parse(readFileSync(report, 'utf8')) as ApplicabilityReport;
     assert.deepEqual(receipt.context, { headSha, testedSha: headSha, runId: '123', runAttempt: '2' });
     assert.equal(
       readFileSync(output, 'utf8'),
@@ -336,13 +337,13 @@ test('CLI retains exact PR receipts for website/client changes, renames and dele
   const receipt = run('pull_request', base, sharedHead);
   assert.deepEqual(applicability(receipt), [true, true, false, false]);
   assert.deepEqual(receipt.paths.map(({ path }) => path), [renamed, website, client, launchArgs, fixture].sort());
-  assert.equal(receipt.paths.find(({ path }) => path === renamed).reason, 'documentation website input');
-  assert.equal(receipt.paths.find(({ path }) => path === fixture).reason, 'build or executable input');
-  assert.equal(receipt.paths.find(({ path }) => path === launchArgs).reason, 'build or executable input');
+  assert.equal(receipt.paths.find(({ path }) => path === renamed)?.reason, 'documentation website input');
+  assert.equal(receipt.paths.find(({ path }) => path === fixture)?.reason, 'build or executable input');
+  assert.equal(receipt.paths.find(({ path }) => path === launchArgs)?.reason, 'build or executable input');
 });
 
 test('granular PR scoping narrows maven, launcher and server E2E while keeping push conservative', () => {
-  const subflags = (paths, pullRequest = true) => {
+  const subflags = (paths: readonly string[], pullRequest = true): [boolean, boolean, boolean, boolean] => {
     const r = classifyPaths(paths, { pullRequest });
     return [r.runMain, r.runMaven, r.runLauncher, r.runServerE2e];
   };
@@ -387,6 +388,7 @@ test('granular PR scoping narrows maven, launcher and server E2E while keeping p
   assert.equal(classifyPaths(['indexer/scip/src/main/kotlin/Scip.kt'], { pullRequest: true }).runProtoCheck, true);
   assert.equal(classifyPaths(['build.gradle.kts'], { pullRequest: true }).runProtoCheck, true);
   assert.equal(classifyPaths(['gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/services/Foo.kt'], { pullRequest: true }).runMemorySamplerCheck, false);
+  assert.equal(classifyPaths(['tools/ci/gradle-memory-probe.mts'], { pullRequest: true }).runMemorySamplerCheck, true);
   assert.equal(classifyPaths(['tools/ci/gradle-memory-probe.mjs'], { pullRequest: true }).runMemorySamplerCheck, true);
   assert.equal(classifyPaths(['tools/ci/run-gradle.mjs'], { pullRequest: true }).runMemorySamplerCheck, true);
   assert.equal(classifyPaths(['tools/ci/run-gradle.mts'], { pullRequest: true }).runMemorySamplerCheck, true);
@@ -401,8 +403,8 @@ test('granular PR scoping narrows maven, launcher and server E2E while keeping p
   }
 });
 
-test('.mts paths under docs/website skip JVM CI on PRs while tools .mts inputs stay gated', () => {
-  for (const path of ['docs/website/scripts/build.mts', 'docs/website/src/utils/nav.mts']) {
+test('.mts paths under docs/website and docs workflows skip JVM CI on PRs while tools .mts inputs stay gated', () => {
+  for (const path of ['docs/website/scripts/build.mts', 'docs/website/src/utils/nav.mts', '.github/workflows/docs.yml', '.github/workflows/docs-experiments.yml']) {
     const pr = classifyPaths([path], { pullRequest: true });
     assert.deepEqual(applicability(pr), [false, false, false, false], `PR: ${path}`);
     assert.equal(pr.paths[0].reason, 'documentation website input');

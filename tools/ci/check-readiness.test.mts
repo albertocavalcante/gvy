@@ -3,7 +3,29 @@
 
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { combineReadiness, evaluateReadiness } from './check-readiness.mjs';
+import { combineReadiness, evaluateReadiness } from './check-readiness.mts';
+import type { NeedsJob } from './check-readiness.mts';
+
+interface MockReceiptJob {
+  jobId: number;
+  checkId: number;
+  name: string;
+  headSha: string;
+  status?: string;
+  conclusion?: string | null;
+  annotationsObserved: boolean;
+  startedAt?: string | null;
+}
+
+interface MockReceipt {
+  schemaVersion: 1;
+  ok: boolean;
+  observationComplete: boolean;
+  context: Record<string, string>;
+  attemptStartedAt?: string;
+  jobs?: MockReceiptJob[];
+  skippedJobs?: (MockReceiptJob | undefined)[];
+}
 
 function successful(
   main = true,
@@ -11,7 +33,7 @@ function successful(
   zed = true,
   jetbrains = zed,
   { maven = main, launcher = main, serverE2e = main } = {},
-) {
+): Record<string, NeedsJob | undefined> {
   return {
     license: { result: 'success' },
     'check-paths': {
@@ -52,7 +74,7 @@ test('license compliance is required even for docs-only and fails closed', () =>
   for (const main of [false, true]) {
     for (const result of [undefined, 'failure', 'cancelled', 'skipped', 'unknown']) {
       const jobs = successful(main, false, false);
-      jobs.license.result = result;
+      jobs.license!.result = result;
       const report = evaluateReadiness(jobs);
       assert.equal(report.ok, false, String(result));
       assert.ok(report.errors.some(error => error.startsWith('license: expected success')));
@@ -66,14 +88,14 @@ test('license compliance is required even for docs-only and fails closed', () =>
 test('missing, failed, cancelled and skipped applicability never mean docs only', () => {
   for (const result of [undefined, 'failure', 'cancelled', 'skipped']) {
     const jobs = successful(false, false, false);
-    jobs['check-paths'].result = result;
+    jobs['check-paths']!.result = result;
     assert.equal(evaluateReadiness(jobs).ok, false, String(result));
   }
   for (const value of [undefined, '', 'True', '0', 'null', true, false, {}, []]) {
     for (const field of ['run_main_ci', 'run_maven_ci', 'run_launcher_ci', 'run_server_e2e_ci', 'run_bazel_ci', 'run_zed_ci', 'run_jetbrains_ci']) {
       const jobs = successful(false, false, false);
-      jobs['check-paths'].outputs[field] = value;
-      assert.equal(evaluateReadiness(jobs).ok, false, `${field}=${value}`);
+      jobs['check-paths']!.outputs![field] = value;
+      assert.equal(evaluateReadiness(jobs).ok, false, `${field}=${String(value)}`);
     }
   }
 });
@@ -83,9 +105,9 @@ test('granular PR scoping requires build while enforcing skipped maven, launcher
   assert.equal(evaluateReadiness(testOnly).ok, true);
   for (const name of ['no-batch-launch', 'maven-release-lines', 'launcher', 'e2e-test', 'smoke-test']) {
     const mutated = structuredClone(testOnly);
-    mutated[name].result = 'failure';
+    mutated[name]!.result = 'failure';
     assert.equal(evaluateReadiness(mutated).ok, false, `${name} failure must fail readiness`);
-    mutated[name].result = 'success';
+    mutated[name]!.result = 'success';
     assert.equal(evaluateReadiness(mutated).ok, false, `${name} unexpected run must fail readiness`);
   }
 });
@@ -94,8 +116,8 @@ test('every applicable producer must succeed, including Bazel', () => {
   for (const name of ['lint', 'build', 'no-batch-launch', 'maven-release-lines', 'e2e-test', 'smoke-test', 'launcher', 'bazel', 'zed', 'jetbrains']) {
     for (const result of [undefined, 'failure', 'cancelled', 'skipped', 'unknown']) {
       const jobs = successful();
-      jobs[name].result = result;
-      assert.equal(evaluateReadiness(jobs).ok, false, `${name}: ${result}`);
+      jobs[name]!.result = result;
+      assert.equal(evaluateReadiness(jobs).ok, false, `${name}: ${String(result)}`);
     }
     const jobs = successful();
     delete jobs[name];
@@ -105,8 +127,8 @@ test('every applicable producer must succeed, including Bazel', () => {
 
 test('provisioning pending cannot satisfy required readiness', () => {
   const jobs = successful();
-  jobs['check-paths'].outputs.provisioning_triggered = 'true';
-  for (const name of ['lint', 'build', 'e2e-test']) jobs[name].result = 'skipped';
+  jobs['check-paths']!.outputs!.provisioning_triggered = 'true';
+  for (const name of ['lint', 'build', 'e2e-test']) jobs[name]!.result = 'skipped';
   const report = evaluateReadiness(jobs);
   assert.equal(report.ok, false);
   assert.match(report.errors.join('\n'), /provisioning/);
@@ -116,8 +138,8 @@ test('excluded jobs must be skipped; failures remain visible', () => {
   for (const name of ['lint', 'build', 'no-batch-launch', 'maven-release-lines', 'e2e-test', 'smoke-test', 'launcher', 'bazel', 'zed', 'jetbrains']) {
     for (const result of ['success', 'failure', 'cancelled', undefined]) {
       const jobs = successful(false, false, false);
-      jobs[name].result = result;
-      assert.equal(evaluateReadiness(jobs).ok, false, `${name}: ${result}`);
+      jobs[name]!.result = result;
+      assert.equal(evaluateReadiness(jobs).ok, false, `${name}: ${String(result)}`);
     }
   }
 });
@@ -127,7 +149,7 @@ test('Zed-only readiness requires its typed producer while main and Bazel remain
   assert.equal(evaluateReadiness(jobs).ok, true);
   for (const result of [undefined, 'failure', 'cancelled', 'skipped', 'unknown']) {
     const changed = structuredClone(jobs);
-    changed.zed.result = result;
+    changed.zed!.result = result;
     const report = evaluateReadiness(changed);
     assert.equal(report.ok, false, String(result));
     assert.ok(report.errors.some(error => error.startsWith('zed: expected success')));
@@ -139,8 +161,8 @@ test('Zed-only readiness requires its typed producer while main and Bazel remain
 
 test('the parallel Lint job is always required when main CI applies', () => {
   const skippedLint = successful();
-  skippedLint['check-paths'].outputs.lint_verified = 'true';
-  skippedLint.lint.result = 'skipped';
+  skippedLint['check-paths']!.outputs!.lint_verified = 'true';
+  skippedLint.lint!.result = 'skipped';
   assert.equal(evaluateReadiness(skippedLint).ok, false);
 });
 
@@ -150,7 +172,7 @@ test('malformed needs fails closed with a report', () => {
 
 const context = { headSha: 'a'.repeat(40), testedSha: 'b'.repeat(40), runId: '123', runAttempt: '2' };
 const attemptStartedAt = '2026-11-11T12:22:40Z';
-function currentReceipt() {
+function currentReceipt(): MockReceipt {
   return {
     schemaVersion: 1, ok: true, observationComplete: true, context, attemptStartedAt,
     jobs: [{
@@ -178,26 +200,26 @@ test('final policy verdict requires the current successful Actions diagnostic re
   assert.equal(combineReadiness(evaluateReadiness({}), runner, context).ok, false);
 });
 
-const partialSnapshots = [
+const partialSnapshots: readonly [string, (value: MockReceipt) => void][] = [
   ['missing attempt start', value => { delete value.attemptStartedAt; }],
   ['invalid attempt start', value => { value.attemptStartedAt = 'not-a-date'; }],
   ['missing job list', value => { delete value.jobs; }],
   ['empty snapshot', value => { value.jobs = []; }],
-  ['observer only', value => { value.jobs[0].name = 'Validation Check'; }],
-  ['unrelated producer only', value => { value.jobs[0].name = 'Lint'; }],
-  ['reused current-attempt clone with old execution', value => { value.jobs[0].startedAt = '2026-11-11T12:14:11Z'; }],
+  ['observer only', value => { value.jobs![0].name = 'Validation Check'; }],
+  ['unrelated producer only', value => { value.jobs![0].name = 'Lint'; }],
+  ['reused current-attempt clone with old execution', value => { value.jobs![0].startedAt = '2026-11-11T12:14:11Z'; }],
   ['older sub-millisecond execution', value => {
     value.attemptStartedAt = '2026-11-11T12:22:40.123456789Z';
-    value.jobs[0].startedAt = '2026-11-11T12:22:40.123456788Z';
+    value.jobs![0].startedAt = '2026-11-11T12:22:40.123456788Z';
   }],
-  ['missing execution start', value => { delete value.jobs[0].startedAt; }],
-  ['invalid execution start', value => { value.jobs[0].startedAt = 'invalid'; }],
-  ['unfinished anchor', value => { value.jobs[0].status = 'in_progress'; }],
-  ['failed anchor', value => { value.jobs[0].conclusion = 'failure'; }],
-  ['skipped anchor', value => { value.jobs[0].conclusion = 'skipped'; }],
-  ['unobserved anchor', value => { value.jobs[0].annotationsObserved = false; }],
-  ['different source anchor', value => { value.jobs[0].headSha = 'c'.repeat(40); }],
-  ['ambiguous anchor', value => { value.jobs.push({ ...value.jobs[0], jobId: 3, checkId: 3 }); }],
+  ['missing execution start', value => { delete value.jobs![0].startedAt; }],
+  ['invalid execution start', value => { value.jobs![0].startedAt = 'invalid'; }],
+  ['unfinished anchor', value => { value.jobs![0].status = 'in_progress'; }],
+  ['failed anchor', value => { value.jobs![0].conclusion = 'failure'; }],
+  ['skipped anchor', value => { value.jobs![0].conclusion = 'skipped'; }],
+  ['unobserved anchor', value => { value.jobs![0].annotationsObserved = false; }],
+  ['different source anchor', value => { value.jobs![0].headSha = 'c'.repeat(40); }],
+  ['ambiguous anchor', value => { value.jobs!.push({ ...value.jobs![0], jobId: 3, checkId: 3 }); }],
 ];
 for (const [name, alter] of partialSnapshots) {
   test(`partial rerun cannot satisfy readiness: ${name}`, () => {
@@ -215,7 +237,7 @@ for (const [name, alter] of partialSnapshots) {
 
 test('a complete rerun passes with an anchor starting in the attempt first second', () => {
   const runner = currentReceipt();
-  runner.jobs[0].startedAt = attemptStartedAt;
+  runner.jobs![0].startedAt = attemptStartedAt;
   for (const main of [false, true]) {
     for (const bazel of [false, true]) {
       for (const zed of [false, true]) {
@@ -232,20 +254,21 @@ test('timestamp precision preserves equality and a genuinely later execution', (
   ]) {
     const runner = currentReceipt();
     runner.attemptStartedAt = `2026-11-11T12:22:40${attempt}Z`;
-    runner.jobs[0].startedAt = `2026-11-11T12:22:40${execution}Z`;
+    runner.jobs![0].startedAt = `2026-11-11T12:22:40${execution}Z`;
     assert.equal(combineReadiness(evaluateReadiness(successful()), runner, context).ok, true);
   }
 });
 
-for (const [name, alter] of [
+const independentMutations: readonly [string, (value: MockReceiptJob) => void][] = [
   ['reused execution', value => { value.startedAt = '2026-11-11T12:14:11Z'; }],
   ['unobserved annotations', value => { value.annotationsObserved = false; }],
   ['different source', value => { value.headSha = 'c'.repeat(40); }],
-]) {
+];
+for (const [name, alter] of independentMutations) {
   test(`a fresh ancestor cannot hide an independent completed job: ${name}`, () => {
     const runner = currentReceipt();
-    const advisory = { ...runner.jobs[0], jobId: 3, checkId: 3, name: 'Check Dependencies' };
-    runner.jobs.push(advisory);
+    const advisory: MockReceiptJob = { ...runner.jobs![0], jobId: 3, checkId: 3, name: 'Check Dependencies' };
+    runner.jobs!.push(advisory);
     const graph = evaluateReadiness(successful());
     assert.equal(combineReadiness(graph, runner, context).ok, true);
     alter(advisory);
@@ -265,17 +288,17 @@ test('license job success needs fresh observed execution evidence', () => {
     { headSha: 'c'.repeat(40) },
   ]) {
     const changed = structuredClone(runner);
-    Object.assign(changed.jobs[1], patch);
+    Object.assign(changed.jobs![1], patch);
     assert.equal(combineReadiness(graph, changed, context).ok, false);
   }
 });
 
 test('skipped and unfinished optional jobs retain their explicit snapshot boundary', () => {
   const runner = currentReceipt();
-  runner.jobs.push(
-    { ...runner.jobs[0], jobId: 3, name: 'Skipped advisory', conclusion: 'skipped', startedAt: '2026-11-11T12:14:11Z' },
-    { ...runner.jobs[0], jobId: 4, name: 'Running advisory', status: 'in_progress', conclusion: null, startedAt: null, annotationsObserved: false },
-    { ...runner.jobs[0], jobId: 5, name: 'Validation Check', status: 'in_progress', conclusion: null, startedAt: null, annotationsObserved: false },
+  runner.jobs!.push(
+    { ...runner.jobs![0], jobId: 3, name: 'Skipped advisory', conclusion: 'skipped', startedAt: '2026-11-11T12:14:11Z' },
+    { ...runner.jobs![0], jobId: 4, name: 'Running advisory', status: 'in_progress', conclusion: null, startedAt: null, annotationsObserved: false },
+    { ...runner.jobs![0], jobId: 5, name: 'Validation Check', status: 'in_progress', conclusion: null, startedAt: null, annotationsObserved: false },
   );
   assert.equal(combineReadiness(evaluateReadiness(successful()), runner, context).ok, true);
 });
@@ -284,24 +307,25 @@ test('license receipt must contain exactly one fresh successful execution matchi
   const graph = evaluateReadiness(successful(false, false, false));
   const receipt = currentReceipt();
   assert.equal(combineReadiness(graph, receipt, context).ok, true);
-  for (const [name, alter] of [
-    ['missing', value => { value.jobs.pop(); }],
-    ['skipped separately', value => { value.skippedJobs = [value.jobs.pop()]; }],
-    ['duplicate', value => { value.jobs.push({ ...value.jobs[1], jobId: 10, checkId: 10 }); }],
-    ['duplicate skipped', value => { value.jobs.push({ ...value.jobs[1], jobId: 10, checkId: 10, conclusion: 'skipped' }); }],
-    ['unfinished', value => { value.jobs[1].status = 'in_progress'; }],
-    ['missing status', value => { delete value.jobs[1].status; }],
-    ['skipped', value => { value.jobs[1].conclusion = 'skipped'; }],
-    ['failed', value => { value.jobs[1].conclusion = 'failure'; }],
-    ['cancelled', value => { value.jobs[1].conclusion = 'cancelled'; }],
-    ['unexpected conclusion', value => { value.jobs[1].conclusion = 'timed_out'; }],
-    ['missing conclusion', value => { delete value.jobs[1].conclusion; }],
-    ['stale', value => { value.jobs[1].startedAt = '2026-11-11T12:14:11Z'; }],
-    ['missing start', value => { delete value.jobs[1].startedAt; }],
-    ['invalid start', value => { value.jobs[1].startedAt = 'invalid'; }],
-    ['unobserved', value => { value.jobs[1].annotationsObserved = false; }],
-    ['different head', value => { value.jobs[1].headSha = 'c'.repeat(40); }],
-  ]) {
+  const licenseMutations: readonly [string, (value: MockReceipt) => void][] = [
+    ['missing', value => { value.jobs!.pop(); }],
+    ['skipped separately', value => { value.skippedJobs = [value.jobs!.pop()]; }],
+    ['duplicate', value => { value.jobs!.push({ ...value.jobs![1], jobId: 10, checkId: 10 }); }],
+    ['duplicate skipped', value => { value.jobs!.push({ ...value.jobs![1], jobId: 10, checkId: 10, conclusion: 'skipped' }); }],
+    ['unfinished', value => { value.jobs![1].status = 'in_progress'; }],
+    ['missing status', value => { delete value.jobs![1].status; }],
+    ['skipped', value => { value.jobs![1].conclusion = 'skipped'; }],
+    ['failed', value => { value.jobs![1].conclusion = 'failure'; }],
+    ['cancelled', value => { value.jobs![1].conclusion = 'cancelled'; }],
+    ['unexpected conclusion', value => { value.jobs![1].conclusion = 'timed_out'; }],
+    ['missing conclusion', value => { delete value.jobs![1].conclusion; }],
+    ['stale', value => { value.jobs![1].startedAt = '2026-11-11T12:14:11Z'; }],
+    ['missing start', value => { delete value.jobs![1].startedAt; }],
+    ['invalid start', value => { value.jobs![1].startedAt = 'invalid'; }],
+    ['unobserved', value => { value.jobs![1].annotationsObserved = false; }],
+    ['different head', value => { value.jobs![1].headSha = 'c'.repeat(40); }],
+  ];
+  for (const [name, alter] of licenseMutations) {
     const changed = structuredClone(receipt);
     alter(changed);
     const report = combineReadiness(graph, changed, context);
@@ -309,23 +333,22 @@ test('license receipt must contain exactly one fresh successful execution matchi
     assert.ok(report.errors.some(error => /fresh.*License compliance/.test(error)), name);
   }
   const inconsistent = structuredClone(graph);
-  inconsistent.jobs.license.result = 'failure';
+  inconsistent.jobs!.license!.result = 'failure';
   const report = combineReadiness(inconsistent, receipt, context);
   assert.equal(report.ok, false, 'needs and receipt disagree');
   assert.ok(report.errors.some(error => /License compliance/.test(error)));
 });
-
 
 test('JetBrains applicability independently requires its producer', () => {
   const jobs = successful(false, false, false, true);
   assert.equal(evaluateReadiness(jobs).ok, true);
   for (const result of ['failure', 'cancelled', 'skipped', undefined]) {
     const changed = structuredClone(jobs);
-    changed.jetbrains.result = result;
+    changed.jetbrains!.result = result;
     assert.equal(evaluateReadiness(changed).ok, false, String(result));
   }
   const excluded = successful(false, false, true, false);
   assert.equal(evaluateReadiness(excluded).ok, true);
-  excluded.jetbrains.result = 'success';
+  excluded.jetbrains!.result = 'success';
   assert.equal(evaluateReadiness(excluded).ok, false);
 });

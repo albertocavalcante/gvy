@@ -7,11 +7,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import test from 'node:test';
-import { collectDiagnostics, evaluate, expandDiagnosticExceptions } from './bazel-diagnostics.mjs';
+import { collectDiagnostics, evaluate, expandDiagnosticExceptions } from './bazel-diagnostics.mts';
+import type { DiagnosticEvaluation, DiagnosticException } from './bazel-diagnostics.mts';
 
 const now = new Date('2026-11-11T00:00:00Z');
 const diagnostic = '[//indexer/scip:scip_proto] generated/scip/Descriptor.kt:226:9: warning: duplicate branch condition in \'when\'.';
-const exception = {
+const exception: DiagnosticException = {
   diagnostic,
   owner: 'build tooling maintainers',
   issue: 'https://github.com/albertocavalcante/gvy/issues/1',
@@ -67,7 +68,7 @@ test('fails on every unaccounted diagnostic, including another path with the sam
 
 test('requires ownership, issue, impact, next action, acceptance and expiry', () => {
   for (const field of Object.keys(exception)) {
-    const invalid = { ...exception };
+    const invalid: Record<string, unknown> = { ...exception };
     delete invalid[field];
     assert.throws(() => evaluate([], [invalid], now), /exception/i);
   }
@@ -83,7 +84,7 @@ test('CLI fails closed for absent, empty, incomplete and newly noisy logs and wr
   const log = join(dir, 'build.log');
   const report = join(dir, 'report');
   writeFileSync(baseline, JSON.stringify([]));
-  const run = () => spawnSync(process.execPath, ['tools/ci/bazel-diagnostics.mjs', '--baseline', baseline,
+  const run = () => spawnSync(process.execPath, ['tools/ci/bazel-diagnostics.mts', '--baseline', baseline,
     '--report', report, log], {
     encoding: 'utf8', env: { ...process.env, GITHUB_STEP_SUMMARY: join(dir, 'github-step-summary.md') },
   });
@@ -95,9 +96,9 @@ test('CLI fails closed for absent, empty, incomplete and newly noisy logs and wr
   writeFileSync(log, 'WARNING: new\nINFO: Build completed successfully, 1 total action\n');
   assert.notEqual(run().status, 0);
   assert.match(readFileSync(join(report, 'summary.md'), 'utf8'), /WARNING: new/);
-  assert.equal(JSON.parse(readFileSync(join(report, 'diagnostics.json'), 'utf8')).unexpected.length, 1);
   writeFileSync(log, 'INFO: Build completed successfully, 1 total action\n');
   assert.equal(run().status, 0);
+  assert.equal(JSON.parse(readFileSync(join(report, 'diagnostics.json'), 'utf8')).ok, true);
   assert.match(readFileSync(join(dir, 'github-step-summary.md'), 'utf8'), /Bazel diagnostic accountability/);
 });
 
@@ -113,12 +114,12 @@ test('a failed build still reports its warnings when the subsequent test log is 
     { ...exception, expires, diagnostic: diagnostic.replace('Descriptor.kt', 'Other.kt') },
   ]));
   writeFileSync(log, 'WARNING: newly introduced warning\nERROR: build failed\n');
-  const result = spawnSync(process.execPath, ['tools/ci/bazel-diagnostics.mjs', '--baseline', baseline,
+  const result = spawnSync(process.execPath, ['tools/ci/bazel-diagnostics.mts', '--baseline', baseline,
     '--report', report, log, join(dir, 'missing-test.log')], {
     encoding: 'utf8', env: { ...process.env, GITHUB_STEP_SUMMARY: join(dir, 'github-step-summary.md') },
   });
   assert.notEqual(result.status, 0);
-  const evidence = JSON.parse(readFileSync(join(report, 'diagnostics.json'), 'utf8'));
+  const evidence = JSON.parse(readFileSync(join(report, 'diagnostics.json'), 'utf8')) as DiagnosticEvaluation;
   assert.deepEqual(evidence.unexpected, ['WARNING: newly introduced warning']);
   assert.equal(evidence.exceptions.length, 2);
   const summary = readFileSync(join(report, 'summary.md'), 'utf8');
@@ -128,10 +129,11 @@ test('a failed build still reports its warnings when the subsequent test log is 
 });
 
 test('the real Bazel ledger is valid through its expiry day and tolerates timing-dependent advice that a run omits', () => {
-  const rawLedger = JSON.parse(readFileSync(new URL('./bazel-diagnostics.json', import.meta.url), 'utf8'));
+  const rawLedger = JSON.parse(readFileSync(new URL('./bazel-diagnostics.json', import.meta.url), 'utf8')) as { schemaVersion: number };
   assert.equal(rawLedger.schemaVersion, 2);
   const ledger = expandDiagnosticExceptions(rawLedger);
   const timeout = ledger.find(entry => entry.issue.endsWith('/1607'));
+  assert.ok(timeout, 'expected Bazel timeout advice entry (#1607)');
   assert.match(timeout.diagnostic, /^WARNING: \/\/build-tool:build-tool_test: Test execution time \(<elapsed>s excluding/);
   // A fast run emits the advice; a slower one does not. An exception a run does not match is not a failure.
   const others = ledger.filter(entry => entry !== timeout).map(entry => entry.diagnostic);
@@ -174,7 +176,7 @@ test('expandDiagnosticExceptions expands schemaVersion 2 grouped ledgers and rej
   assert.equal(expanded[1].requiresProof, 'native-provisioning-v1');
   assert.equal(evaluate(['WARNING: first diagnostic'], v2, new Date('2026-12-31T00:00:00Z')).ok, true);
 
-  for (const [bad, pattern] of [
+  const malformed: readonly [unknown, RegExp][] = [
     [{ schemaVersion: 3, groups: [] }, /Unsupported diagnostic ledger schemaVersion/],
     [{ schemaVersion: 2, groups: [], extra: true }, /Unknown diagnostic ledger key/],
     [{ schemaVersion: 2, groups: [{ ...v2.groups[0], id: 'Bad_Id' }] }, /kebab-case id/],
@@ -183,7 +185,8 @@ test('expandDiagnosticExceptions expands schemaVersion 2 grouped ledgers and rej
     [{ schemaVersion: 2, groups: [{ ...v2.groups[0], reason: [] }] }, /Exception requires reason/],
     [{ schemaVersion: 2, groups: [{ ...v2.groups[0], unknownKey: 1 }] }, /Unknown diagnostic group key/],
     [{ schemaVersion: 2, groups: [{ ...v2.groups[0], diagnostics: [{ diagnostic: 'x', bogus: 1 }] }] }, /Unknown diagnostic item key/],
-  ]) {
+  ];
+  for (const [bad, pattern] of malformed) {
     assert.throws(() => expandDiagnosticExceptions(bad), pattern);
   }
 });

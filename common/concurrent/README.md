@@ -69,7 +69,7 @@ Callers would not change if the module went JVM-only over the JDK atomics: they 
 - the configuration-cache codec exceptions in `tools/ci/gradle-diagnostics.json` that only the unit-test job raises, for
   `LocalFileDependencyBackedArtifactSetCodec.kt:137`, `Combinators.kt:235` and `BeanPropertyExtensions.kt:61`, which
   would likely go stale. The launcher jobs also raise `DefaultTransformCodec.kt:66`, so that one stays;
-- `tools/ci/check-gradle-diagnostics.test.mjs` and its `gradle-native-codec-consumers` fixtures, which assert that the
+- `tools/ci/check-gradle-diagnostics.test.mts` and its `gradle-native-codec-consumers` fixtures, which assert that the
   real exceptions cover the four unit-job codec events.
 
 The two `setVisible` exceptions would likely stay: the JVM-only `:build-tool` reaches the same compilation-configuration

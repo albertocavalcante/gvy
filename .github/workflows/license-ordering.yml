@@ -9,19 +9,19 @@ on:
     paths:
       - 'build.gradle.kts'
       - 'tools/ci/verify-license-task-ordering.mjs'
-      - 'tools/ci/run-gradle.mjs'
-      - 'tools/ci/check-gradle-diagnostics.mjs'
-      - 'tools/ci/bazel-diagnostics.mjs'
+      - 'tools/ci/run-gradle.mts'
+      - 'tools/ci/check-gradle-diagnostics.mts'
+      - 'tools/ci/bazel-diagnostics.mts'
       - 'tools/ci/gradle-diagnostics.json'
       - 'tools/ci/gradle-jetbrains-diagnostics.json'
-      - 'tools/ci/gradle-launch.mjs'
-      - 'tools/ci/gradle-memory-options.mjs'
-      - 'tools/ci/gradle-memory-probe.mjs'
-      - 'tools/ci/native-provisioning.mjs'
+      - 'tools/ci/gradle-launch.mts'
+      - 'tools/ci/gradle-memory-options.mts'
+      - 'tools/ci/gradle-memory-probe.mts'
+      - 'tools/ci/native-provisioning.mts'
       - 'tools/ci/native-provisioning-diagnostics.json'
       - 'tools/ci/read-evidence.mts'
       - 'tools/ci/windows-evidence.mts'
-      - 'tools/ci/windows-private-root.mjs'
+      - 'tools/ci/windows-private-root.mts'
       - 'gradle/wrapper/**'
       - 'gradlew'
       - 'gradlew.bat'
@@ -31,19 +31,19 @@ on:
     paths:
       - 'build.gradle.kts'
       - 'tools/ci/verify-license-task-ordering.mjs'
-      - 'tools/ci/run-gradle.mjs'
-      - 'tools/ci/check-gradle-diagnostics.mjs'
-      - 'tools/ci/bazel-diagnostics.mjs'
+      - 'tools/ci/run-gradle.mts'
+      - 'tools/ci/check-gradle-diagnostics.mts'
+      - 'tools/ci/bazel-diagnostics.mts'
       - 'tools/ci/gradle-diagnostics.json'
       - 'tools/ci/gradle-jetbrains-diagnostics.json'
-      - 'tools/ci/gradle-launch.mjs'
-      - 'tools/ci/gradle-memory-options.mjs'
-      - 'tools/ci/gradle-memory-probe.mjs'
-      - 'tools/ci/native-provisioning.mjs'
+      - 'tools/ci/gradle-launch.mts'
+      - 'tools/ci/gradle-memory-options.mts'
+      - 'tools/ci/gradle-memory-probe.mts'
+      - 'tools/ci/native-provisioning.mts'
       - 'tools/ci/native-provisioning-diagnostics.json'
       - 'tools/ci/read-evidence.mts'
       - 'tools/ci/windows-evidence.mts'
-      - 'tools/ci/windows-private-root.mjs'
+      - 'tools/ci/windows-private-root.mts'
       - 'gradle/wrapper/**'
       - 'gradlew'
       - 'gradlew.bat'
@@ -94,7 +94,7 @@ jobs:
       #   See: https://github.com/albertocavalcante/gvy/issues/1948
       - name: Check the actual project graph and configuration-cache store
         run: |
-          node tools/ci/run-gradle.mjs \
+          node tools/ci/run-gradle.mts \
             --report-root "$RUNNER_TEMP/license-ordering/project-store" \
             --producer license-order-project-store \
             :gls:lint --dry-run --no-daemon --max-workers=1 \

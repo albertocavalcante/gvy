@@ -7,16 +7,20 @@ import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { collectDiagnostics } from './check-gradle-diagnostics.mjs';
-import { prepareNativeProvisioning, verifyNativeProvisioning } from './native-provisioning.mjs';
-import { inspectWindowsPrivateRoot } from './windows-private-root.mjs';
+import type { TestContext } from 'node:test';
+import { collectDiagnostics } from './check-gradle-diagnostics.mts';
+import type { GradleDiagnosticsReport, GradleInvocationContext } from './check-gradle-diagnostics.mts';
+import { prepareNativeProvisioning, verifyNativeProvisioning } from './native-provisioning.mts';
+import type { NativeProvisioningPlan, WindowsFreshRoot } from './native-provisioning.mts';
+import { inspectWindowsPrivateRoot } from './windows-private-root.mts';
 
 const invocationId = '12345678-1234-4234-8234-123456789abc';
-const context = { schemaVersion: 1, headSha: 'a'.repeat(40), testedSha: 'b'.repeat(40), runId: '12345', runAttempt: 2, invocationId, command: 'gradle' };
-const digest = bytes => createHash('sha256').update(bytes).digest('hex');
-const invalid = operation => assert.throws(operation, error => /^Invalid Native provisioning (?:preparation|evidence)$/.test(error.message));
-const put = (path, value) => writeFileSync(path, JSON.stringify(value) + '\n');
-const record = path => JSON.parse(readFileSync(path, 'utf8'));
+const context: GradleInvocationContext = { schemaVersion: 1, headSha: 'a'.repeat(40), testedSha: 'b'.repeat(40), runId: '12345', runAttempt: 2, invocationId, command: 'gradle' };
+const digest = (bytes: Buffer | string): string => createHash('sha256').update(bytes).digest('hex');
+const invalid = (operation: () => unknown): void =>
+  assert.throws(operation, (error: unknown) => error instanceof Error && /^Invalid Native provisioning (?:preparation|evidence)$/.test(error.message));
+const put = (path: string, value: unknown): void => writeFileSync(path, JSON.stringify(value) + '\n');
+const record = (path: string): unknown => JSON.parse(readFileSync(path, 'utf8'));
 
 test('Windows target rejects invalid paths or context without exposing inputs on every host', () => {
   invalid(() => prepareNativeProvisioning({ target: 'mingwX64', platform: 'win32', arch: 'x64', producer: 'launcher-windows-x64',
@@ -24,7 +28,7 @@ test('Windows target rejects invalid paths or context without exposing inputs on
 });
 
 if (process.platform === 'win32') {
-  function fixture(t) {
+  function fixture(t: TestContext) {
     const directory = realpathSync(mkdtempSync(join(tmpdir(), 'gvy-win-guard-')));
     t.after(() => rmSync(directory, { recursive: true, force: true }));
     const sourceRoot = join(directory, 'workspace 世界'); mkdirSync(join(sourceRoot, 'gradle'), { recursive: true });
@@ -36,7 +40,7 @@ if (process.platform === 'win32') {
     const io = { checkoutSha: () => context.testedSha, windowsHelperPath: process.env.GVY_CI_PRIVATE_ROOT_HELPER };
     const options = { context, producer, invocationId, target: 'mingwX64', platform: 'win32', arch: 'x64', sourceRoot, runnerTemp, producerDir };
     const prepare = () => prepareNativeProvisioning(options, io);
-    function provision(plan, warning = true) {
+    function provision(plan: NativeProvisioningPlan, warning = true) {
       const home = plan.preflight.expectedBundleHome;
       mkdirSync(join(home, 'bin'), { recursive: true }); mkdirSync(join(home, 'konan', 'lib'), { recursive: true });
       // Offline synthetic files; no compiler/JVM is installed or executed by these controls.
@@ -48,12 +52,13 @@ if (process.platform === 'win32') {
       const raw = `> Task :launcher:downloadKotlinNativeDistribution\n${warning ? message + '\n' : ''}> Task :launcher:mingwX64Test\nBUILD SUCCESSFUL in 1s\n`;
       writeFileSync(join(producerDir, 'console.log'), raw);
       const diagnostics = collectDiagnostics(raw);
-      const report = { schemaVersion: 1, producer, context, complete: true, ok: !warning, commandExitCode: 0, captureExitCode: 0,
+      const report: GradleDiagnosticsReport = { schemaVersion: 1, producer, context, complete: true, ok: !warning, commandExitCode: 0, captureExitCode: 0,
         commandSignal: null, diagnostics, unexpected: diagnostics, accepted: [], exceptions: [], errors: [], log: { bytes: Buffer.byteLength(raw), sha256: digest(raw) } };
       const verifyOptions = { plan, context, producer, rawBytes: Buffer.from(raw), preliminaryDiagnostics: report };
-      return { home, raw, message, report, verifyOptions,
+      return {
+        home, raw, message, report, verifyOptions,
         verify: () => verifyNativeProvisioning(verifyOptions, io),
-        replaceRaw: next => {
+        replaceRaw: (next: string) => {
           writeFileSync(join(producerDir, 'console.log'), next);
           verifyOptions.rawBytes = Buffer.from(next);
           verifyOptions.preliminaryDiagnostics = { ...report, diagnostics: collectDiagnostics(next), unexpected: collectDiagnostics(next),
@@ -61,7 +66,7 @@ if (process.platform === 'win32') {
         },
       };
     }
-    function powershell(source, extraEnv) {
+    function powershell(source: string, extraEnv: Record<string, string>): string {
       const file = join(directory, 'fixture-acl.ps1'); writeFileSync(file, "$ErrorActionPreference='Stop'\n" + source + '\n');
       const result = spawnSync(process.env.GVY_TEST_PWSH || 'pwsh.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-File', file],
         { env: { ...process.env, ...extraEnv }, encoding: 'utf8', timeout: 10000 });
@@ -79,7 +84,8 @@ if (process.platform === 'win32') {
       const observed = f.provision(plan, warning), proof = observed.verify();
       assert.equal(proof.ok, true); assert.equal(proof.provisioningWarningCount, Number(warning));
       assert.equal(proof.wrapper.diagnosticGateOk, !warning);
-      assert.match(plan.preflight.freshRoot.identitySha256, /^[a-f0-9]{64}$/);
+      const freshRoot = plan.preflight.freshRoot as WindowsFreshRoot;
+      assert.match(freshRoot.identitySha256, /^[a-f0-9]{64}$/);
       for (const value of [plan, plan.preflight, proof, record(join(f.options.producerDir, 'native-provisioning-unapproved-diagnostics.json'))]) {
         const serialized = JSON.stringify(value);
         assert.doesNotMatch(serialized, /ownerSid|volumeSerial|fileId|S-1-/);
@@ -142,7 +148,7 @@ if (process.platform === 'win32') {
       if (kind === 'path') observed.replaceRaw(observed.raw.replace(observed.home, 'C:\\CANARY\\wrong'));
       else if (kind === 'duplicate') observed.replaceRaw(observed.raw.replace(observed.message, observed.message + '\n' + observed.message));
       else if (kind === 'status') observed.verifyOptions.preliminaryDiagnostics.commandExitCode = 1;
-      else if (kind === 'hash') observed.verifyOptions.preliminaryDiagnostics.log.sha256 = '0'.repeat(64);
+      else if (kind === 'hash') observed.verifyOptions.preliminaryDiagnostics.log!.sha256 = '0'.repeat(64);
       else if (kind === 'readonly') chmodSync(plan.preflightPath, 0o666);
       else observed.verifyOptions.context = { ...context, runAttempt: 3 };
       invalid(observed.verify);

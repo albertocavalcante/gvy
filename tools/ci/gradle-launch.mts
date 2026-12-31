@@ -3,14 +3,25 @@
 import { statSync } from 'node:fs';
 import { win32 } from 'node:path';
 
+export interface GradleLaunchOptions {
+  platform?: NodeJS.Platform | string;
+  bashPath?: string;
+  stat?: (path: string) => { isFile(): boolean };
+}
+
+export interface GradleLaunch {
+  executable: string;
+  args: string[];
+}
+
 export function gradleLaunch(
-  args,
+  args: string[],
   {
     platform = process.platform,
     bashPath = process.env.GVY_CI_GRADLE_BASH,
     stat = statSync,
-  } = {},
-) {
+  }: GradleLaunchOptions = {},
+): GradleLaunch {
   if (platform !== 'win32') return { executable: './gradlew', args };
   // The workflow supplies its running Git Bash, rather than resolving PATH/WSL.
   const invalid = () =>

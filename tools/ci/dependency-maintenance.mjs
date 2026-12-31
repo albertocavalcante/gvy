@@ -596,7 +596,7 @@ function main(args) {
   console.log(summary);
   // A notice, not a warning: an untouched overdue review is reported here and enforced after OVERDUE_ESCALATION_DAYS
   // (or when a pull request touches it). Validation Check fails on any new warning annotation
-  // (check-runner-diagnostics.mjs), which would otherwise turn this report into an immediate failure for every PR.
+  // (check-runner-diagnostics.mts), which would otherwise turn this report into an immediate failure for every PR.
   for (const warning of result.warnings) console.log(`::notice title=Dependency review overdue::${warning.replaceAll('%', '%25').replaceAll('\r', '%0D').replaceAll('\n', '%0A')}`);
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary);
   if (!result.ok) process.exitCode = 1;
