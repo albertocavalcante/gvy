@@ -99,7 +99,18 @@ private fun ClassNode.hasUserDeclaredMethod(name: String): Boolean =
     getDeclaredMethods(name).any { it.isUserDeclaredOn(this) }
 
 private fun MethodNode.isUserDeclaredOn(owner: ClassNode): Boolean =
-    declaringClass === owner && !isScriptBody && !isSynthetic
+    declaringClass === owner && !isScriptBody && !isSynthetic && !isGeneratedScriptMain(owner)
+
+/**
+ * Groovy's `ModuleNode.createStatementsClass()` synthesizes `public static void main(String[] args)`
+ * on every script class without setting `ACC_SYNTHETIC` or a source position (`lineNumber == -1`).
+ */
+private fun MethodNode.isGeneratedScriptMain(owner: ClassNode): Boolean {
+    if (!owner.isScript || lineNumber >= 0 || name != "main") return false
+    if (!isPublic || !isStatic || !ClassHelper.isPrimitiveVoid(returnType)) return false
+    val paramType = parameters?.singleOrNull()?.type
+    return paramType != null && paramType.isArray && paramType.componentType == ClassHelper.STRING_TYPE
+}
 
 private fun ClassNode.hasMatchingInheritedOrGeneratedMethod(name: String, call: MethodCallExpression): Boolean =
     methodsSafe(name).any { method ->
@@ -151,15 +162,43 @@ private fun List<Parameter>.matchesArguments(arguments: List<Expression>): Boole
 
 private fun List<Parameter>.matchesSpreadArguments(
     arguments: List<Expression>,
-    spreadIndex: Int,
+    firstSpreadIndex: Int,
     isVarArgs: Boolean,
 ): Boolean {
     val nonSpreadCount = arguments.count { it !is SpreadExpression }
     if (!isVarArgs && nonSpreadCount > size) return false
-    val prefixLimit = if (isVarArgs) spreadIndex else minOf(spreadIndex, size)
-    return arguments.take(prefixLimit).withIndex().all { (index, argument) ->
-        argumentFitsAt(argument, index, arguments.size, isVarArgs, allowDirectArray = true)
+    val lastSpreadIndex = arguments.indexOfLast { it is SpreadExpression }
+    var nonSpreadBefore = 0
+    for (index in arguments.indices) {
+        val argument = arguments[index]
+        if (argument is SpreadExpression) continue
+        val nonSpreadAfter = nonSpreadCount - nonSpreadBefore - 1
+        val fits = when {
+            index < firstSpreadIndex -> argumentFitsAt(
+                argument = argument,
+                index = index,
+                totalArguments = arguments.size,
+                isVarArgs = isVarArgs,
+                allowDirectArray = true,
+            )
+            isVarArgs -> argumentFitsVarargsAfterSpread(argument, nonSpreadBefore)
+            index > lastSpreadIndex -> argument.fitsParameter(this[size - 1 - nonSpreadAfter])
+            else -> (nonSpreadBefore..(size - 1 - nonSpreadAfter)).any { paramIndex ->
+                argument.fitsParameter(this[paramIndex])
+            }
+        }
+        if (!fits) return false
+        nonSpreadBefore++
     }
+    return true
+}
+
+private fun List<Parameter>.argumentFitsVarargsAfterSpread(argument: Expression, minParamIndex: Int): Boolean {
+    val fixedCount = size - 1
+    val fitsFixed = (minParamIndex until fixedCount).any { paramIndex ->
+        argument.fitsParameter(this[paramIndex])
+    }
+    return fitsFixed || argument.fitsVarargsParameter(last(), allowDirectArray = true)
 }
 
 private fun List<Parameter>.argumentFitsAt(

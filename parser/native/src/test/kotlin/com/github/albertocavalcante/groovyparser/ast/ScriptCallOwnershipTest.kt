@@ -10,11 +10,13 @@ import org.codehaus.groovy.ast.ClassHelper
 import org.codehaus.groovy.ast.ClassNode
 import org.codehaus.groovy.ast.Parameter
 import org.codehaus.groovy.ast.expr.ArgumentListExpression
+import org.codehaus.groovy.ast.expr.ClosureExpression
 import org.codehaus.groovy.ast.expr.ConstantExpression
 import org.codehaus.groovy.ast.expr.Expression
 import org.codehaus.groovy.ast.expr.MapEntryExpression
 import org.codehaus.groovy.ast.expr.MethodCallExpression
 import org.codehaus.groovy.ast.expr.NamedArgumentListExpression
+import org.codehaus.groovy.ast.expr.SpreadExpression
 import org.codehaus.groovy.ast.expr.VariableExpression
 import org.codehaus.groovy.ast.stmt.BlockStatement
 import org.codehaus.groovy.control.Phases
@@ -202,6 +204,59 @@ class ScriptCallOwnershipTest {
     }
 
     @Test
+    fun `compiler-generated script main only shadows matching String array varargs calls`() {
+        // Top-level implicit main(...) stays a MethodCallExpression in CONVERSION (CANONICALIZATION lowers
+        // top-level implicit calls to StaticMethodCallExpression, while explicit this and closure calls remain
+        // MethodCallExpressions in both phases).
+        assertEquals(ScriptCallDispatch.SCRIPT_THIS, classify("main(k: 'v')", "main"))
+        assertEquals(ScriptCallDispatch.SCRIPT_THIS, classify("main { echo 'hi' }", "main"))
+        assertEquals(ScriptCallDispatch.SCRIPT_THIS, classify("main(*args) { echo 'hi' }", "main"))
+        assertEquals(ScriptCallDispatch.SCRIPT_THIS, classify("main(*args, [k: 'v'])", "main"))
+        // Groovy treats trailing String[] as varargs, so 0-arg, String, String[], and bare spread calls fit.
+        assertEquals(ScriptCallDispatch.OTHER, classify("main()", "main"))
+        assertEquals(ScriptCallDispatch.OTHER, classify("main('a')", "main"))
+        assertEquals(ScriptCallDispatch.OTHER, classify("main('a', 'b')", "main"))
+        assertEquals(ScriptCallDispatch.OTHER, classify("main(['a'] as String[])", "main"))
+        assertEquals(ScriptCallDispatch.OTHER, classify("main(*args)", "main"))
+
+        for (phase in listOf(Phases.CONVERSION, Phases.CANONICALIZATION)) {
+            assertEquals(ScriptCallDispatch.SCRIPT_THIS, classify("this.main(k: 'v')", "main", phase))
+            assertEquals(ScriptCallDispatch.SCRIPT_THIS, classify("node { main(k: 'v') }", "main", phase))
+            assertEquals(ScriptCallDispatch.SCRIPT_THIS, classify("this.main { echo 'hi' }", "main", phase))
+            assertEquals(ScriptCallDispatch.SCRIPT_THIS, classify("node { main { echo 'hi' } }", "main", phase))
+            assertEquals(ScriptCallDispatch.SCRIPT_THIS, classify("this.main(*args) { echo 'hi' }", "main", phase))
+            assertEquals(ScriptCallDispatch.SCRIPT_THIS, classify("node { main(*args, [k: 'v']) }", "main", phase))
+
+            assertEquals(ScriptCallDispatch.OTHER, classify("this.main()", "main", phase))
+            assertEquals(ScriptCallDispatch.OTHER, classify("node { main() }", "main", phase))
+            assertEquals(ScriptCallDispatch.OTHER, classify("this.main('a')", "main", phase))
+            assertEquals(ScriptCallDispatch.OTHER, classify("node { main('a') }", "main", phase))
+            assertEquals(ScriptCallDispatch.OTHER, classify("this.main(['a'] as String[])", "main", phase))
+            assertEquals(ScriptCallDispatch.OTHER, classify("node { main(*args) }", "main", phase))
+        }
+    }
+
+    @Test
+    fun `trailing arguments after spread expression are checked against overload parameters`() {
+        for (phase in listOf(Phases.CONVERSION, Phases.CANONICALIZATION)) {
+            assertEquals(ScriptCallDispatch.SCRIPT_THIS, classify("evaluate(*args) { echo 'hi' }", "evaluate", phase))
+            assertEquals(ScriptCallDispatch.SCRIPT_THIS, classify("evaluate(*args, [a: 'b'])", "evaluate", phase))
+            assertEquals(ScriptCallDispatch.SCRIPT_THIS, classify("evaluate(*args, a: 'b')", "evaluate", phase))
+            assertEquals(ScriptCallDispatch.OTHER, classify("evaluate(*args)", "evaluate", phase))
+
+            assertEquals(ScriptCallDispatch.SCRIPT_THIS, classify("wait(*args) { echo 'hi' }", "wait", phase))
+            assertEquals(ScriptCallDispatch.SCRIPT_THIS, classify("wait(*args, [timeout: 5])", "wait", phase))
+            assertEquals(ScriptCallDispatch.OTHER, classify("wait(*args)", "wait", phase))
+
+            assertEquals(ScriptCallDispatch.SCRIPT_THIS, classify("run(*args) { echo 'hi' }", "run", phase))
+
+            assertEquals(ScriptCallDispatch.OTHER, classify("printf(*args) { echo 'hi' }", "printf", phase))
+            assertEquals(ScriptCallDispatch.OTHER, classify("printf(*args, [a: 'b'])", "printf", phase))
+            assertEquals(ScriptCallDispatch.SCRIPT_THIS, classify("printf(*args, a: 'b')", "printf", phase))
+        }
+    }
+
+    @Test
     fun `script-declared methods still shadow by name regardless of arity`() {
         assertEquals(ScriptCallDispatch.OTHER, classify("def notify() {}\nnotify('a')", "notify"))
         assertEquals(
@@ -209,6 +264,12 @@ class ScriptCallOwnershipTest {
             classify("def notify() {}\nnotify('a')", "notify", Phases.CANONICALIZATION),
         )
         assertEquals(ScriptCallDispatch.OTHER, classify("def evaluate() {}\nevaluate('a', 'b')", "evaluate"))
+        assertEquals(ScriptCallDispatch.OTHER, classify("def main(String x) {}\nmain(k: 'v')", "main"))
+        assertEquals(
+            ScriptCallDispatch.OTHER,
+            classify("def main(String x) {}\nmain(k: 'v')", "main", Phases.CANONICALIZATION),
+        )
+        assertEquals(ScriptCallDispatch.OTHER, classify("def main(String x) {}\nmain { echo 'hi' }", "main"))
     }
 
     @Test
@@ -243,6 +304,49 @@ class ScriptCallOwnershipTest {
         assertTrue(script.declaresScriptMember("joinAll", callOf("joinAll", a)))
         assertTrue(script.declaresScriptMember("joinAll", callOf("joinAll", a, b)))
         assertFalse(script.declaresScriptMember("joinAll", callOf("joinAll", namedArg)))
+    }
+
+    @Test
+    fun `spread arguments validate trailing and middle argument shapes for fixed and varargs overloads`() {
+        val base = ClassNode("CustomBase", 1, ClassHelper.make(Script::class.java)).apply {
+            addStubMethod(
+                "withCallback",
+                Parameter(ClassHelper.STRING_TYPE, "label"),
+                Parameter(ClassHelper.CLOSURE_TYPE, "body"),
+            )
+            addStubMethod(
+                "varargsWithCallback",
+                Parameter(ClassHelper.CLOSURE_TYPE, "body"),
+                Parameter(ClassHelper.STRING_TYPE.makeArray(), "parts"),
+            )
+            addStubMethod("joinAll", Parameter(ClassHelper.STRING_TYPE.makeArray(), "parts"))
+        }
+        val script = ClassNode("Jenkinsfile", 1, base).apply { isScript = true }
+        val spread = SpreadExpression(VariableExpression("args"))
+        val closure = ClosureExpression(Parameter.EMPTY_ARRAY, BlockStatement())
+        val mapArg = NamedArgumentListExpression(
+            listOf(MapEntryExpression(ConstantExpression("k"), ConstantExpression("v"))),
+        )
+        val strArg = ConstantExpression("x")
+
+        assertTrue(script.declaresScriptMember("withCallback", callOf("withCallback", spread, closure)))
+        assertFalse(script.declaresScriptMember("withCallback", callOf("withCallback", spread, closure, strArg)))
+        assertTrue(script.declaresScriptMember("withCallback", callOf("withCallback", spread, closure, spread)))
+        assertFalse(
+            script.declaresScriptMember("withCallback", callOf("withCallback", spread, closure, strArg, spread)),
+        )
+
+        assertTrue(script.declaresScriptMember("varargsWithCallback", callOf("varargsWithCallback", spread, closure)))
+        assertFalse(
+            script.declaresScriptMember("varargsWithCallback", callOf("varargsWithCallback", strArg, spread, closure)),
+        )
+        assertFalse(
+            script.declaresScriptMember("varargsWithCallback", callOf("varargsWithCallback", spread, closure, closure)),
+        )
+
+        assertTrue(script.declaresScriptMember("joinAll", callOf("joinAll", spread)))
+        assertFalse(script.declaresScriptMember("joinAll", callOf("joinAll", spread, closure)))
+        assertFalse(script.declaresScriptMember("joinAll", callOf("joinAll", spread, mapArg)))
     }
 
     private fun ClassNode.addStubMethod(name: String, vararg params: Parameter) {
