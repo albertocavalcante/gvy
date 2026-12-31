@@ -8,7 +8,7 @@ on:
     branches: [main]
     paths:
       - 'build.gradle.kts'
-      - 'tools/ci/verify-license-task-ordering.mjs'
+      - 'tools/ci/verify-license-task-ordering.mts'
       - 'tools/ci/run-gradle.mts'
       - 'tools/ci/check-gradle-diagnostics.mts'
       - 'tools/ci/bazel-diagnostics.mts'
@@ -30,7 +30,7 @@ on:
     branches: [main]
     paths:
       - 'build.gradle.kts'
-      - 'tools/ci/verify-license-task-ordering.mjs'
+      - 'tools/ci/verify-license-task-ordering.mts'
       - 'tools/ci/run-gradle.mts'
       - 'tools/ci/check-gradle-diagnostics.mts'
       - 'tools/ci/bazel-diagnostics.mts'
@@ -89,7 +89,7 @@ jobs:
             caches/*/transforms
           cache-read-only: ${{ github.ref != 'refs/heads/main' }}
       - name: Verify the real Gradle ordering and negative controls
-        run: node tools/ci/verify-license-task-ordering.mjs --execute --report-root "$RUNNER_TEMP/license-ordering"
+        run: node tools/ci/verify-license-task-ordering.mts --execute --report-root "$RUNNER_TEMP/license-ordering"
       # TODO(#1948): Diagnose the existing full-project cache invalidation.
       #   See: https://github.com/albertocavalcante/gvy/issues/1948
       - name: Check the actual project graph and configuration-cache store

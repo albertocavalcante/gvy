@@ -27,7 +27,7 @@ import org.jetbrains.kotlin.psi.KtUserType
  * not hide it, and a longer package prefix such as `org.codehaus.groovylsp` is not reported.
  *
  * Existing non-adapter violations live in per-module `detekt-baseline.xml` files with ratchet ceilings enforced by
- * `tools/ci/detekt-gvy-guard.test.mjs`, so new coupled imports fail `lint` immediately while migrated modules burn
+ * `tools/ci/detekt-gvy-guard.test.mts`, so new coupled imports fail `lint` immediately while migrated modules burn
  * their baselines down.
  */
 internal class GroovyCompilerImport(config: Config = Config.empty) : Rule(config) {

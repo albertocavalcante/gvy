@@ -406,7 +406,7 @@ test('Nightly watches observer runtime, test, schema and JVM-profile inputs', ()
   const watched = (path: string): boolean => patterns.some(pattern => pattern.endsWith('*') ? path.startsWith(pattern.slice(0, -1)) : path === pattern);
   const inputs = [
     '.github/workflows/nightly.yml', '.github/workflows/extension-nightly.yml',
-    'tools/ci/nightly-artifacts.mjs', 'tools/ci/nightly-artifacts.test.mjs',
+    'tools/ci/nightly-artifacts.mts', 'tools/ci/nightly-artifacts.test.mts',
     'tools/ci/gradle-memory-options.mts', 'tools/ci/gradle-memory-options.test.mts',
     'tools/ci/gradle-memory-probe.mts', 'tools/ci/gradle-memory-probe.test.mts',
     'tools/ci/run-gradle.mts', 'tools/ci/run-gradle.test.mts', 'tools/ci/run-gradle.schema.json', 'gradle.properties',

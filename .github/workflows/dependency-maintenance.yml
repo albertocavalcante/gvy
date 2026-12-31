@@ -26,7 +26,7 @@ concurrency:
 jobs:
   accountability:
     # A pull request into main already runs both steps in CI's check-paths job (the CI policy self-test
-    # covers dependency-maintenance.test.mjs), which Validation Check requires. This job stays the backstop
+    # covers dependency-maintenance.test.mts), which Validation Check requires. This job stays the backstop
     # for stacked pull requests and main pushes. Scheduled and manual runs use the expiry job below.
     # On pull requests an overdue review fails only when the change touches what the record covers, or the
     # review is more than 30 days overdue (see docs/dependency-maintenance.md).
@@ -47,10 +47,10 @@ jobs:
           node-version: '24'
 
       - name: Test inventory and expiry enforcement
-        run: node --test tools/ci/dependency-maintenance.test.mjs
+        run: node --test tools/ci/dependency-maintenance.test.mts
 
       - name: Enforce temporary dependency accountability
-        run: node tools/ci/dependency-maintenance.mjs
+        run: node tools/ci/dependency-maintenance.mts
 
   expiry:
     # Scheduled (and manual) expiry gate: fails on any overdue review and keeps one tracking issue current.
@@ -75,12 +75,12 @@ jobs:
           node-version: '24'
 
       - name: Test inventory and expiry enforcement
-        run: node --test tools/ci/dependency-maintenance.test.mjs
+        run: node --test tools/ci/dependency-maintenance.test.mts
 
       - name: Enforce temporary dependency accountability
         id: check
         continue-on-error: true
-        run: node tools/ci/dependency-maintenance.mjs --report-dir "$RUNNER_TEMP/expiry"
+        run: node tools/ci/dependency-maintenance.mts --report-dir "$RUNNER_TEMP/expiry"
 
       - name: Open, update or close the overdue-review tracking issue
         # Only on the default branch, so a manual run on a feature branch cannot touch the shared issue.

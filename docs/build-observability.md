@@ -58,7 +58,7 @@ environment context from the child process, so its artifacts use development ver
 Validate the collector and the actual runtime/deploy resource with:
 
 ```bash
-node --test tools/ci/source-stamp.test.mjs
+node --test tools/ci/source-stamp.test.mts
 build-slot -- bazel --nohome_rc test //tools/build-info:resource_test
 ```
 
@@ -76,7 +76,7 @@ the trace profile exists and is nonempty. It returns the original Bazel failure 
 invalid evidence still fails the wrapper.
 
 ```bash
-build-slot --slots 1 -- node tools/ci/run-bazel.mjs \
+build-slot --slots 1 -- node tools/ci/run-bazel.mts \
   --report-root "$HOME/.local/state/gvy/build-evidence/public" \
   --private-report-root "$HOME/.local/state/gvy/build-evidence/private" --producer bazel-test \
   test //common:common_test
@@ -134,7 +134,7 @@ evidence with the version 2 wrapper; the auditor has no compatibility fallback t
 Before upload, run:
 
 ```bash
-node tools/ci/audit-public-bazel-evidence.mjs --report-root "$PUBLIC_EVIDENCE_ROOT"
+node tools/ci/audit-public-bazel-evidence.mts --report-root "$PUBLIC_EVIDENCE_ROOT"
 ```
 
 The audit checks every invocation against the projection contract, approved workflow identity, recomputed summary and
@@ -191,8 +191,8 @@ advice from the separate private console captures; BEP success does not replace 
 Run the checker regressions with:
 
 ```bash
-node --test tools/ci/check-bazel-evidence.test.mjs tools/ci/run-bazel.test.mjs \
-  tools/ci/public-bazel-evidence.test.mjs tools/ci/audit-public-bazel-evidence.test.mjs
+node --test tools/ci/check-bazel-evidence.test.mts tools/ci/run-bazel.test.mts \
+  tools/ci/public-bazel-evidence.test.mts tools/ci/audit-public-bazel-evidence.test.mts
 ```
 
 ## Optional BES state

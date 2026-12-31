@@ -143,7 +143,7 @@ jobs:
           version: 12.30.1
 
       - name: Test artifact verification
-        run: node --test tools/ci/nightly-artifacts.test.mjs
+        run: node --test tools/ci/nightly-artifacts.test.mts
 
       # Build before stamping package.json so JAR provenance sees a clean tree.
       # stageEditorServer supplies an exact path; never select the first old JAR.
@@ -211,7 +211,7 @@ jobs:
           JAVA_TOOL_OPTIONS: -Xmx2g
         run: |
           cp gls/build/editor-server/gls.jar dist/nightly/gls-nightly.jar
-          node tools/ci/nightly-artifacts.mjs dist/nightly "$GITHUB_SHA" "$NIGHTLY_VERSION" \
+          node tools/ci/nightly-artifacts.mts dist/nightly "$GITHUB_SHA" "$NIGHTLY_VERSION" \
             "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
           node editors/code/tools/smoke-server.js dist/nightly/gls-nightly.jar
 
