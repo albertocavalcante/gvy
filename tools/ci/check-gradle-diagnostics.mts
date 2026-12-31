@@ -5,12 +5,82 @@ import { createHash } from 'node:crypto';
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { evaluate, expandDiagnosticExceptions } from './bazel-diagnostics.mjs';
+import { evaluate, expandDiagnosticExceptions } from './bazel-diagnostics.mts';
+import type { DiagnosticEvaluation, DiagnosticException } from './bazel-diagnostics.mts';
 
-export const schemaVersion = 1;
+export const schemaVersion = 1 as const;
 export const GRADLE_DOCS_VERSION_TOKEN = '<gradle-version>';
 
-export function readWrapperGradleVersion(rootDir = process.cwd()) {
+export interface CollectGradleDiagnosticsOptions {
+  rootDir?: string;
+  gradleVersion?: string | null;
+}
+
+export interface CheckGradleDiagnosticsInput {
+  log?: string;
+  commandExitCode?: number;
+  captureExitCode?: number;
+  exceptions: unknown;
+  now?: Date;
+  rootDir?: string;
+  gradleVersion?: string | null;
+  encodingValid?: boolean;
+}
+
+export interface GradleLogMetadata {
+  bytes: number;
+  sha256: string;
+}
+
+export interface GradleInvocationContext {
+  schemaVersion: 1;
+  headSha: string;
+  testedSha: string;
+  runId: string;
+  runAttempt: number;
+  invocationId: string;
+  command: 'gradle';
+}
+
+export interface GradleMemoryProbeSummary {
+  schemaVersion: 1;
+  required: boolean;
+  complete: boolean;
+  report: GradleLogMetadata | null;
+}
+
+export interface NativeProvisioningSummary {
+  schemaVersion: 1;
+  required: boolean;
+  complete: boolean;
+  preflightSha256: string | null;
+  preliminaryDiagnosticsSha256: string | null;
+  proofSha256: string | null;
+}
+
+export interface GradleDiagnosticsReport extends DiagnosticEvaluation {
+  schemaVersion: 1;
+  complete: boolean;
+  commandExitCode: number | null;
+  captureExitCode: number | null;
+  diagnostics: string[];
+  errors: string[];
+  producer?: string;
+  context?: GradleInvocationContext | null;
+  worktreeDirty?: boolean | null;
+  commandSignal?: NodeJS.Signals | null;
+  log?: GradleLogMetadata | null;
+  memoryProbe?: GradleMemoryProbeSummary;
+  nativeProvisioning?: NativeProvisioningSummary;
+}
+
+const errorMessage = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+const errorCodeOrMessage = (error: unknown): string => {
+  if (error instanceof Error && 'code' in error && typeof error.code === 'string') return error.code;
+  return errorMessage(error);
+};
+
+export function readWrapperGradleVersion(rootDir: string = process.cwd()): string | null {
   try {
     const text = readFileSync(join(rootDir, 'gradle/wrapper/gradle-wrapper.properties'), 'utf8');
     const matches = [...text.matchAll(/^distributionUrl=[^\r\n]*\/gradle-([0-9]+(?:\.[0-9]+)*(?:-[A-Za-z0-9.]+)?)-(?:bin|all)\.zip\r?$/gm)];
@@ -20,7 +90,7 @@ export function readWrapperGradleVersion(rootDir = process.cwd()) {
   }
 }
 
-export function validateNativeDiagnosticPolicy(entries, now = new Date()) {
+export function validateNativeDiagnosticPolicy(entries: unknown, now: Date = new Date()): DiagnosticException[] {
   const expanded = expandDiagnosticExceptions(entries);
   evaluate([], expanded, now);
   const expected = ['linux-x86_64', 'macos-aarch64', 'windows-x86_64'].map(platform =>
@@ -34,11 +104,11 @@ export function validateNativeDiagnosticPolicy(entries, now = new Date()) {
   return expanded;
 }
 
-export function loadNativeDiagnosticPolicy(now = new Date()) {
+export function loadNativeDiagnosticPolicy(now: Date = new Date()): DiagnosticException[] {
   return validateNativeDiagnosticPolicy(JSON.parse(readFileSync(new URL('./native-provisioning-diagnostics.json', import.meta.url), 'utf8')), now);
 }
 
-function plain(log) {
+function plain(log: string): string {
   return log.replace(/\x1b\[[0-9;]*m/g, '').replaceAll('\r\n', '\n');
 }
 
@@ -56,7 +126,7 @@ const daemonMemoryAdvice = new Set([
   "These settings can be adjusted by setting 'org.gradle.jvmargs' in 'gradle.properties'.",
   "To disable this warning, set 'org.gradle.daemon.performance.disable-logging=true'.",
 ]);
-function isDaemonMemoryAdvice(line) {
+function isDaemonMemoryAdvice(line: string): boolean {
   return daemonMemoryExpiry.test(line) || daemonMemorySettings.test(line) || daemonMemoryAdvice.has(line) ||
     /^For more information on how to set these values, please refer to https:\/\/docs\.gradle\.org\/[^\s/]+\/userguide\/build_environment\.html#sec:configuring_jvm_memory in the Gradle documentation\.$/.test(line);
 }
@@ -94,7 +164,12 @@ const nativeBundleCodecCaller = new RegExp('^org\\.gradle\\.internal\\.serialize
   'graph\\.BeanPropertyExtensionsKt\\.readPropertyValue',
 ].join('|') + ')\\([^()]+:\\d+\\)$');
 
-function deprecationOrigin(message, origin) {
+interface DeprecationAttribution {
+  origin: string;
+  context?: string;
+}
+
+function deprecationOrigin(message: string, origin: string): DeprecationAttribution | undefined {
   // Kover 0.9.11 registers these actions lazily; they can run after all projects
   // are evaluated. The last displayed project does not identify their owner.
   // Pinned sources and the cold trace: fixtures/gradle-kover-lazy-provenance.json.
@@ -131,17 +206,34 @@ function deprecationOrigin(message, origin) {
 // runner, not the message, so it is dropped: the same warning has one identity whichever runner compiled it.
 const kotlinRunnerPrefix = /^\[KOTLIN\] /;
 
-const regExpLiteral = value => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const regExpLiteral = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+interface PendingDiagnostic {
+  context: string;
+  message: string;
+  attribution?: string;
+}
+
+interface PendingProblem {
+  context: string;
+  id: string;
+  severity: 'e' | 'w';
+  location: string;
+  messages: string[];
+}
 
 // Tool output is separate from test STANDARD_OUT/ERR. Runtime/server diagnostics
 // require a harness producer with test/scenario identity and explicit assertions.
-export function collectDiagnostics(log, { rootDir = process.cwd(), gradleVersion } = {}) {
-  const diagnostics = new Set();
+export function collectDiagnostics(
+  log: string,
+  { rootDir = process.cwd(), gradleVersion }: CollectGradleDiagnosticsOptions = {},
+): string[] {
+  const diagnostics = new Set<string>();
   let context = 'gradle';
   let capturedTestOutput = false;
-  let pending;
-  let pendingProblem;
-  const flushProblem = () => {
+  let pending: PendingDiagnostic | undefined;
+  let pendingProblem: PendingProblem | undefined;
+  const flushProblem = (): void => {
     if (!pendingProblem) return;
     const message = pendingProblem.messages.join(' ').trim();
     const detail = pendingProblem.location
@@ -150,7 +242,7 @@ export function collectDiagnostics(log, { rootDir = process.cwd(), gradleVersion
     diagnostics.add(`[${pendingProblem.context}] ${pendingProblem.severity}: ${detail}`);
     pendingProblem = undefined;
   };
-  const flush = () => {
+  const flush = (): void => {
     flushProblem();
     if (pending) diagnostics.add(`[${pending.context}] ${pending.message}${pending.attribution ?? ''}`);
     pending = undefined;
@@ -163,7 +255,7 @@ export function collectDiagnostics(log, { rootDir = process.cwd(), gradleVersion
   const root = rootDir.replaceAll('\\', '/').replace(/\/$/, '');
   // A file URI adds a slash before a drive-letter root (file:///D:/...) but not before a POSIX one (file:///Users/...).
   // Windows drive letters are case-insensitive, and tools differ in which case they print.
-  const rootPattern = regExpLiteral(root).replace(/^([A-Za-z]):/, (_, drive) => `[${drive.toUpperCase()}${drive.toLowerCase()}]:`);
+  const rootPattern = regExpLiteral(root).replace(/^([A-Za-z]):/, (_, drive: string) => `[${drive.toUpperCase()}${drive.toLowerCase()}]:`);
   const rootUri = new RegExp(`file:///?${rootPattern}/`, 'g');
   const rootPath = new RegExp(`${rootPattern}/`, 'g');
   for (const logged of plain(log).split('\n')) {
@@ -272,12 +364,21 @@ export function collectDiagnostics(log, { rootDir = process.cwd(), gradleVersion
   return [...diagnostics].sort();
 }
 
-function validExit(value) {
-  return Number.isInteger(value) && value >= 0 && value <= 255;
+function validExit(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 255;
 }
 
-export function checkGradleDiagnostics({ log, commandExitCode, captureExitCode, exceptions, now = new Date(), rootDir, gradleVersion, encodingValid = true }) {
-  const errors = [];
+export function checkGradleDiagnostics({
+  log,
+  commandExitCode,
+  captureExitCode,
+  exceptions,
+  now = new Date(),
+  rootDir,
+  gradleVersion,
+  encodingValid = true,
+}: CheckGradleDiagnosticsInput): GradleDiagnosticsReport {
+  const errors: string[] = [];
   const text = typeof log === 'string' ? plain(log) : '';
   const diagnostics = collectDiagnostics(text, { rootDir, gradleVersion });
   if (!text.trim()) errors.push('Missing or empty Gradle log');
@@ -296,7 +397,7 @@ export function checkGradleDiagnostics({ log, commandExitCode, captureExitCode, 
     }
   }
   const complete = errors.length === 0;
-  let policy = { ok: false, unexpected: diagnostics, accepted: [], exceptions: [] };
+  let policy: DiagnosticEvaluation = { ok: false, unexpected: diagnostics, accepted: [], exceptions: [] };
   try {
     const expanded = expandDiagnosticExceptions(exceptions);
     evaluate([], expanded, now); // Validate all entries, including conditional debt.
@@ -306,7 +407,7 @@ export function checkGradleDiagnostics({ log, commandExitCode, captureExitCode, 
     const unconditional = expanded.filter(entry => entry.requiresProof === undefined);
     policy = { ...evaluate(diagnostics, unconditional, now), exceptions: expanded };
   } catch (error) {
-    errors.push(`Diagnostic policy: ${error.message}`);
+    errors.push(`Diagnostic policy: ${errorMessage(error)}`);
   }
   if (validExit(commandExitCode) && commandExitCode !== 0) errors.push(`Gradle command failed with exit ${commandExitCode}`);
   return {
@@ -319,10 +420,10 @@ export function checkGradleDiagnostics({ log, commandExitCode, captureExitCode, 
   };
 }
 
-const escape = value => String(value).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+const escape = (value: unknown): string => String(value).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
 
-export function renderSummary(result) {
-  const debts = new Map();
+export function renderSummary(result: GradleDiagnosticsReport): string {
+  const debts = new Map<string, DiagnosticException & { count: number }>();
   for (const entry of result.exceptions) {
     const key = JSON.stringify([entry.owner, entry.issue, entry.reason, entry.nextAction, entry.acceptance, entry.expires]);
     const debt = debts.get(key) ?? { ...entry, count: 0 };
@@ -347,9 +448,20 @@ export function renderSummary(result) {
   ].join('\n');
 }
 
-function parseArgs(args) {
+interface ParsedCliArgs {
+  log: string;
+  'exit-code': string;
+  'capture-exit-code': string;
+  producer: string;
+  baseline: string;
+  report: string;
+  root?: string;
+  'gradle-version'?: string;
+}
+
+function parseArgs(args: readonly string[]): ParsedCliArgs {
   const allowed = new Set(['log', 'exit-code', 'capture-exit-code', 'producer', 'baseline', 'report', 'root', 'gradle-version']);
-  const values = {};
+  const values: Record<string, string | undefined> = {};
   for (let index = 0; index < args.length; index += 2) {
     const key = args[index].replace(/^--/, '');
     if (!args[index].startsWith('--') || !allowed.has(key) || values[key] !== undefined || !args[index + 1]) {
@@ -357,29 +469,31 @@ function parseArgs(args) {
     }
     values[key] = args[index + 1];
   }
-  for (const key of ['log', 'exit-code', 'capture-exit-code', 'producer', 'baseline', 'report']) {
+  for (const key of ['log', 'exit-code', 'capture-exit-code', 'producer', 'baseline', 'report'] as const) {
     if (!values[key]) throw new Error(`Required option: --${key}`);
   }
-  if (!/^[a-z0-9][a-z0-9._/-]*$/.test(values.producer)) throw new Error('Producer requires a stable lowercase identifier');
-  return values;
+  if (!/^[a-z0-9][a-z0-9._/-]*$/.test(values.producer!)) throw new Error('Producer requires a stable lowercase identifier');
+  return values as unknown as ParsedCliArgs;
 }
 
-function main(args) {
+function main(args: readonly string[]): void {
   const options = parseArgs(args);
   mkdirSync(options.report, { recursive: true });
-  const errors = [];
-  let log;
-  let bytes;
-  let exceptions;
+  const errors: string[] = [];
+  let log: string | undefined;
+  let bytes: Buffer | undefined;
+  let exceptions: DiagnosticException[] | undefined;
   try {
     bytes = readFileSync(options.log);
     log = bytes.toString('utf8');
-  } catch (error) { errors.push(`Cannot read Gradle log: ${error.code ?? error.message}`); }
+  } catch (error) { errors.push(`Cannot read Gradle log: ${errorCodeOrMessage(error)}`); }
   try { exceptions = expandDiagnosticExceptions(JSON.parse(readFileSync(options.baseline, 'utf8'))); }
-  catch (error) { errors.push(`Cannot read diagnostic policy: ${error.message}`); }
-  try { exceptions = [...exceptions, ...loadNativeDiagnosticPolicy()]; }
-  catch (error) { errors.push(`Cannot read Native conditional diagnostic policy: ${error.message}`); }
-  const exitCode = value => /^\d+$/.test(value) ? Number(value) : undefined;
+  catch (error) { errors.push(`Cannot read diagnostic policy: ${errorMessage(error)}`); }
+  try {
+    const nativeExceptions = loadNativeDiagnosticPolicy();
+    if (exceptions) exceptions = [...exceptions, ...nativeExceptions];
+  } catch (error) { errors.push(`Cannot read Native conditional diagnostic policy: ${errorMessage(error)}`); }
+  const exitCode = (value: string): number | undefined => (/^\d+$/.test(value) ? Number(value) : undefined);
   const result = checkGradleDiagnostics({
     log, commandExitCode: exitCode(options['exit-code']), captureExitCode: exitCode(options['capture-exit-code']),
     exceptions, rootDir: options.root, gradleVersion: options['gradle-version'], encodingValid: bytes ? isUtf8(bytes) : false,
@@ -402,5 +516,5 @@ function main(args) {
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try { main(process.argv.slice(2)); }
-  catch (error) { console.error(error.message); process.exitCode = 1; }
+  catch (error) { console.error(errorMessage(error)); process.exitCode = 1; }
 }

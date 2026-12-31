@@ -337,7 +337,7 @@ test('each canonical dependency is required and bound independently for both rec
 
 test('receipt-only dependency aliases and traversal paths cannot extend the trusted inventory', () => {
   const frozen = JSON.parse(fs.readFileSync(new URL('./feasibility-policy.json', import.meta.url), 'utf8')) as PolicyDocument;
-  for (const engine of ['primary', 'secondary'] as const) for (const name of ['tools/ci/windows-private-root.mjs', '../PRIVATE_CANARY_7821']) {
+  for (const engine of ['primary', 'secondary'] as const) for (const name of ['tools/ci/windows-private-root.mts', '../PRIVATE_CANARY_7821']) {
     const value = frozenInputs(frozen);
     value[engine].probeSourceDigests[name] = digest;
     assert.throws(() => validateFeasibility(value.primary, value.secondary, value.observed, frozen), /FEASIBILITY_POLICY_MISMATCH/);

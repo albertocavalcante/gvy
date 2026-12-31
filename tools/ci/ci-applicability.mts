@@ -6,6 +6,54 @@ import { execFileSync } from 'node:child_process';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+export type PathClassificationReason =
+  | 'narrative documentation'
+  | 'Zed extension input'
+  | 'JetBrains extension input'
+  | 'documentation website input'
+  | 'VS Code client input'
+  | 'Bazel configuration'
+  | 'build or executable input';
+
+export interface ClassifiedPath {
+  path: string;
+  reason: PathClassificationReason;
+}
+
+export interface ApplicabilityContext {
+  headSha: string;
+  testedSha: string;
+  runId: string | undefined;
+  runAttempt: string | undefined;
+}
+
+export interface ApplicabilityReport {
+  schemaVersion: 1;
+  runMain: boolean;
+  runMaven: boolean;
+  runLauncher: boolean;
+  runServerE2e: boolean;
+  runProtoCheck: boolean;
+  runMemorySamplerCheck: boolean;
+  runBazel: boolean;
+  runZed: boolean;
+  runJetbrains: boolean;
+  paths: ClassifiedPath[];
+  context?: ApplicabilityContext;
+}
+
+export interface ClassifyPathsOptions {
+  pullRequest?: boolean;
+}
+
+export interface GitHubApplicabilityEvent {
+  before?: unknown;
+  pull_request?: {
+    base?: { sha?: unknown };
+    head?: { sha?: unknown };
+  };
+}
+
 const narrative = /^(?:(?:README|AGENTS|CONTRIBUTING|REVIEW|CHANGELOG)\.md|LICENSE(?:\.md|\.txt)?|(?:kb|\.agent)\/.*\.md|docs\/(?!website\/).*\.md)$/;
 const bazelOnly = /^(?:\.bazel(?:rc|version|ignore)|bazel\/.*\.bazelrc|(?:.*\/)?BUILD(?:\.bazel)?|.*\.bzl|MODULE\.bazel(?:\.lock)?|third_party\/patches\/.*)$/;
 const executableTree = /(?:^|\/)(?:src|resources|fixtures|snapshots|workspaces|testdata)(?:\/|$)/;
@@ -14,25 +62,31 @@ const knownNarrative = new Set(['tests/e2e/README.md', 'editors/zed/README.md',
 const sharedZedInputs = new Set(['Makefile', '.github/workflows/ci.yml']);
 // Transitive tools/ci inputs executed by the JetBrains Gradle producer (plus applicability itself).
 const sharedJetbrainsCiInputs = new Set([
-  'tools/ci/bazel-diagnostics.mjs',
-  'tools/ci/check-gradle-diagnostics.mjs',
-  'tools/ci/ci-applicability.mjs',
+  'tools/ci/bazel-diagnostics.mts',
+  'tools/ci/check-gradle-diagnostics.mts',
+  'tools/ci/ci-applicability.mts',
   'tools/ci/gradle-diagnostics.json',
   'tools/ci/gradle-jetbrains-diagnostics.json',
-  'tools/ci/gradle-launch.mjs',
-  'tools/ci/gradle-memory-options.mjs',
-  'tools/ci/gradle-memory-probe.mjs',
+  'tools/ci/gradle-launch.mts',
+  'tools/ci/gradle-memory-options.mts',
+  'tools/ci/gradle-memory-probe.mts',
   'tools/ci/native-provisioning-diagnostics.json',
-  'tools/ci/native-provisioning.mjs',
+  'tools/ci/native-provisioning.mts',
   'tools/ci/read-evidence.mts',
-  'tools/ci/run-gradle.mjs',
+  'tools/ci/run-gradle.mts',
   'tools/ci/windows-evidence.mts',
-  'tools/ci/windows-private-root.mjs',
+  'tools/ci/windows-private-root.mts',
 ]);
 // CodeNarc tests load the documented `.codenarc` snippet (#1477); startup smoke tests read the server-stats contract.
 const executableDocs = new Set(['docs/user/jenkins.md', 'docs/lsp/server-stats.md']);
 // Website code, content and assets have their own build/browser tests. Unknown inputs stay conservative.
 const websiteInput = /^docs\/website\/(?:.*\.(?:astro|css|html|js|mjs|cjs|ts|mts|cts|tsx|jsx|json|md|mdx|svg|png|jpe?g|webp|gif|ico|woff2?|ya?ml|license)|(?:.*\/)?(?:bun\.lockb?|\.gitignore))$/;
+// Documentation and website-experiment workflows run their own Bun/Playwright checks plus Actions Lint,
+// without touching JVM, Gradle, Bazel, or editor binaries. Push stays conservative.
+const websiteWorkflows = new Set([
+  '.github/workflows/docs.yml',
+  '.github/workflows/docs-experiments.yml',
+]);
 // The Jenkins test and startup stats consume client files from the JVM CI jobs.
 const clientSource = /^editors\/code\/client\/src\/.*\.ts$/;
 const clientFixture = /(?:^|\/)(?:resources|fixtures|snapshots|workspaces|testdata)(?:\/|$)/;
@@ -51,15 +105,15 @@ const protoIndependentModule = /^(?:gls|parser|semantics|semantics-native|diagno
 const memorySamplerInput = /^(?:tools\/ci\/(?:gradle-memory-.*|run-gradle\.(?:mjs|mts))|\.github\/workflows\/ci\.yml)$/;
 
 /** Unknown inputs are conservatively tested. Fixtures are never excluded by suffix. */
-export function classifyPaths(paths, { pullRequest = false } = {}) {
-  const classified = [...new Set(paths)].sort().map((path) => {
+export function classifyPaths(paths: readonly string[], { pullRequest = false }: ClassifyPathsOptions = {}): ApplicabilityReport {
+  const classified: ClassifiedPath[] = [...new Set(paths)].sort().map((path) => {
     if (typeof path !== 'string' || !path || path.startsWith('/') || path.includes('\0') || path.split('/').includes('..')) {
       throw new Error(`Invalid repository path: ${JSON.stringify(path)}`);
     }
-    const reason = knownNarrative.has(path) ? 'narrative documentation'
+    const reason: PathClassificationReason = knownNarrative.has(path) ? 'narrative documentation'
       : path.startsWith('editors/zed/') ? 'Zed extension input'
       : path.startsWith('editors/jetbrains/') ? 'JetBrains extension input'
-      : pullRequest && websiteInput.test(path) ? 'documentation website input'
+      : pullRequest && (websiteInput.test(path) || websiteWorkflows.has(path)) ? 'documentation website input'
       : pullRequest && clientSource.test(path) && !clientFixture.test(path) && path !== clientLaunchArgs ? 'VS Code client input'
       : executableTree.test(path) || executableDocs.has(path) ? 'build or executable input'
       : narrative.test(path) ? 'narrative documentation' : bazelOnly.test(path) ? 'Bazel configuration' : 'build or executable input';
@@ -107,18 +161,18 @@ const languageSources = [
 ];
 const nativeSource = /(?:^|\/)(?:cli|execution|runtime|native|platform)(?:\/|$)|(?:Process|FileSystem|Path|Runtime|Platform|Windows|Watchdog)[^/]*\.kt$/i;
 
-export function extensionNativeMatrixRequired(paths) {
+export function extensionNativeMatrixRequired(paths: readonly string[]): boolean {
   const { paths: classified } = classifyPaths(paths);
   return !classified.length || classified.some(({ path, reason }) =>
     reason !== 'narrative documentation' && (!languageSources.some(pattern => pattern.test(path)) || nativeSource.test(path)));
 }
 
-const git = (...args) => execFileSync('git', args, { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 }).trim();
-const sha = (value) => typeof value === 'string' && /^[a-f0-9]{40}$/.test(value);
+const git = (...args: string[]): string => execFileSync('git', args, { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 }).trim();
+const sha = (value: unknown): value is string => typeof value === 'string' && /^[a-f0-9]{40}$/.test(value);
 
-export function changedPaths(eventName, event, testedSha) {
-  let base;
-  let head = testedSha;
+export function changedPaths(eventName: string | undefined, event: GitHubApplicabilityEvent, testedSha: string): string[] {
+  let base: unknown;
+  let head: unknown = testedSha;
   let range = '..';
   if (eventName === 'pull_request') {
     base = event.pull_request?.base?.sha;
@@ -128,7 +182,7 @@ export function changedPaths(eventName, event, testedSha) {
     base = event.before;
     if (base === '0'.repeat(40)) return [];
   } else if (eventName === 'workflow_dispatch') return [];
-  else throw new Error(`Unsupported applicability event: ${eventName}`);
+  else throw new Error(`Unsupported applicability event: ${String(eventName)}`);
   if (!sha(base) || !sha(head)) throw new Error('Missing exact base/head revision.');
   // No rename detection: both the removed and added paths must influence applicability.
   return execFileSync('git', ['diff', '--name-only', '-z', '--no-renames', `${base}${range}${head}`],
@@ -138,17 +192,20 @@ export function changedPaths(eventName, event, testedSha) {
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const testedSha = git('rev-parse', 'HEAD');
   if (testedSha !== process.env.GITHUB_SHA) throw new Error('Checkout does not match the workflow revision.');
-  const event = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, 'utf8'));
+  const eventPath = process.env.GITHUB_EVENT_PATH;
+  if (!eventPath) throw new Error('Usage: node ci-applicability.mts REPORT.json (GitHub Actions context required).');
+  const event = JSON.parse(readFileSync(eventPath, 'utf8')) as GitHubApplicabilityEvent;
   const eventName = process.env.GITHUB_EVENT_NAME;
   const report = classifyPaths(changedPaths(eventName, event, testedSha), { pullRequest: eventName === 'pull_request' });
+  const prHead = event.pull_request?.head?.sha;
   report.context = {
-    headSha: event.pull_request?.head?.sha ?? testedSha,
+    headSha: typeof prHead === 'string' ? prHead : testedSha,
     testedSha,
     runId: process.env.GITHUB_RUN_ID,
     runAttempt: process.env.GITHUB_RUN_ATTEMPT,
   };
   const output = process.argv[2];
-  if (!output || !process.env.GITHUB_OUTPUT) throw new Error('Usage: node ci-applicability.mjs REPORT.json (GitHub Actions context required).');
+  if (!output || !process.env.GITHUB_OUTPUT) throw new Error('Usage: node ci-applicability.mts REPORT.json (GitHub Actions context required).');
   mkdirSync(dirname(output), { recursive: true });
   writeFileSync(output, `${JSON.stringify(report, null, 2)}\n`);
   appendFileSync(

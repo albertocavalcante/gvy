@@ -3,7 +3,8 @@
 
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { effectiveGradleJvmArgs, gradleMemoryPlan, gradleMemoryObservationProfile } from './gradle-memory-options.mjs';
+import { effectiveGradleJvmArgs, gradleMemoryPlan, gradleMemoryObservationProfile } from './gradle-memory-options.mts';
+import type { GradleMemoryIdentityContext } from './gradle-memory-options.mts';
 
 const context = { headSha: 'a'.repeat(40), testedSha: 'b'.repeat(40), runId: '123', runAttempt: 1,
   invocationId: '11111111-1111-4111-8111-111111111111' };
@@ -23,7 +24,10 @@ test('named observation profiles retain Main limits and bound Nightly to 60 minu
 test('unknown observation profiles fail without coercing or disclosing their values', () => {
   let coerced = false;
   for (const profile of ['', 'NIGHTLY', 'CANARY-PROFILE', null, { toString() { coerced = true; return 'nightly'; } }]) {
-    assert.throws(() => gradleMemoryObservationProfile(profile), error => error.message === 'Invalid memory observation profile');
+    assert.throws(
+      () => gradleMemoryObservationProfile(profile as unknown as string),
+      (error: unknown) => error instanceof Error && error.message === 'Invalid memory observation profile',
+    );
   }
   assert.equal(coerced, false);
 });
@@ -58,8 +62,9 @@ test('memory identity excludes JVM argument contents and fails closed for invali
   for (const job of ['', 'build/other', '1invalid', undefined]) {
     assert.throws(() => gradleMemoryPlan({ context, producer: 'unit', job, jvmArgs, privateDirectory }), /GitHub job identity/);
   }
-  for (const changed of [{ headSha: 'bad' }, { testedSha: null }, { runId: '' }, { runAttempt: 0 }, { invocationId: 'bad' }]) {
-    assert.throws(() => gradleMemoryPlan({ context: { ...context, ...changed }, producer: 'unit', job: 'build', jvmArgs, privateDirectory }), /complete invocation identity/);
+  const badContexts: Record<string, unknown>[] = [{ headSha: 'bad' }, { testedSha: null }, { runId: '' }, { runAttempt: 0 }, { invocationId: 'bad' }];
+  for (const changed of badContexts) {
+    assert.throws(() => gradleMemoryPlan({ context: { ...context, ...changed } as unknown as GradleMemoryIdentityContext, producer: 'unit', job: 'build', jvmArgs, privateDirectory }), /complete invocation identity/);
   }
   for (const unsafe of ['relative', '/runner/temp/has space', '/runner/temp/%p', '/runner/temp/quote"', '/runner/temp/back\\slash', undefined]) {
     assert.throws(() => gradleMemoryPlan({ context, producer: 'unit', job: 'build', jvmArgs, privateDirectory: unsafe }), /absolute private directory/);

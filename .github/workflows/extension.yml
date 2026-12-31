@@ -58,6 +58,8 @@ on:
       - '.github/workflows/actions-lint.yml'
       - '.github/workflows/license-ordering.yml'
       - '.github/workflows/codeql.yml'
+      - '.github/workflows/docs.yml'
+      - '.github/workflows/docs-experiments.yml'
 
 permissions:
   contents: read
@@ -92,6 +94,11 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+
       - name: Select native editor coverage for exact revisions
         id: coverage
         working-directory: .
@@ -100,7 +107,7 @@ jobs:
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           node --input-type=module <<'JS'
           import { appendFileSync, readFileSync } from 'node:fs';
-          import { changedPaths, extensionNativeMatrixRequired } from './tools/ci/ci-applicability.mjs';
+          import { changedPaths, extensionNativeMatrixRequired } from './tools/ci/ci-applicability.mts';
           const eventName = process.env.GITHUB_EVENT_NAME;
           const event = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, 'utf8'));
           const full = eventName !== 'pull_request' || extensionNativeMatrixRequired(changedPaths(eventName, event, process.env.GITHUB_SHA));

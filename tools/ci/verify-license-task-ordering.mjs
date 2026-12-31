@@ -217,7 +217,7 @@ export async function verifyLicenseTaskOrdering(reportRoot) {
         : [':producer:lint', ':consumer:check', ':publisher:publishProbe'];
       const producer = `license-ordering-${control.name}`;
       const evidence = join(directory, 'evidence');
-      const args = [join(repository, 'tools/ci/run-gradle.mjs'), '--report-root', evidence, '--producer', producer,
+      const args = [join(repository, 'tools/ci/run-gradle.mts'), '--report-root', evidence, '--producer', producer,
         '--project-dir', project, ...tasks, '--offline', '--no-daemon', '--parallel', '--max-workers=2',
         '--no-configuration-cache', '-Dorg.gradle.jvmargs=-Xms64m -Xmx512m -XX:MaxMetaspaceSize=384m',
         '-Dorg.gradle.scan=false', '--stacktrace'];
@@ -261,7 +261,7 @@ export async function verifyLicenseTaskOrdering(reportRoot) {
       report.currentCase = name;
       const producer = `license-ordering-${name}`;
       const evidence = join(reportRoot, name, 'evidence');
-      const args = [join(repository, 'tools/ci/run-gradle.mjs'), '--report-root', evidence, '--producer', producer,
+      const args = [join(repository, 'tools/ci/run-gradle.mts'), '--report-root', evidence, '--producer', producer,
         '--project-dir', cacheProject, ':producer:lint', ':consumer:check', '--offline', '--no-daemon',
         '--parallel', '--max-workers=2', '--configuration-cache', '--configuration-cache-problems=fail',
         '-Dorg.gradle.jvmargs=-Xms64m -Xmx512m -XX:MaxMetaspaceSize=384m', '-Dorg.gradle.scan=false', '--stacktrace'];

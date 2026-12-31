@@ -6,7 +6,10 @@ import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { gradleLaunch } from "./gradle-launch.mjs";
+import { gradleLaunch } from "./gradle-launch.mts";
+
+const errorMessage = (error: unknown): string =>
+  error instanceof Error ? error.message : String(error);
 
 test("POSIX uses the executable wrapper without inspecting a Windows override", () => {
   const args = ["lint", "-Pvalue=space and $()"];
@@ -42,9 +45,13 @@ test("Windows rejects absent, relative, root-relative and non-Bash command paths
   ]) {
     assert.throws(
       () => gradleLaunch(["lint"], { platform: "win32", bashPath }),
-      (error) =>
-        /absolute existing Git Bash/.test(error.message) &&
-        !error.message.includes("PRIVATE"),
+      (error) => {
+        const message = errorMessage(error);
+        return (
+          /absolute existing Git Bash/.test(message) &&
+          !message.includes("PRIVATE")
+        );
+      },
     );
   }
 });
@@ -59,9 +66,13 @@ test("Windows rejects a missing executable or directory without disclosing its p
   ]) {
     assert.throws(
       () => gradleLaunch(["lint"], { platform: "win32", bashPath, stat }),
-      (error) =>
-        /absolute existing Git Bash/.test(error.message) &&
-        !error.message.includes("PRIVATE"),
+      (error) => {
+        const message = errorMessage(error);
+        return (
+          /absolute existing Git Bash/.test(message) &&
+          !message.includes("PRIVATE")
+        );
+      },
     );
   }
 });
@@ -136,7 +147,7 @@ test("an execution timeout is an error rather than a successful command", async 
     shell: false,
     timeout: 100,
   });
-  assert.equal(result.error?.code, "ETIMEDOUT");
+  assert.equal((result.error as NodeJS.ErrnoException | undefined)?.code, "ETIMEDOUT");
   assert.notEqual(result.status, 0);
   await new Promise((resolve) => setTimeout(resolve, 1100));
 });

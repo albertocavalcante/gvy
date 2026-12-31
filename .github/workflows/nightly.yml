@@ -69,13 +69,13 @@ jobs:
           cache-read-only: ${{ github.event_name == 'pull_request' }}
 
       - name: Setup Node.js
-        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
 
       - name: Lint current source
         run: >-
-          node tools/ci/run-gradle.mjs --report-root "${RUNNER_TEMP}/nightly-lint-gradle-evidence" --producer nightly-lint
+          node tools/ci/run-gradle.mts --report-root "${RUNNER_TEMP}/nightly-lint-gradle-evidence" --producer nightly-lint
           --daemon lint --stacktrace --max-workers=2
 
       - name: Upload lint diagnostic evidence
@@ -133,7 +133,7 @@ jobs:
           cache-read-only: ${{ github.event_name == 'pull_request' }}
 
       - name: Setup Node.js
-        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
 
@@ -149,7 +149,7 @@ jobs:
       # stageEditorServer supplies an exact path; never select the first old JAR.
       - name: Test and build current server
         run: >-
-          node tools/ci/run-gradle.mjs --report-root "${RUNNER_TEMP}/nightly-gradle-evidence" --producer nightly-server
+          node tools/ci/run-gradle.mts --report-root "${RUNNER_TEMP}/nightly-gradle-evidence" --producer nightly-server
           --daemon test :tests:e2eTest :gls:stageEditorServer stageFileExecutionRuntime --stacktrace --max-workers=2
 
       - name: Upload Gradle diagnostic evidence

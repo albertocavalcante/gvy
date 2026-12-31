@@ -9,16 +9,36 @@ import { constants } from 'node:os';
 import { isAbsolute, join, relative, sep } from 'node:path';
 import { finished } from 'node:stream/promises';
 import { isDeepStrictEqual } from 'node:util';
-import { expandDiagnosticExceptions } from './bazel-diagnostics.mjs';
-import { checkGradleDiagnostics, loadNativeDiagnosticPolicy, readWrapperGradleVersion, renderSummary } from './check-gradle-diagnostics.mjs';
-import { prepareNativeProvisioning, verifyNativeProvisioning } from './native-provisioning.mjs';
-import { effectiveGradleJvmArgs, gradleMemoryPlan, gradleMemoryObservationProfile } from './gradle-memory-options.mjs';
-import { gradleLaunch } from './gradle-launch.mjs';
-import { startGradleMemoryProbe } from './gradle-memory-probe.mjs';
+import { expandDiagnosticExceptions } from './bazel-diagnostics.mts';
+import type { DiagnosticException } from './bazel-diagnostics.mts';
+import { checkGradleDiagnostics, loadNativeDiagnosticPolicy, readWrapperGradleVersion, renderSummary } from './check-gradle-diagnostics.mts';
+import type { GradleInvocationContext, GradleLogMetadata } from './check-gradle-diagnostics.mts';
+import { prepareNativeProvisioning, verifyNativeProvisioning } from './native-provisioning.mts';
+import type { NativeProvisioningPlan } from './native-provisioning.mts';
+import { effectiveGradleJvmArgs, gradleMemoryPlan, gradleMemoryObservationProfile } from './gradle-memory-options.mts';
+import type { GradleMemoryPlan } from './gradle-memory-options.mts';
+import { gradleLaunch } from './gradle-launch.mts';
+import { startGradleMemoryProbe } from './gradle-memory-probe.mts';
+import type { GradleMemoryProbeHandle, GradleMemoryProbeReport } from './gradle-memory-probe.mts';
 import { readEvidenceBytes, readEvidenceText } from './read-evidence.mts';
 
-function parseArgs(args) {
-  const options = {};
+interface ParsedWrapperArgs {
+  reportRoot: string;
+  producer: string;
+  nativeTarget: string | undefined;
+  gradleArgs: string[];
+}
+
+interface CaptureStatus {
+  commandExitCode: number;
+  captureExitCode: number;
+  commandSignal: NodeJS.Signals | null;
+}
+
+const errorMessage = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+
+function parseArgs(args: readonly string[]): ParsedWrapperArgs {
+  const options: Record<string, string | undefined> = {};
   let index = 0;
   while (['--report-root', '--producer', '--native-provisioning'].includes(args[index])) {
     const key = args[index];
@@ -26,23 +46,25 @@ function parseArgs(args) {
     options[key] = args[index + 1];
     index += 2;
   }
-  if (!options['--report-root'] || !/^[a-z0-9][a-z0-9-]{0,79}$/.test(options['--producer'] ?? '') || index === args.length) {
-    throw new Error('Usage: run-gradle.mjs --report-root DIR --producer NAME GRADLE_ARGS...');
+  const reportRoot = options['--report-root'];
+  const producer = options['--producer'];
+  if (!reportRoot || !producer || !/^[a-z0-9][a-z0-9-]{0,79}$/.test(producer) || index === args.length) {
+    throw new Error('Usage: run-gradle.mts --report-root DIR --producer NAME GRADLE_ARGS...');
   }
   if (args.slice(index).includes('--native-provisioning')) throw new Error('Native provisioning option must precede Gradle arguments');
   if (options['--native-provisioning'] && args.slice(index).some(arg => /^-P(?:konan\.data\.dir|kotlin\.native\.home)(?:=|$)/.test(arg))) {
     throw new Error('Native provisioning cannot override its data directory or home');
   }
-  return { reportRoot: options['--report-root'], producer: options['--producer'], nativeTarget: options['--native-provisioning'], gradleArgs: args.slice(index) };
+  return { reportRoot, producer, nativeTarget: options['--native-provisioning'], gradleArgs: args.slice(index) };
 }
 
-function git(args) {
+function git(args: readonly string[]): string {
   const result = spawnSync('git', args, { encoding: 'utf8' });
   if (result.status !== 0) throw new Error('Cannot determine checkout identity');
   return result.stdout.trim();
 }
 
-function createContext(invocationId) {
+function createContext(invocationId: string): GradleInvocationContext {
   const testedSha = git(['rev-parse', 'HEAD']);
   if (process.env.GITHUB_SHA && process.env.GITHUB_SHA !== testedSha) throw new Error('GitHub tested SHA does not match checkout HEAD');
   if (process.env.GITHUB_ACTIONS === 'true') {
@@ -50,17 +72,19 @@ function createContext(invocationId) {
       if (!process.env[field]) throw new Error(`Missing ${field} for GitHub invocation`);
     }
   }
-  let headSha = testedSha;
+  let headSha: unknown = testedSha;
   if (process.env.GITHUB_EVENT_PATH) {
-    let event;
+    let event: { pull_request?: { head?: { sha?: unknown } } };
     try {
-      event = JSON.parse(readEvidenceText(process.env.GITHUB_EVENT_PATH, 4 * 1024 * 1024));
+      event = JSON.parse(readEvidenceText(process.env.GITHUB_EVENT_PATH, 4 * 1024 * 1024)) as {
+        pull_request?: { head?: { sha?: unknown } };
+      };
     } catch { throw new Error('Cannot read GitHub event JSON'); }
     if (event.pull_request) headSha = event.pull_request.head?.sha;
   }
   const runId = process.env.GITHUB_RUN_ID ?? `local-${invocationId}`;
   const attempt = process.env.GITHUB_RUN_ATTEMPT ?? '1';
-  if (![headSha, testedSha].every(value => typeof value === 'string' && /^[a-f0-9]{40}$/.test(value))) {
+  if (typeof headSha !== 'string' || !/^[a-f0-9]{40}$/.test(headSha) || !/^[a-f0-9]{40}$/.test(testedSha)) {
     throw new Error('Context requires full source and tested SHAs');
   }
   if (!/^[A-Za-z0-9_.:-]{1,200}$/.test(runId)) throw new Error('Context requires valid runId');
@@ -68,21 +92,26 @@ function createContext(invocationId) {
   return { schemaVersion: 1, headSha, testedSha, runId, runAttempt: Number(attempt), invocationId, command: 'gradle' };
 }
 
-function memoryPrivateDirectory(reportRoot) {
+function memoryPrivateDirectory(reportRoot: string): string {
   try {
-    if (!isAbsolute(process.env.RUNNER_TEMP ?? '')) throw new Error();
-    const temp = realpathSync(process.env.RUNNER_TEMP);
+    const runnerTemp = process.env.RUNNER_TEMP;
+    if (!runnerTemp || !isAbsolute(runnerTemp)) throw new Error();
+    const temp = realpathSync(runnerTemp);
     const dir = join(temp, 'gvy-gradle-memory-private');
-    const inside = (parent, child) => {
+    const inside = (parent: string, child: string): boolean => {
       const suffix = relative(parent, child);
       return suffix === '' || (suffix !== '..' && !suffix.startsWith('..' + sep) && !isAbsolute(suffix));
     };
     const report = realpathSync(reportRoot);
     if (inside(realpathSync(process.cwd()), dir) || inside(report, dir) || inside(dir, report)) throw new Error();
     try { mkdirSync(dir, { mode: 0o700 }); }
-    catch (error) { if (error.code !== 'EEXIST') throw error; }
+    catch (error) {
+      const code = error instanceof Error && 'code' in error ? error.code : undefined;
+      if (code !== 'EEXIST') throw error;
+    }
     const stat = lstatSync(dir);
-    if (!stat.isDirectory() || stat.isSymbolicLink() || stat.uid !== process.getuid() || (stat.mode & 0o777) !== 0o700 || realpathSync(dir) !== dir) throw new Error();
+    const uid = process.getuid?.();
+    if (!stat.isDirectory() || stat.isSymbolicLink() || uid === undefined || stat.uid !== uid || (stat.mode & 0o777) !== 0o700 || realpathSync(dir) !== dir) throw new Error();
     accessSync(dir, fsConstants.W_OK | fsConstants.X_OK);
     return dir;
   } catch {
@@ -91,7 +120,7 @@ function memoryPrivateDirectory(reportRoot) {
   }
 }
 
-async function capture(args, dir, childEnv = {}) {
+async function capture(args: string[], dir: string, childEnv: NodeJS.ProcessEnv = {}): Promise<CaptureStatus> {
   const launch = gradleLaunch(args);
   let captureExitCode = 0;
   const streams = ['stdout.log', 'stderr.log', 'console.log'].map(name => createWriteStream(join(dir, name), { flags: 'wx' }));
@@ -106,41 +135,44 @@ async function capture(args, dir, childEnv = {}) {
   child.stderr.pipe(process.stderr, { end: false });
   let spawnFailed = false;
   child.on('error', () => { spawnFailed = true; });
-  const interrupt = () => child.kill('SIGINT');
-  const terminate = () => child.kill('SIGTERM');
+  const interrupt = (): void => { child.kill('SIGINT'); };
+  const terminate = (): void => { child.kill('SIGTERM'); };
   process.on('SIGINT', interrupt);
   process.on('SIGTERM', terminate);
-  const status = await new Promise(resolve => child.on('close', (code, signal) => resolve({ code, signal })));
+  const status = await new Promise<{ code: number | null; signal: NodeJS.Signals | null }>(resolve =>
+    child.on('close', (code, signal) => resolve({ code, signal })),
+  );
   process.off('SIGINT', interrupt);
   process.off('SIGTERM', terminate);
   streams[2].end();
   await Promise.all(settled);
+  const signalNumber = status.signal ? constants.signals[status.signal] : undefined;
   return {
-    commandExitCode: spawnFailed ? 127 : status.code ?? 128 + (constants.signals[status.signal] ?? 0),
+    commandExitCode: spawnFailed ? 127 : status.code ?? 128 + (signalNumber ?? 0),
     captureExitCode, commandSignal: status.signal ?? null,
   };
 }
 
-async function main(args) {
+async function main(args: readonly string[]): Promise<void> {
   const options = parseArgs(args);
   const invocationId = randomUUID();
   const dir = join(options.reportRoot, `${options.producer}-${invocationId}`);
   mkdirSync(dir, { recursive: true });
-  let context = null;
-  let worktreeDirty = null;
-  let status = { commandExitCode: 2, captureExitCode: 0, commandSignal: null };
-  let bytes;
-  let exceptions;
-  let conditional;
-  let nativePlan;
+  let context: GradleInvocationContext | null = null;
+  let worktreeDirty: boolean | null = null;
+  let status: CaptureStatus = { commandExitCode: 2, captureExitCode: 0, commandSignal: null };
+  let bytes: Buffer | undefined;
+  let exceptions: DiagnosticException[] | undefined;
+  let conditional: DiagnosticException[] | undefined;
+  let nativePlan: NativeProvisioningPlan | undefined;
   const memoryRequired = process.env.GVY_GRADLE_MEMORY_PROBE === 'true';
   const memoryPath = join(dir, 'memory.json');
-  let memoryProbe = null;
-  let memoryPlan = null;
-  let memoryOutcome = null;
-  let memoryReport = null;
+  let memoryProbe: GradleMemoryProbeHandle | null = null;
+  let memoryPlan: GradleMemoryPlan | null = null;
+  let memoryOutcome: GradleMemoryProbeReport | null = null;
+  let memoryReport: GradleLogMetadata | null = null;
   let memoryComplete = false;
-  const errors = [];
+  const errors: string[] = [];
   try {
     conditional = loadNativeDiagnosticPolicy();
     exceptions = [...expandDiagnosticExceptions(JSON.parse(readFileSync(new URL('./gradle-diagnostics.json', import.meta.url), 'utf8'))), ...conditional];
@@ -184,7 +216,7 @@ async function main(args) {
     status = await capture([...gradleArgs, '--console=plain', '--warning-mode=all', '-Dorg.gradle.deprecation.trace=true'], dir, nativePlan?.childEnv);
     // Oversize logs stay intact as artifacts; evidence fails instead of truncating.
     bytes = readEvidenceBytes(join(dir, 'console.log'), 128 * 1024 * 1024);
-  } catch (error) { errors.push(error.message); }
+  } catch (error) { errors.push(errorMessage(error)); }
   finally {
     if (memoryProbe) {
       try { memoryOutcome = await memoryProbe.stop(); }
@@ -195,7 +227,11 @@ async function main(args) {
     try {
       const reportBytes = readEvidenceBytes(memoryPath, 256 * 1024);
       if (!isUtf8(reportBytes)) throw new Error('Invalid memory report encoding');
-      const report = JSON.parse(reportBytes.toString('utf8'));
+      const report = JSON.parse(reportBytes.toString('utf8')) as {
+        schemaVersion?: unknown;
+        identity?: unknown;
+        complete?: unknown;
+      };
       if (report.schemaVersion !== 1 || !isDeepStrictEqual(report.identity, memoryPlan.identity) ||
           typeof report.complete !== 'boolean' || report.complete !== memoryOutcome.complete) throw new Error('Invalid memory report identity');
       memoryReport = { bytes: reportBytes.length, sha256: createHash('sha256').update(reportBytes).digest('hex') };
@@ -220,7 +256,7 @@ async function main(args) {
   result.complete &&= errors.length === 0 && context !== null;
   if (options.nativeTarget) {
     try {
-      if (!nativePlan) throw new Error('Native provisioning preparation unavailable');
+      if (!nativePlan || !conditional) throw new Error('Native provisioning preparation unavailable');
       const proof = verifyNativeProvisioning({ plan: nativePlan, context, producer: options.producer, rawBytes: bytes, preliminaryDiagnostics: result });
       const admitted = proof.eligibleDiagnostics.map(diagnostic => {
         const entry = conditional.find(item => item.diagnostic === diagnostic);
@@ -229,7 +265,7 @@ async function main(args) {
       });
       const proofBytes = readEvidenceBytes(join(dir, 'native-provisioning-verification.json'), 2 * 1024 * 1024);
       const unexpected = result.unexpected.filter(value => !proof.eligibleDiagnostics.includes(value));
-      const nativeProvisioning = { schemaVersion: 1, required: true, complete: true,
+      const nativeProvisioning = { schemaVersion: 1 as const, required: true, complete: true,
         preflightSha256: nativePlan.preflightSha256, preliminaryDiagnosticsSha256: proof.preliminaryDiagnosticsSha256,
         proofSha256: createHash('sha256').update(proofBytes).digest('hex') };
       const candidate = { ...result, unexpected, accepted: [...result.accepted, ...admitted], nativeProvisioning,
@@ -239,7 +275,7 @@ async function main(args) {
         diagnosticsSha256: createHash('sha256').update(candidateBytes).digest('hex'), proofSha256: nativeProvisioning.proofSha256 }, null, 2)}\n`, { flag: 'wx', mode: 0o400 });
       Object.assign(result, candidate);
     } catch (error) {
-      result.errors.push(`Native provisioning proof failed: ${error.message}`);
+      result.errors.push(`Native provisioning proof failed: ${errorMessage(error)}`);
       result.ok = false;
       result.complete = false;
       result.nativeProvisioning = { schemaVersion: 1, required: true, complete: false,
@@ -258,4 +294,4 @@ async function main(args) {
 }
 
 try { await main(process.argv.slice(2)); }
-catch (error) { console.error(error.message); process.exitCode = 2; }
+catch (error) { console.error(errorMessage(error)); process.exitCode = 2; }

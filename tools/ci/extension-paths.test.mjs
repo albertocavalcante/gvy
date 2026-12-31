@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { posix } from 'node:path';
 import test from 'node:test';
-import { classifyPaths, extensionNativeMatrixRequired } from './ci-applicability.mjs';
+import { classifyPaths, extensionNativeMatrixRequired } from './ci-applicability.mts';
 
 const source = readFileSync(new URL('../../.github/workflows/extension.yml', import.meta.url), 'utf8');
 const readme = 'tests/e2e/README.md';
@@ -111,6 +111,8 @@ for (const event of ['push', 'pull_request']) {
         '.github/workflows/actions-lint.yml',
         '.github/workflows/license-ordering.yml',
         '.github/workflows/codeql.yml',
+        '.github/workflows/docs.yml',
+        '.github/workflows/docs-experiments.yml',
       );
     }
     assert.deepEqual(ignoresFor(event), expected);

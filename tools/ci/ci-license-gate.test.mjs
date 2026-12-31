@@ -80,6 +80,6 @@ test('check-paths stays lightweight and Lint runs as a parallel job on JDK 17', 
   const lint = jobBlock(workflow, 'lint');
   assert.doesNotMatch(paths, /gradle\/actions\/setup-gradle@/);
   assert.doesNotMatch(paths, /lint_verified:/);
-  assert.match(lint, /^        run: node tools\/ci\/run-gradle\.mjs .*--producer lint lint /m);
+  assert.match(lint, /^        run: node tools\/ci\/run-gradle\.mts .*--producer lint lint /m);
   assert.match(lint, /java-version: 17$/m);
 });

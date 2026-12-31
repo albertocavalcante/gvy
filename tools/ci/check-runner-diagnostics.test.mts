@@ -6,37 +6,53 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import test from 'node:test';
-import { observeRunnerDiagnostics } from './check-runner-diagnostics.mjs';
-import { combineReadiness } from './check-readiness.mjs';
+import { observeRunnerDiagnostics } from './check-runner-diagnostics.mts';
+import type { RunnerContext, RunnerDiagnosticsReport, RunnerRequest } from './check-runner-diagnostics.mts';
+import { combineReadiness } from './check-readiness.mts';
+import type { ReadinessContext, ReadinessGraphReport } from './check-readiness.mts';
+
+interface MockJob {
+  id: number;
+  name: string;
+  run_id: number;
+  run_attempt: number;
+  head_sha: string;
+  status: string;
+  conclusion: string | null;
+  started_at?: string | null;
+  check_run_url: string;
+}
 
 const sourceSha = 'a'.repeat(40);
 const testedSha = 'b'.repeat(40);
-const context = { repository: 'albertocavalcante/gvy', runId: '123', runAttempt: 2, headSha: sourceSha, testedSha };
+const context: RunnerContext = { repository: 'albertocavalcante/gvy', runId: '123', runAttempt: 2, headSha: sourceSha, testedSha };
+const readinessContext: ReadinessContext = { headSha: sourceSha, testedSha, runId: '123', runAttempt: '2' };
 const base = '/repos/albertocavalcante/gvy';
 const runPath = `${base}/actions/runs/123`;
 const jobsPath = `${runPath}/attempts/2/jobs`;
 const attemptStartedAt = '2026-11-11T12:22:40Z';
 const jobStartedAt = '2026-11-11T12:22:41Z';
 const run = { id: 123, run_attempt: 2, head_sha: sourceSha, status: 'in_progress', run_started_at: attemptStartedAt, repository: { full_name: context.repository } };
-const job = (id, name = 'Build', status = 'completed', conclusion = 'success') => ({
+const job = (id: number, name = 'Build', status = 'completed', conclusion: string | null = 'success'): MockJob => ({
   id, name, run_id: 123, run_attempt: 2, head_sha: sourceSha, status, conclusion,
   started_at: status === 'queued' ? null : jobStartedAt,
   check_run_url: `https://api.github.com${base}/check-runs/${id + 1000}`,
 });
 const annotation = { annotation_level: 'warning', path: '.github/workflows/ci.yml', start_line: 1, end_line: 1, title: 'Runner', message: 'Deprecated action runtime' };
 const notice = { ...annotation, annotation_level: 'notice', message: 'Hosted image migration notice' };
-const check = (id, count = 0) => ({ id: id + 1000, head_sha: sourceSha, status: 'completed', output: { annotations_count: count } });
+const check = (id: number, count = 0) => ({ id: id + 1000, head_sha: sourceSha, status: 'completed', output: { annotations_count: count } });
 
-function fixture(jobs = [job(1), job(2, 'Optional', 'queued', null), job(3, 'Skipped', 'completed', 'skipped'), job(4, 'Validation Check', 'in_progress', null)]) {
-  const calls = [];
-  const responses = new Map([
+function fixture(jobs: Record<string, unknown>[] = [job(1), job(2, 'Optional', 'queued', null), job(3, 'Skipped', 'completed', 'skipped'), job(4, 'Validation Check', 'in_progress', null)] as unknown as Record<string, unknown>[]) {
+  const calls: string[] = [];
+  const responses = new Map<string, unknown>([
     [runPath, run], [`${jobsPath}?per_page=100&page=1`, { total_count: jobs.length, jobs }],
   ]);
   for (const entry of jobs) {
-    responses.set(`${base}/check-runs/${entry.id + 1000}`, check(entry.id));
-    responses.set(`${base}/check-runs/${entry.id + 1000}/annotations?per_page=100&page=1`, []);
+    const id = Number(entry.id);
+    responses.set(`${base}/check-runs/${id + 1000}`, check(id));
+    responses.set(`${base}/check-runs/${id + 1000}/annotations?per_page=100&page=1`, []);
   }
-  const request = async endpoint => {
+  const request: RunnerRequest = async (endpoint) => {
     calls.push(endpoint);
     if (!responses.has(endpoint)) throw new Error(`Unexpected endpoint: ${endpoint}`);
     return structuredClone(responses.get(endpoint));
@@ -57,7 +73,7 @@ test('observes exact attempt completed jobs, records boundaries and never claims
   assert.equal(result.attemptStartedAt, attemptStartedAt);
   assert.equal(result.jobs[0].startedAt, jobStartedAt);
   assert.equal(result.unfinishedJobs[0].startedAt, null);
-  assert.equal(result.context.testedSha, testedSha);
+  assert.equal(result.context?.testedSha, testedSha);
   assert.ok(!f.calls.some(value => /check-runs\/(1002|1004)/.test(value)));
   assert.equal(f.calls.filter(value => value === runPath).length, 2);
 });
@@ -71,7 +87,7 @@ test('retains actual cloned-job start provenance without claiming the job execut
   assert.equal(result.schemaVersion, 1);
   assert.equal(result.attemptStartedAt, attemptStartedAt);
   assert.equal(result.jobs[0].startedAt, previousAttemptStart);
-  assert.ok(Date.parse(result.jobs[0].startedAt) < Date.parse(result.attemptStartedAt));
+  assert.ok(Date.parse(result.jobs[0].startedAt!) < Date.parse(result.attemptStartedAt!));
   assert.equal(result.jobs[0].annotationsObserved, true);
   assert.equal(result.annotations.length, 0);
 });
@@ -80,7 +96,7 @@ test('accepts valid UTC fractional timestamps and keeps absent job starts explic
   const started = '2026-11-11T12:22:41.123456789Z';
   const absentStart = job(2, 'Optional', 'queued', null);
   delete absentStart.started_at;
-  const f = fixture([{ ...job(1), started_at: started }, absentStart, { ...job(3), started_at: null }]);
+  const f = fixture([{ ...job(1), started_at: started }, absentStart as unknown as Record<string, unknown>, { ...job(3), started_at: null }]);
   f.responses.set(runPath, { ...run, run_started_at: '2026-11-11T12:22:40.1Z' });
   const result = await observeRunnerDiagnostics(context, f.request, []);
   assert.equal(result.ok, true, result.errors.join('\n'));
@@ -89,7 +105,7 @@ test('accepts valid UTC fractional timestamps and keeps absent job starts explic
 });
 
 test('rejects missing or malformed attempt starts and malformed nonnull job starts before trusting the snapshot', async t => {
-  const invalid = [undefined, null, '', 1794400000, 'not-a-timestamp', '2026-11-11',
+  const invalid: unknown[] = [undefined, null, '', 1794400000, 'not-a-timestamp', '2026-11-11',
     '2026-11-11 12:22:40Z', '2026-11-11T12:22:40', '2026-11-11T12:22:40+00:00',
     '2026-02-30T12:22:40Z', '2026-11-11T24:22:40Z', '2026-11-11T12:22:60Z',
     '2026-11-11T12:22:40.1234567890Z', '99999-11-11T12:22:40Z'];
@@ -120,10 +136,10 @@ test('rejects missing or malformed attempt starts and malformed nonnull job star
 test('rejects changed or malformed final attempt starts while retaining the initial trusted timestamp', async t => {
   for (const [index, finalStart] of ['2026-11-11T12:22:41Z', null, undefined, 'invalid'].entries()) {
     await t.test(`final timestamp case ${index}`, async () => {
-      const f = fixture([job(1)]);
+      const f = fixture([job(1) as unknown as Record<string, unknown>]);
       let reads = 0;
-      const request = endpoint => endpoint === runPath && ++reads === 2
-        ? { ...run, run_started_at: finalStart } : f.request(endpoint);
+      const request: RunnerRequest = async (endpoint, timeoutMs) => endpoint === runPath && ++reads === 2
+        ? { ...run, run_started_at: finalStart } : f.request(endpoint, timeoutMs);
       const result = await observeRunnerDiagnostics(context, request, []);
       assert.equal(reads, 2);
       assert.equal(result.ok, false);
@@ -136,7 +152,7 @@ test('rejects changed or malformed final attempt starts while retaining the init
 });
 
 test('notice annotations retain original severity and exact run, attempt, job, check and source provenance', async () => {
-  const f = fixture([job(1)]);
+  const f = fixture([job(1) as unknown as Record<string, unknown>]);
   const original = { ...notice, message: 'Image <migration> & UTF-8 café', raw_details: 'Unneeded raw payload', extra: 'not a public report field' };
   f.responses.set(`${base}/check-runs/1001`, check(1, 1));
   f.responses.set(`${base}/check-runs/1001/annotations?per_page=100&page=1`, [original]);
@@ -160,7 +176,7 @@ test('notice annotations retain original severity and exact run, attempt, job, c
 test('malformed notices fail observation with stable errors instead of disappearing', async () => {
   for (const patch of [{ message: '' }, { message: null }, { path: null }, { start_line: 0 },
     { end_line: 0 }, { title: {} }, { raw_details: {} }]) {
-    const f = fixture([job(1)]);
+    const f = fixture([job(1) as unknown as Record<string, unknown>]);
     f.responses.set(`${base}/check-runs/1001`, check(1, 1));
     f.responses.set(`${base}/check-runs/1001/annotations?per_page=100&page=1`, [{ ...notice, ...patch }]);
     const result = await observeRunnerDiagnostics(context, f.request, []);
@@ -172,7 +188,7 @@ test('malformed notices fail observation with stable errors instead of disappear
 });
 
 test('a warning alongside a retained notice still fails the unchanged exact diagnostic policy', async () => {
-  const f = fixture([job(1)]);
+  const f = fixture([job(1) as unknown as Record<string, unknown>]);
   f.responses.set(`${base}/check-runs/1001`, check(1, 2));
   f.responses.set(`${base}/check-runs/1001/annotations?per_page=100&page=1`, [notice, annotation]);
   const result = await observeRunnerDiagnostics(context, f.request, []);
@@ -186,7 +202,7 @@ test('a warning alongside a retained notice still fails the unchanged exact diag
 });
 
 test('notice retention enforces the total serialized UTF-8 byte budget without truncating a notice', async () => {
-  const f = fixture([job(1)]);
+  const f = fixture([job(1) as unknown as Record<string, unknown>]);
   const endpoint = `${base}/check-runs/1001/annotations?per_page=100&page=1`;
   f.responses.set(`${base}/check-runs/1001`, check(1, 1));
   f.responses.set(endpoint, [notice]);
@@ -209,7 +225,7 @@ test('notice retention enforces the total serialized UTF-8 byte budget without t
 });
 
 test('notice byte budget is shared across jobs and partial retained evidence remains explicitly incomplete', async () => {
-  const f = fixture([job(1), job(2)]);
+  const f = fixture([job(1), job(2)] as unknown as Record<string, unknown>[]);
   for (const id of [1, 2]) {
     f.responses.set(`${base}/check-runs/${id + 1000}`, check(id, 1));
     f.responses.set(`${base}/check-runs/${id + 1000}/annotations?per_page=100&page=1`, [{ ...notice, message: 'x'.repeat(128 * 1024) }]);
@@ -232,7 +248,7 @@ test('notice evidence cannot turn stale source or attempt identities into a comp
     assert.equal(result.observationComplete, false);
     assert.deepEqual(result.notices, []);
   }
-  const f = fixture([job(1)]);
+  const f = fixture([job(1) as unknown as Record<string, unknown>]);
   f.responses.set(`${base}/check-runs/1001`, check(1, 1));
   f.responses.set(`${base}/check-runs/1001/annotations?per_page=100&page=1`, [notice]);
   f.responses.set(runPath, { ...run, run_attempt: 1 });
@@ -246,7 +262,7 @@ test('notice evidence cannot turn stale source or attempt identities into a comp
   assert.deepEqual(staleCheck.notices, []);
   f.responses.set(`${base}/check-runs/1001`, check(1, 1));
   let reads = 0;
-  const changed = endpoint => endpoint === runPath && ++reads === 2 ? { ...run, run_attempt: 3 } : f.request(endpoint);
+  const changed: RunnerRequest = async (endpoint, timeoutMs) => endpoint === runPath && ++reads === 2 ? { ...run, run_attempt: 3 } : f.request(endpoint, timeoutMs);
   const result = await observeRunnerDiagnostics(context, changed, []);
   assert.equal(result.ok, false);
   assert.equal(result.observationComplete, false);
@@ -255,32 +271,32 @@ test('notice evidence cannot turn stale source or attempt identities into a comp
 });
 
 test('readiness accepts observed informational notices and rejects incomplete or warning-bearing evidence', async () => {
-  const f = fixture([job(1, 'check-paths'), job(2, 'License compliance')]);
+  const f = fixture([job(1, 'check-paths'), job(2, 'License compliance')] as unknown as Record<string, unknown>[]);
   const endpoint = `${base}/check-runs/1001/annotations?per_page=100&page=1`;
-  const graph = { schemaVersion: 1, ok: true, errors: [], jobs: { license: { result: 'success' } } };
+  const graph: ReadinessGraphReport = { schemaVersion: 1, ok: true, errors: [], jobs: { license: { result: 'success' } } };
   f.responses.set(`${base}/check-runs/1001`, check(1, 1));
   f.responses.set(endpoint, [notice]);
   const complete = await observeRunnerDiagnostics(context, f.request, []);
-  assert.equal(combineReadiness(graph, complete, context).ok, true);
+  assert.equal(combineReadiness(graph, complete, readinessContext).ok, true);
   f.responses.set(`${base}/check-runs/1001`, check(1, 2));
   const incomplete = await observeRunnerDiagnostics(context, f.request, []);
   assert.equal(incomplete.notices.length, 1);
-  assert.equal(combineReadiness(graph, incomplete, context).ok, false);
+  assert.equal(combineReadiness(graph, incomplete, readinessContext).ok, false);
   f.responses.set(endpoint, [notice, annotation]);
   const warned = await observeRunnerDiagnostics(context, f.request, []);
   assert.equal(warned.observationComplete, true);
-  assert.equal(combineReadiness(graph, warned, context).ok, false);
+  assert.equal(combineReadiness(graph, warned, readinessContext).ok, false);
 });
 
 test('warning/failure annotations have stable exact keys and full job/check/source provenance', async () => {
-  const f = fixture([job(1)]);
+  const f = fixture([job(1) as unknown as Record<string, unknown>]);
   f.responses.set(`${base}/check-runs/1001`, check(1, 3));
   f.responses.set(`${base}/check-runs/1001/annotations?per_page=100&page=1`, [annotation,
     { ...annotation, annotation_level: 'failure', message: 'Test reporter failed' },
     { ...annotation, annotation_level: 'notice', message: 'Informational' }]);
   const result = await observeRunnerDiagnostics(context, f.request, []);
   assert.equal(result.ok, false);
-  assert.equal(result.diagnostics.length, 2);
+  assert.equal(result.diagnostics?.length, 2);
   assert.equal(result.annotations[0].jobId, 1);
   assert.equal(result.annotations[0].jobName, 'Build');
   assert.equal(result.annotations[0].checkId, 1001);
@@ -288,7 +304,7 @@ test('warning/failure annotations have stable exact keys and full job/check/sour
   assert.equal(result.unexpected.length, 2);
   assert.equal(result.notices.length, 1);
   assert.equal(result.notices[0].level, 'notice');
-  const accepted = { diagnostic: result.diagnostics[0], owner: 'CI maintainers', issue: 'https://github.com/albertocavalcante/gvy/issues/1', reason: 'Upstream limitation.', nextAction: 'Upgrade fixed action.', acceptance: 'Warning disappears.', expires: '2099-01-01' };
+  const accepted = { diagnostic: result.diagnostics![0], owner: 'CI maintainers', issue: 'https://github.com/albertocavalcante/gvy/issues/1', reason: 'Upstream limitation.', nextAction: 'Upgrade fixed action.', acceptance: 'Warning disappears.', expires: '2099-01-01' };
   const tracked = await observeRunnerDiagnostics(context, f.request, [accepted]);
   assert.equal(tracked.accepted.length, 1);
   assert.equal(tracked.ok, false);
@@ -296,7 +312,7 @@ test('warning/failure annotations have stable exact keys and full job/check/sour
 });
 
 test('paginates jobs and annotations and fails declared-count truncation, duplicate jobs and stale identity', async () => {
-  const jobs = Array.from({ length: 101 }, (_, i) => job(i + 1));
+  const jobs = Array.from({ length: 101 }, (_, i) => job(i + 1)) as unknown as Record<string, unknown>[];
   const f = fixture(jobs);
   f.responses.set(`${jobsPath}?per_page=100&page=1`, { total_count: 101, jobs: jobs.slice(0, 100) });
   f.responses.set(`${jobsPath}?per_page=100&page=2`, { total_count: 101, jobs: jobs.slice(100) });
@@ -316,7 +332,7 @@ test('paginates jobs and annotations and fails declared-count truncation, duplic
     const invalid = fixture([{ ...job(1), ...patch }]);
     assert.equal((await observeRunnerDiagnostics(context, invalid.request, [])).ok, false);
   }
-  const duplicate = fixture([job(1), job(1)]);
+  const duplicate = fixture([job(1), job(1)] as unknown as Record<string, unknown>[]);
   assert.equal((await observeRunnerDiagnostics(context, duplicate.request, [])).ok, false);
 });
 
@@ -337,13 +353,13 @@ test('rejects foreign check URLs without calling them, API/schema failures and s
   assert.equal(stale.calls.length, 1);
   let reads = 0;
   const changed = fixture();
-  const changedRequest = endpoint => endpoint === runPath && ++reads === 2 ? { ...run, run_attempt: 3 } : changed.request(endpoint);
+  const changedRequest: RunnerRequest = async (endpoint, timeoutMs) => endpoint === runPath && ++reads === 2 ? { ...run, run_attempt: 3 } : changed.request(endpoint, timeoutMs);
   assert.equal((await observeRunnerDiagnostics(context, changedRequest, [])).ok, false);
   assert.equal((await observeRunnerDiagnostics(context, async () => { throw new Error('API unavailable'); }, [])).ok, false);
 });
 
 test('bounds page/request counts and validates annotation/check schema and exact exception policy', async () => {
-  const f = fixture([job(1)]);
+  const f = fixture([job(1) as unknown as Record<string, unknown>]);
   for (const invalid of [{ ...annotation, annotation_level: 'unknown' }, { ...annotation, message: null }, { ...annotation, start_line: 0 }]) {
     f.responses.set(`${base}/check-runs/1001`, check(1, 1));
     f.responses.set(`${base}/check-runs/1001/annotations?per_page=100&page=1`, [invalid]);
@@ -351,8 +367,8 @@ test('bounds page/request counts and validates annotation/check schema and exact
   }
   f.responses.set(`${base}/check-runs/1001`, { ...check(1), head_sha: testedSha });
   assert.equal((await observeRunnerDiagnostics(context, f.request, [])).ok, false);
-  const endless = fixture(Array.from({ length: 100 }, (_, i) => job(i + 1)));
-  const repeating = async endpoint => endpoint.startsWith(jobsPath) ? { total_count: 1000000, jobs: Array.from({ length: 100 }, (_, i) => job(i + 1)) } : endless.request(endpoint);
+  const endless = fixture(Array.from({ length: 100 }, (_, i) => job(i + 1)) as unknown as Record<string, unknown>[]);
+  const repeating: RunnerRequest = async (endpoint, timeoutMs) => endpoint.startsWith(jobsPath) ? { total_count: 1000000, jobs: Array.from({ length: 100 }, (_, i) => job(i + 1)) } : endless.request(endpoint, timeoutMs);
   assert.equal((await observeRunnerDiagnostics(context, repeating, [])).ok, false);
 });
 
@@ -375,16 +391,17 @@ if (!(endpoint in data)) process.exit(2); console.log(JSON.stringify(data[endpoi
   const event = join(dir, 'event.json');
   writeFileSync(event, JSON.stringify({ pull_request: { head: { sha: sourceSha } } }));
   const report = join(dir, 'report');
-  const env = { ...process.env, PATH: dir, GH_TOKEN: 'test-no-network', GITHUB_REPOSITORY: context.repository,
+  const callsPath = join(dir, 'calls.jsonl');
+  const env: NodeJS.ProcessEnv = { ...process.env, PATH: dir, GH_TOKEN: 'test-no-network', GITHUB_REPOSITORY: context.repository,
     GITHUB_RUN_ID: '123', GITHUB_RUN_ATTEMPT: '2', GITHUB_SHA: testedSha, GITHUB_EVENT_PATH: event,
-    FAKE_DATA: data, FAKE_CALLS: join(dir, 'calls.jsonl') };
+    FAKE_DATA: data, FAKE_CALLS: callsPath };
   delete env.GITHUB_STEP_SUMMARY;
-  const script = resolve('tools/ci/check-runner-diagnostics.mjs');
-  const execute = extra => spawnSync(process.execPath, [script, '--report', report], { encoding: 'utf8', env: { ...env, ...extra } });
+  const script = resolve('tools/ci/check-runner-diagnostics.mts');
+  const execute = (extra: NodeJS.ProcessEnv) => spawnSync(process.execPath, [script, '--report', report], { encoding: 'utf8', env: { ...env, ...extra } });
   const success = execute({});
   assert.equal(success.status, 0);
   assert.match(success.stdout, /0 new warning\/failure annotations; 1 retained notices \(informational\)/);
-  const result = JSON.parse(readFileSync(join(report, 'diagnostics.json'), 'utf8'));
+  const result = JSON.parse(readFileSync(join(report, 'diagnostics.json'), 'utf8')) as RunnerDiagnosticsReport;
   assert.equal(result.ok, true);
   assert.equal(result.attemptStartedAt, attemptStartedAt);
   assert.equal(result.jobs[0].startedAt, jobStartedAt);
@@ -398,7 +415,7 @@ if (!(endpoint in data)) process.exit(2); console.log(JSON.stringify(data[endpoi
   assert.ok(summary.includes('"runId":"123","runAttempt":2'));
   assert.ok(!summary.includes('<script>') && !summary.includes('unneeded-private-details'));
   assert.ok(!JSON.stringify(result).includes('unneeded-private-details'));
-  const calls = readFileSync(env.FAKE_CALLS, 'utf8').trim().split('\n').map(line => JSON.parse(line));
+  const calls = readFileSync(callsPath, 'utf8').trim().split('\n').map(line => JSON.parse(line) as string[]);
   for (const args of calls) {
     const hostnameIndex = args.indexOf('--hostname');
     const methodIndex = args.indexOf('--method');
@@ -406,16 +423,16 @@ if (!(endpoint in data)) process.exit(2); console.log(JSON.stringify(data[endpoi
     assert.notEqual(methodIndex, -1);
     assert.equal(args[hostnameIndex + 1], 'github.com');
     assert.equal(args[methodIndex + 1], 'GET');
-    assert.match(args.at(-1), /^\/repos\/albertocavalcante\/gvy\/(?:actions|check-runs)\//);
+    assert.match(args.at(-1) ?? '', /^\/repos\/albertocavalcante\/gvy\/(?:actions|check-runs)\//);
   }
   const summaryFile = join(dir, 'github-step-summary.md');
   const publish = () => execute({ GITHUB_STEP_SUMMARY: summaryFile });
-  const captured = () => JSON.parse(readFileSync(join(report, 'diagnostics.json'), 'utf8'));
-  const readSummary = () => readFileSync(join(report, 'summary.md'), 'utf8');
-  const graph = { schemaVersion: 1, ok: true, errors: [], jobs: { license: { result: 'success' } } };
+  const captured = (): RunnerDiagnosticsReport => JSON.parse(readFileSync(join(report, 'diagnostics.json'), 'utf8')) as RunnerDiagnosticsReport;
+  const readSummary = (): string => readFileSync(join(report, 'summary.md'), 'utf8');
+  const graph: ReadinessGraphReport = { schemaVersion: 1, ok: true, errors: [], jobs: { license: { result: 'success' } } };
   const summaryLimit = 512 * 1024;
-  const budgetFixture = fixture([job(1, 'check-paths'), job(2, 'License compliance')]);
-  const setNotices = values => {
+  const budgetFixture = fixture([job(1, 'check-paths'), job(2, 'License compliance')] as unknown as Record<string, unknown>[]);
+  const setNotices = (values: unknown[]) => {
     budgetFixture.responses.set(`${base}/check-runs/1001`, check(1, values.length));
     budgetFixture.responses.set(`${base}/check-runs/1001/annotations?per_page=100&page=1`, values);
     writeFileSync(data, JSON.stringify(Object.fromEntries(budgetFixture.responses)));
@@ -430,8 +447,8 @@ if (!(endpoint in data)) process.exit(2); console.log(JSON.stringify(data[endpoi
   assert.ok(renderedFailure.noticeBytes < 256 * 1024);
   assert.deepEqual(renderedFailure.notices.map(value => value.message), amplified.map(value => value.message));
   assert.deepEqual(renderedFailure.errors, ['Rendered diagnostic summary exceeds 512 KiB observer limit']);
-  assert.equal(combineReadiness(graph, renderedFailure, context).ok, false);
-  assert.equal(combineReadiness(graph, { ...renderedFailure, ok: true }, context).ok, true);
+  assert.equal(combineReadiness(graph, renderedFailure, readinessContext).ok, false);
+  assert.equal(combineReadiness(graph, { ...renderedFailure, ok: true }, readinessContext).ok, true);
   assert.ok(Buffer.byteLength(readSummary()) < summaryLimit);
   assert.match(readSummary(), /\*\*FAIL\*\*.*rendered summary/i);
   assert.match(readSummary(), /diagnostics\.json/);
@@ -443,7 +460,7 @@ if (!(endpoint in data)) process.exit(2); console.log(JSON.stringify(data[endpoi
   writeFileSync(summaryFile, '');
   assert.equal(publish().status, 1);
   assert.equal(captured().notices[0].message, notice.message);
-  assert.ok(captured().diagnostics[0].includes(largeWarning.message));
+  assert.ok(captured().diagnostics?.[0].includes(largeWarning.message));
   assert.deepEqual(captured().errors, ['Rendered diagnostic summary exceeds 512 KiB observer limit']);
   assert.ok(Buffer.byteLength(readSummary()) < summaryLimit);
   assert.equal(readFileSync(summaryFile, 'utf8'), readSummary());
@@ -486,10 +503,10 @@ if (!(endpoint in data)) process.exit(2); console.log(JSON.stringify(data[endpoi
   const failed = execute({ FAKE_FAIL: '1' });
   assert.equal(failed.status, 1);
   assert.ok(!failed.stdout.includes('secret-token-value') && !failed.stderr.includes('secret-token-value'));
-  assert.equal(JSON.parse(readFileSync(join(report, 'diagnostics.json'), 'utf8')).observationComplete, false);
-  assert.deepEqual(JSON.parse(readFileSync(join(report, 'diagnostics.json'), 'utf8')).notices, []);
+  assert.equal(captured().observationComplete, false);
+  assert.deepEqual(captured().notices, []);
   assert.equal(execute({ GH_TOKEN: '' }).status, 1);
-  const failedContext = JSON.parse(readFileSync(join(report, 'diagnostics.json'), 'utf8'));
+  const failedContext = captured();
   assert.deepEqual(failedContext.notices, []);
   assert.equal(failedContext.noticeBytes, 2);
   assert.equal(failedContext.noticeLimitBytes, 256 * 1024);
@@ -499,12 +516,12 @@ if (!(endpoint in data)) process.exit(2); console.log(JSON.stringify(data[endpoi
 });
 
 test('a count mismatch or unsuccessful conclusion cannot become a successful annotation snapshot', async () => {
-  const missing = fixture([job(1)]);
+  const missing = fixture([job(1) as unknown as Record<string, unknown>]);
   missing.responses.set(`${jobsPath}?per_page=100&page=1`, { total_count: 2, jobs: [job(1)] });
   const truncated = await observeRunnerDiagnostics(context, missing.request, []);
   assert.equal(truncated.observationComplete, false);
   assert.match(truncated.errors.join('\n'), /truncat/i);
-  const failed = fixture([job(1, 'Build', 'completed', 'failure')]);
+  const failed = fixture([job(1, 'Build', 'completed', 'failure') as unknown as Record<string, unknown>]);
   const result = await observeRunnerDiagnostics(context, failed.request, []);
   assert.equal(result.observationComplete, true);
   assert.equal(result.ok, false);
@@ -512,7 +529,7 @@ test('a count mismatch or unsuccessful conclusion cannot become a successful ann
 });
 
 test('more than 500 requests returns partial failed evidence without making additional API calls', async () => {
-  const jobs = Array.from({ length: 250 }, (_, i) => job(i + 1));
+  const jobs = Array.from({ length: 250 }, (_, i) => job(i + 1)) as unknown as Record<string, unknown>[];
   const f = fixture(jobs);
   for (let page = 1; page <= 3; page++) f.responses.set(`${jobsPath}?per_page=100&page=${page}`, { total_count: jobs.length, jobs: jobs.slice((page - 1) * 100, page * 100) });
   const result = await observeRunnerDiagnostics(context, f.request, []);
@@ -520,11 +537,11 @@ test('more than 500 requests returns partial failed evidence without making addi
   assert.equal(result.observationComplete, false);
   assert.match(result.errors.join('\n'), /budget/);
   assert.equal(f.calls.length, 500);
-  assert.ok(result.jobs.some(job => !job.annotationsObserved));
+  assert.ok(result.jobs.some(item => !item.annotationsObserved));
 });
 
 test('diagnostic identity includes raw details and never accepts wildcard or expired debt entries', async () => {
-  const f = fixture([job(1)]);
+  const f = fixture([job(1) as unknown as Record<string, unknown>]);
   f.responses.set(`${base}/check-runs/1001`, check(1, 1));
   f.responses.set(`${base}/check-runs/1001/annotations?per_page=100&page=1`, [{ ...annotation, raw_details: 'First detail' }]);
   const result = await observeRunnerDiagnostics(context, f.request, []);
@@ -537,7 +554,7 @@ test('diagnostic identity includes raw details and never accepts wildcard or exp
 });
 
 test('observes multiple completed jobs concurrently while preserving deterministic notice order', async () => {
-  const jobs = Array.from({ length: 8 }, (_, i) => job(i + 1, `Job ${i + 1}`));
+  const jobs = Array.from({ length: 8 }, (_, i) => job(i + 1, `Job ${i + 1}`)) as unknown as Record<string, unknown>[];
   const f = fixture(jobs);
   for (let i = 0; i < jobs.length; i++) {
     const id = i + 1;
@@ -546,8 +563,8 @@ test('observes multiple completed jobs concurrently while preserving determinist
   }
   let inFlight = 0;
   let maxInFlight = 0;
-  const completionOrder = [];
-  const slowRequest = async endpoint => {
+  const completionOrder: number[] = [];
+  const slowRequest: RunnerRequest = async (endpoint, timeoutMs) => {
     inFlight++;
     maxInFlight = Math.max(maxInFlight, inFlight);
     const match = endpoint.match(/\/check-runs\/(\d+)(\/annotations)?/);
@@ -555,7 +572,7 @@ test('observes multiple completed jobs concurrently while preserving determinist
     const delayMs = jobIndex >= 0 ? Math.max(1, (jobs.length - jobIndex) * 5) : 1;
     await new Promise(resolveDelay => setTimeout(resolveDelay, delayMs));
     try {
-      const response = await f.request(endpoint);
+      const response = await f.request(endpoint, timeoutMs);
       if (match?.[2]) completionOrder.push(jobIndex + 1);
       return response;
     } finally {
@@ -570,16 +587,16 @@ test('observes multiple completed jobs concurrently while preserving determinist
 });
 
 test('reserves request budget for slow earlier jobs so failed reports retain earlier evidence', async () => {
-  const jobs = Array.from({ length: 250 }, (_, i) => job(i + 1, `Job ${i + 1}`));
+  const jobs = Array.from({ length: 250 }, (_, i) => job(i + 1, `Job ${i + 1}`)) as unknown as Record<string, unknown>[];
   const f = fixture(jobs);
   for (let page = 1; page <= 3; page++) {
     f.responses.set(`${jobsPath}?per_page=100&page=${page}`, { total_count: jobs.length, jobs: jobs.slice((page - 1) * 100, page * 100) });
   }
   f.responses.set(`${base}/check-runs/1001`, check(1, 1));
   f.responses.set(`${base}/check-runs/1001/annotations?per_page=100&page=1`, [{ ...notice, message: 'Slow first job notice' }]);
-  const delayedRequest = async endpoint => {
+  const delayedRequest: RunnerRequest = async (endpoint, timeoutMs) => {
     if (endpoint === `${base}/check-runs/1001`) await new Promise(resolveDelay => setTimeout(resolveDelay, 30));
-    return f.request(endpoint);
+    return f.request(endpoint, timeoutMs);
   };
   const result = await observeRunnerDiagnostics(context, delayedRequest, []);
   assert.equal(result.ok, false);
@@ -591,7 +608,7 @@ test('reserves request budget for slow earlier jobs so failed reports retain ear
 });
 
 test('stops dispatching new jobs as soon as an earlier job exceeds the retained notice-byte budget', async () => {
-  const jobs = Array.from({ length: 16 }, (_, i) => job(i + 1, `Job ${i + 1}`));
+  const jobs = Array.from({ length: 16 }, (_, i) => job(i + 1, `Job ${i + 1}`)) as unknown as Record<string, unknown>[];
   const f = fixture(jobs);
   const bigNotice = { ...notice, message: 'x'.repeat(60 * 1024) };
   for (let i = 0; i < jobs.length; i++) {
@@ -614,7 +631,7 @@ test('acknowledged scenario removal gate emits an informational notice so Valida
   assert.match(step, /echo "::notice title=Scenario removal gate::scenarios removed or disabled, acknowledged by scorecard-ack"/);
   assert.doesNotMatch(step, /::warning/);
 
-  const f = fixture([job(1, 'Smoke Test (ubuntu-24.04)')]);
+  const f = fixture([job(1, 'Smoke Test (ubuntu-24.04)') as unknown as Record<string, unknown>]);
   f.responses.set(`${base}/check-runs/1001`, check(1, 1));
   f.responses.set(`${base}/check-runs/1001/annotations?per_page=100&page=1`, [{
     annotation_level: 'notice',

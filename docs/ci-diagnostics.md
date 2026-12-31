@@ -195,7 +195,7 @@ The private invocation directories share the public directories' UUID basenames.
 placing the resulting reports in the public directory:
 
 ```bash
-node tools/ci/bazel-diagnostics.mjs --baseline tools/ci/bazel-diagnostics.json \
+node tools/ci/bazel-diagnostics.mts --baseline tools/ci/bazel-diagnostics.json \
   --report "$GVY_EVIDENCE_ROOT/diagnostics-private" "$GVY_EVIDENCE_ROOT/private/"*/console.log
 ```
 
@@ -208,7 +208,7 @@ plugin identities described below, so they match the main ledger; JetBrains-only
 two builds' Kotlin versions diverge, belong in its own file. The producer still requires successful commands, both IDE
 fixture reports, the plugin ZIP and verifier reports.
 
-Required lint, unit, E2E and packaging invocations use `tools/ci/run-gradle.mjs`. It captures both streams, forces plain
+Required lint, unit, E2E and packaging invocations use `tools/ci/run-gradle.mts`. It captures both streams, forces plain
 console output and all warnings, and retains deprecation origin traces. A successful process with a new diagnostic fails
 the step. Missing, empty, truncated or contradictory completion evidence and capture failures also fail. Each invocation
 retains the original exit status, raw log/hash, exact diagnostics, owned exceptions and source/run context in a unique

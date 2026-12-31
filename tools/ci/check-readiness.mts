@@ -5,8 +5,49 @@ import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const record = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
-function timestampKey(value) {
+const APPLICABILITY_FIELDS = [
+  'run_main_ci',
+  'run_maven_ci',
+  'run_launcher_ci',
+  'run_server_e2e_ci',
+  'run_bazel_ci',
+  'run_zed_ci',
+  'run_jetbrains_ci',
+] as const;
+
+export type ApplicabilityField = (typeof APPLICABILITY_FIELDS)[number];
+
+export interface NeedsJob {
+  result?: unknown;
+  outputs?: Record<string, unknown>;
+}
+
+export interface ReadinessGraphReport {
+  schemaVersion: 1;
+  ok: boolean;
+  applicability?: Partial<Record<ApplicabilityField, unknown>>;
+  jobs?: Record<string, NeedsJob | undefined>;
+  errors: string[];
+}
+
+export interface ReadinessContext {
+  headSha?: string;
+  testedSha?: string;
+  runId?: string;
+  runAttempt?: string;
+}
+
+export interface CombinedReadinessReport extends ReadinessGraphReport {
+  graphOk: boolean;
+  context: ReadinessContext;
+  runnerDiagnostics: unknown;
+}
+
+const errorMessage = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+const record = (value: unknown): value is Record<string, unknown> =>
+  value !== null && typeof value === 'object' && !Array.isArray(value);
+
+function timestampKey(value: unknown): string | null {
   if (typeof value !== 'string') return null;
   const parts = value.match(/^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d{1,9}))?Z$/);
   const parsed = new Date(value);
@@ -16,13 +57,13 @@ function timestampKey(value) {
 }
 
 /** Evaluate the current workflow's needs graph, never an earlier run's status. */
-export function evaluateReadiness(needs) {
-  const errors = [];
-  const jobs = record(needs) ? needs : {};
+export function evaluateReadiness(needs: unknown): ReadinessGraphReport {
+  const errors: string[] = [];
+  const jobs: Record<string, NeedsJob | undefined> = record(needs) ? (needs as Record<string, NeedsJob | undefined>) : {};
   const paths = jobs['check-paths'];
   if (paths?.result !== 'success') errors.push('Applicability check did not succeed.');
-  const applicability = {};
-  for (const field of ['run_main_ci', 'run_maven_ci', 'run_launcher_ci', 'run_server_e2e_ci', 'run_bazel_ci', 'run_zed_ci', 'run_jetbrains_ci']) {
+  const applicability: Partial<Record<ApplicabilityField, unknown>> = {};
+  for (const field of APPLICABILITY_FIELDS) {
     const value = paths?.outputs?.[field];
     if (value !== 'true' && value !== 'false') errors.push(`Missing or invalid applicability: ${field}.`);
     applicability[field] = value;
@@ -30,7 +71,7 @@ export function evaluateReadiness(needs) {
   if (paths?.outputs?.provisioning_triggered === 'true') {
     errors.push('Runner provisioning is pending; rerun this revision after the runner is available.');
   }
-  const requirements = {
+  const requirements: Record<string, unknown> = {
     license: 'true',
     lint: applicability.run_main_ci,
     build: applicability.run_main_ci,
@@ -46,26 +87,40 @@ export function evaluateReadiness(needs) {
   for (const [name, applies] of Object.entries(requirements)) {
     const expected = applies === 'false' ? 'skipped' : 'success';
     const actual = jobs[name]?.result;
-    if (actual !== expected) errors.push(`${name}: expected ${expected}, received ${actual ?? 'missing'}.`);
+    if (actual !== expected) errors.push(`${name}: expected ${expected}, received ${String(actual ?? 'missing')}.`);
   }
   return { schemaVersion: 1, ok: errors.length === 0, applicability, jobs, errors };
 }
 
-export function combineReadiness(graph, runner, context) {
-  const report = { ...graph, errors: [...graph.errors], graphOk: graph.ok, context, runnerDiagnostics: runner ?? null };
-  if (runner?.schemaVersion !== 1 || runner?.ok !== true || runner?.observationComplete !== true) {
+export function combineReadiness(
+  graph: ReadinessGraphReport,
+  runner: unknown,
+  context: ReadinessContext,
+): CombinedReadinessReport {
+  const report: CombinedReadinessReport = {
+    ...graph,
+    errors: [...graph.errors],
+    graphOk: graph.ok,
+    context,
+    runnerDiagnostics: runner ?? null,
+  };
+  const runnerRecord = record(runner) ? runner : null;
+  if (runnerRecord?.schemaVersion !== 1 || runnerRecord?.ok !== true || runnerRecord?.observationComplete !== true) {
     report.errors.push('Actions diagnostic observation failed or is missing/incomplete.');
   }
-  for (const field of ['headSha', 'testedSha', 'runId', 'runAttempt']) {
-    if (!context[field] || String(runner?.context?.[field]) !== String(context[field])) report.errors.push(`Actions diagnostic ${field} does not match this workflow.`);
+  const runnerContext = record(runnerRecord?.context) ? runnerRecord.context : null;
+  for (const field of ['headSha', 'testedSha', 'runId', 'runAttempt'] as const) {
+    if (!context[field] || String(runnerContext?.[field]) !== String(context[field])) {
+      report.errors.push(`Actions diagnostic ${field} does not match this workflow.`);
+    }
   }
   // Selective reruns relabel reused successes with new attempt IDs but can drop
   // their annotations. A fresh execution of this ancestor reruns its dependents.
-  const jobs = Array.isArray(runner?.jobs) ? runner.jobs.filter(record) : [];
+  const jobs = Array.isArray(runnerRecord?.jobs) ? runnerRecord.jobs.filter(record) : [];
   const anchors = jobs.filter(job => job.name === 'check-paths');
   const anchor = anchors[0];
-  const attemptStart = timestampKey(runner?.attemptStartedAt);
-  const freshObserved = job => {
+  const attemptStart = timestampKey(runnerRecord?.attemptStartedAt);
+  const freshObserved = (job: Record<string, unknown>): boolean => {
     const executionStart = timestampKey(job.startedAt);
     return job.annotationsObserved === true && job.headSha === context.headSha &&
       attemptStart !== null && executionStart !== null && executionStart >= attemptStart;
@@ -94,30 +149,35 @@ export function combineReadiness(graph, runner, context) {
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  let report;
+  let report: ReadinessGraphReport;
   try {
     report = evaluateReadiness(JSON.parse(process.env.NEEDS_JSON ?? 'null'));
   } catch (error) {
-    report = { schemaVersion: 1, ok: false, errors: [`Invalid needs JSON: ${error.message}`] };
+    report = { schemaVersion: 1, ok: false, errors: [`Invalid needs JSON: ${errorMessage(error)}`] };
   }
-  const context = {
+  const context: ReadinessContext = {
     headSha: process.env.SOURCE_HEAD_SHA,
     testedSha: process.env.GITHUB_SHA,
     runId: process.env.GITHUB_RUN_ID,
     runAttempt: process.env.GITHUB_RUN_ATTEMPT,
   };
-  let runner;
-  try { runner = JSON.parse(readFileSync(process.argv[3], 'utf8')); }
-  catch (error) { report.errors.push(`Cannot read Actions diagnostic receipt: ${error.message}`); }
-  report = combineReadiness(report, runner, context);
+  let runner: unknown;
+  const runnerPath = process.argv[3];
+  try {
+    if (!runnerPath) throw new Error('Missing Actions diagnostic receipt path');
+    runner = JSON.parse(readFileSync(runnerPath, 'utf8'));
+  } catch (error) {
+    report.errors.push(`Cannot read Actions diagnostic receipt: ${errorMessage(error)}`);
+  }
+  const combined = combineReadiness(report, runner, context);
   const output = process.argv[2];
-  if (!output) throw new Error('Usage: NEEDS_JSON=... node check-readiness.mjs REPORT.json RUNNER_REPORT.json');
+  if (!output) throw new Error('Usage: NEEDS_JSON=... node check-readiness.mts REPORT.json RUNNER_REPORT.json');
   mkdirSync(dirname(output), { recursive: true });
-  writeFileSync(output, `${JSON.stringify(report, null, 2)}\n`);
-  const summary = `## Required CI readiness: ${report.ok ? 'passed' : 'failed'}\n\n${
-    report.errors.length ? report.errors.map((error) => `- ${error}`).join('\n') : 'All applicable producers succeeded; excluded producers were explicitly skipped; completed-job Actions diagnostics were accounted for.'
+  writeFileSync(output, `${JSON.stringify(combined, null, 2)}\n`);
+  const summary = `## Required CI readiness: ${combined.ok ? 'passed' : 'failed'}\n\n${
+    combined.errors.length ? combined.errors.map((error) => `- ${error}`).join('\n') : 'All applicable producers succeeded; excluded producers were explicitly skipped; completed-job Actions diagnostics were accounted for.'
   }\n`;
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary);
   console.log(summary);
-  process.exitCode = report.ok ? 0 : 1;
+  process.exitCode = combined.ok ? 0 : 1;
 }

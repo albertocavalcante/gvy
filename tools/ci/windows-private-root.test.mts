@@ -21,10 +21,15 @@ import {
   inspectWindowsPrivateRoot,
   inspectWindowsPrivateChild,
   verifyWindowsPrivateRoot,
-} from "./windows-private-root.mjs";
+} from "./windows-private-root.mts";
+import type {
+  WindowsPrivateChildType,
+  WindowsPrivateRootIdentity,
+} from "./windows-private-root.mts";
 
 const options = { helperPath: process.env.GVY_PRIVATE_ROOT_HELPER };
-const denied = (error) =>
+const denied = (error: unknown): boolean =>
+  error instanceof Error &&
   error.message === "Cannot establish a private Windows provisioning root" &&
   error.cause === undefined;
 
@@ -43,9 +48,9 @@ test("invalid private paths fail without exposing input", () => {
 });
 
 if (process.platform === "win32") {
-  let root;
-  let failedHelper;
-  let waitingHelper;
+  let root = "";
+  let failedHelper = "";
+  let waitingHelper = "";
   before(() => {
     root = mkdtempSync(join(tmpdir(), "gvy-private-root-controls-"));
     const source = join(root, "fault.c");
@@ -55,12 +60,14 @@ if (process.platform === "win32") {
     );
     failedHelper = join(root, "failure.exe");
     waitingHelper = join(root, "waiting.exe");
-    for (const [executable, extra] of [
+    const cc = process.env.GVY_TEST_CC ?? "gcc";
+    const builds: readonly [string, readonly string[]][] = [
       [failedHelper, []],
       [waitingHelper, ["-DWAIT"]],
-    ]) {
+    ];
+    for (const [executable, extra] of builds) {
       const result = spawnSync(
-        process.env.GVY_TEST_CC,
+        cc,
         [
           "-std=c11",
           "-static",
@@ -79,17 +86,19 @@ if (process.platform === "win32") {
     }
   });
   after(() => rmSync(root, { recursive: true, force: true }));
-  const invoke = (mode, path) =>
-    spawnSync(options.helperPath, [mode], {
+  const invoke = (mode: string, path: string) => {
+    assert.ok(options.helperPath, "GVY_PRIVATE_ROOT_HELPER must be set");
+    return spawnSync(options.helperPath, [mode], {
       input: Buffer.from(path),
       encoding: "utf8",
       timeout: 10000,
     });
-  const ps = (source, env) => {
+  };
+  const ps = (source: string, env: Record<string, string>): string => {
     const file = join(root, "change-acl.ps1");
     writeFileSync(file, `$ErrorActionPreference='Stop'\n${source}\n`);
     const result = spawnSync(
-      process.env.GVY_TEST_PWSH,
+      process.env.GVY_TEST_PWSH ?? "pwsh.exe",
       ["-NoLogo", "-NoProfile", "-NonInteractive", "-File", file],
       { env: { ...process.env, ...env }, encoding: "utf8", timeout: 10000 },
     );
@@ -155,7 +164,15 @@ if (process.platform === "win32") {
   test("ordinary inherited directories and junctions cannot be verified as private roots", () => {
     const path = join(root, "ordinary");
     mkdirSync(path);
-    assert.throws(() => verifyWindowsPrivateRoot(path, {}, options), denied);
+    assert.throws(
+      () =>
+        verifyWindowsPrivateRoot(
+          path,
+          {} as unknown as WindowsPrivateRootIdentity,
+          options,
+        ),
+      denied,
+    );
     const defaultDirectory = invoke("verify", path);
     assert.notEqual(defaultDirectory.status, 0);
     assert.equal(defaultDirectory.stdout, "");
@@ -176,16 +193,17 @@ if (process.platform === "win32") {
   });
 
   test("broadened, unprotected and foreign-owner ACLs are rejected", () => {
-    for (const mode of ["broaden", "inherit", "owner"]) {
+    const scripts = {
+      broaden: `$sid=[System.Security.Principal.SecurityIdentifier]::new('S-1-1-0'); $rule=[System.Security.AccessControl.FileSystemAccessRule]::new($sid,'ReadAndExecute','ContainerInherit,ObjectInherit','None','Allow'); $acl.AddAccessRule($rule)`,
+      inherit: `$acl.SetAccessRuleProtection($false,$true)`,
+      owner: `$acl.SetOwner([System.Security.Principal.SecurityIdentifier]::new('S-1-5-32-544'))`,
+    } as const;
+    for (const mode of ["broaden", "inherit", "owner"] as const) {
       const path = join(root, mode);
       const identity = createWindowsPrivateRoot(path, options);
       const source =
         `$acl=Get-Acl -LiteralPath $env:TEST_PATH\n` +
-        {
-          broaden: `$sid=[System.Security.Principal.SecurityIdentifier]::new('S-1-1-0'); $rule=[System.Security.AccessControl.FileSystemAccessRule]::new($sid,'ReadAndExecute','ContainerInherit,ObjectInherit','None','Allow'); $acl.AddAccessRule($rule)`,
-          inherit: `$acl.SetAccessRuleProtection($false,$true)`,
-          owner: `$acl.SetOwner([System.Security.Principal.SecurityIdentifier]::new('S-1-5-32-544'))`,
-        }[mode] +
+        scripts[mode] +
         `\nSet-Acl -LiteralPath $env:TEST_PATH -AclObject $acl`;
       ps(source, { TEST_PATH: path });
       assert.throws(
@@ -248,6 +266,7 @@ if (process.platform === "win32") {
     assert.equal(result.stdout, "");
     assert.doesNotMatch(result.stderr, /PRIVATE/);
   });
+
   test("ordinary inherited child directories and files preserve SID-only access and full identity", () => {
     const path = join(root, "children");
     const rootIdentity = createWindowsPrivateRoot(path, options);
@@ -255,13 +274,14 @@ if (process.platform === "win32") {
     mkdirSync(directory);
     const file = join(directory, "compiler.bat");
     writeFileSync(file, "compiler fixture");
-    const inspectChild = (path, type) =>
-      inspectWindowsPrivateChild(path, { ...options, type, rootIdentity });
-    for (const [childPath, type] of [
+    const inspectChild = (childPath: string, type: WindowsPrivateChildType) =>
+      inspectWindowsPrivateChild(childPath, { ...options, type, rootIdentity });
+    const checks: readonly [string, WindowsPrivateChildType][] = [
       [directory, "directory"],
       [file, "file"],
       [path, "directory"],
-    ]) {
+    ];
+    for (const [childPath, type] of checks) {
       const value = inspectChild(childPath, type);
       assert.equal(Object.isFrozen(value), true);
       assert.equal(value.type, type);
@@ -287,16 +307,16 @@ if (process.platform === "win32") {
   test("child inspection rejects foreign/group/Everyone ACLs and reduced access", () => {
     const path = join(root, "child-acl");
     const rootIdentity = createWindowsPrivateRoot(path, options);
-    for (const type of ["directory", "file"])
-      for (const mode of ["everyone", "group", "foreign", "reduced"]) {
+    const principals = {
+      everyone: "S-1-1-0",
+      group: "S-1-5-32-544",
+      foreign: "S-1-5-21-0-0-0-998",
+    } as const;
+    for (const type of ["directory", "file"] as const)
+      for (const mode of ["everyone", "group", "foreign", "reduced"] as const) {
         const child = join(path, type + "-" + mode);
         if (type === "directory") mkdirSync(child);
         else writeFileSync(child, "fixture");
-        const principal = {
-          everyone: "S-1-1-0",
-          group: "S-1-5-32-544",
-          foreign: "S-1-5-21-0-0-0-998",
-        }[mode];
         if (mode === "reduced") {
           ps(
             "$sid=[System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value; $acl=Get-Acl -LiteralPath $env:TEST_PATH; $flags=if($env:TEST_TYPE -eq 'directory'){'OICI'}else{''}; $acl.SetSecurityDescriptorSddlForm('O:'+$sid+'D:P(A;'+$flags+';FR;;;'+$sid+')'); Set-Acl -LiteralPath $env:TEST_PATH -AclObject $acl",
@@ -305,7 +325,7 @@ if (process.platform === "win32") {
         } else {
           ps(
             "$acl=Get-Acl -LiteralPath $env:TEST_PATH; $sid=[System.Security.Principal.SecurityIdentifier]::new($env:TEST_SID); $flags=if($env:TEST_TYPE -eq 'directory'){'ContainerInherit,ObjectInherit'}else{'None'}; $rule=[System.Security.AccessControl.FileSystemAccessRule]::new($sid,'ReadAndExecute',$flags,'None','Allow'); $acl.AddAccessRule($rule); Set-Acl -LiteralPath $env:TEST_PATH -AclObject $acl",
-            { TEST_PATH: child, TEST_SID: principal, TEST_TYPE: type },
+            { TEST_PATH: child, TEST_SID: principals[mode], TEST_TYPE: type },
           );
         }
         assert.throws(
@@ -327,8 +347,12 @@ if (process.platform === "win32") {
     mkdirSync(directory);
     const file = join(directory, "compiler.bat");
     writeFileSync(file, "compiler fixture");
-    const inspectChild = (path, type, identity = rootIdentity) =>
-      inspectWindowsPrivateChild(path, {
+    const inspectChild = (
+      childPath: string,
+      type: WindowsPrivateChildType,
+      identity: WindowsPrivateRootIdentity = rootIdentity,
+    ) =>
+      inspectWindowsPrivateChild(childPath, {
         ...options,
         type,
         rootIdentity: identity,
@@ -353,6 +377,10 @@ if (process.platform === "win32") {
         }),
       denied,
     );
-    assert.throws(() => inspectChild(directory, "unknown"), denied);
+    assert.throws(
+      () =>
+        inspectChild(directory, "unknown" as unknown as WindowsPrivateChildType),
+      denied,
+    );
   });
 }
