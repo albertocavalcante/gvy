@@ -39,10 +39,89 @@ export function collectDiagnostics(log) {
   return [...diagnostics].sort();
 }
 
+const LEDGER_V2_KEYS = new Set(['schemaVersion', 'groups']);
+const GROUP_V2_KEYS = new Set([
+  'id', 'owner', 'issue', 'expires', 'reason', 'nextAction', 'acceptance', 'diagnostics', 'requiresProof',
+]);
+const DIAGNOSTIC_ITEM_KEYS = new Set(['diagnostic', 'requiresProof']);
+
+function normalizeTextField(value, field) {
+  if (typeof value === 'string') return value;
+  if (Array.isArray(value) && value.length > 0 && value.every(line => typeof line === 'string' && line.trim())) {
+    return value.join(' ');
+  }
+  throw new Error(`Exception requires ${field}`);
+}
+
+function isPlainObject(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+/**
+ * Expands either a v1 flat exception array or a v2 grouped diagnostic ledger
+ * ({ schemaVersion: 2, groups: [...] }) into flat exact-diagnostic entries.
+ */
+export function expandDiagnosticExceptions(raw) {
+  if (Array.isArray(raw)) return raw;
+  if (!isPlainObject(raw)) throw new Error('Exceptions must be an array or schemaVersion 2 ledger');
+  for (const key of Object.keys(raw)) {
+    if (!LEDGER_V2_KEYS.has(key)) throw new Error(`Unknown diagnostic ledger key: ${key}`);
+  }
+  if (raw.schemaVersion !== 2) throw new Error(`Unsupported diagnostic ledger schemaVersion: ${raw.schemaVersion}`);
+  if (!Array.isArray(raw.groups)) throw new Error('Diagnostic ledger groups must be an array');
+  const groupIds = new Set();
+  const expanded = [];
+  for (const group of raw.groups) {
+    if (!isPlainObject(group)) throw new Error('Diagnostic ledger group must be an object');
+    for (const key of Object.keys(group)) {
+      if (!GROUP_V2_KEYS.has(key)) throw new Error(`Unknown diagnostic group key: ${key}`);
+    }
+    if (typeof group.id !== 'string' || !/^[a-z0-9][a-z0-9-]*$/.test(group.id)) {
+      throw new Error('Diagnostic group requires a kebab-case id');
+    }
+    if (groupIds.has(group.id)) throw new Error(`Duplicate diagnostic group id: ${group.id}`);
+    groupIds.add(group.id);
+    if (!Array.isArray(group.diagnostics) || group.diagnostics.length === 0) {
+      throw new Error(`Diagnostic group ${group.id} requires a nonempty diagnostics array`);
+    }
+    const reason = normalizeTextField(group.reason, 'reason');
+    const nextAction = normalizeTextField(group.nextAction, 'nextAction');
+    const acceptance = normalizeTextField(group.acceptance, 'acceptance');
+    for (const item of group.diagnostics) {
+      let diagnostic;
+      let itemRequiresProof;
+      if (typeof item === 'string') {
+        diagnostic = item;
+      } else if (isPlainObject(item)) {
+        for (const key of Object.keys(item)) {
+          if (!DIAGNOSTIC_ITEM_KEYS.has(key)) throw new Error(`Unknown diagnostic item key: ${key}`);
+        }
+        diagnostic = item.diagnostic;
+        itemRequiresProof = item.requiresProof;
+      } else {
+        throw new Error(`Diagnostic group ${group.id} contains an invalid diagnostic item`);
+      }
+      const entry = {
+        diagnostic,
+        owner: group.owner,
+        issue: group.issue,
+        reason,
+        nextAction,
+        acceptance,
+        expires: group.expires,
+      };
+      const requiresProof = itemRequiresProof ?? group.requiresProof;
+      if (requiresProof !== undefined) entry.requiresProof = requiresProof;
+      expanded.push(entry);
+    }
+  }
+  return expanded;
+}
+
 export function evaluate(diagnostics, exceptions, now = new Date()) {
-  if (!Array.isArray(exceptions)) throw new Error('Exceptions must be an array');
+  const expanded = expandDiagnosticExceptions(exceptions);
   const known = new Map();
-  for (const entry of exceptions) {
+  for (const entry of expanded) {
     for (const field of ['diagnostic', 'owner', 'issue', 'reason', 'nextAction', 'acceptance', 'expires']) {
       if (typeof entry?.[field] !== 'string' || !entry[field].trim()) {
         throw new Error(`Exception requires ${field}`);
@@ -60,7 +139,7 @@ export function evaluate(diagnostics, exceptions, now = new Date()) {
   }
   const unexpected = diagnostics.filter(value => !known.has(value));
   const accepted = diagnostics.filter(value => known.has(value)).map(value => known.get(value));
-  return { ok: unexpected.length === 0, unexpected, accepted, exceptions };
+  return { ok: unexpected.length === 0, unexpected, accepted, exceptions: expanded };
 }
 
 function main(args) {

@@ -253,8 +253,10 @@ jobs:
           sha256sum -c checksums.txt
           # A publish-only retry reuses the build version but has a new attempt.
           # Leave a failed upload's draft untouched and use a fresh tag.
+          # dependency-maintenance:start release-nightly-channel
           tag="nightly-${NIGHTLY_VERSION}-publish.${GITHUB_RUN_ATTEMPT}"
           gh release create "$tag" gls-nightly.jar gvy-nightly.vsix nightly.json checksums.txt \
             --draft --prerelease --latest=false --target "$GITHUB_SHA" \
             --title "Nightly $NIGHTLY_VERSION" --notes-file release-notes.md
           gh release edit "$tag" --draft=false --prerelease --latest=false
+          # dependency-maintenance:end release-nightly-channel

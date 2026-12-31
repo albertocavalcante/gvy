@@ -9,6 +9,7 @@ import { constants } from 'node:os';
 import { isAbsolute, join, relative, sep } from 'node:path';
 import { finished } from 'node:stream/promises';
 import { isDeepStrictEqual } from 'node:util';
+import { expandDiagnosticExceptions } from './bazel-diagnostics.mjs';
 import { checkGradleDiagnostics, loadNativeDiagnosticPolicy, readWrapperGradleVersion, renderSummary } from './check-gradle-diagnostics.mjs';
 import { prepareNativeProvisioning, verifyNativeProvisioning } from './native-provisioning.mjs';
 import { effectiveGradleJvmArgs, gradleMemoryPlan, gradleMemoryObservationProfile } from './gradle-memory-options.mjs';
@@ -142,11 +143,11 @@ async function main(args) {
   const errors = [];
   try {
     conditional = loadNativeDiagnosticPolicy();
-    exceptions = [...JSON.parse(readFileSync(new URL('./gradle-diagnostics.json', import.meta.url), 'utf8')), ...conditional];
+    exceptions = [...expandDiagnosticExceptions(JSON.parse(readFileSync(new URL('./gradle-diagnostics.json', import.meta.url), 'utf8'))), ...conditional];
     // The standalone JetBrains build's root project is also labelled `:`, so its project-keyed debt must not be
     // accepted for main Gradle producers. Its Kotlin plugin call sites use emitter keys and match the main ledger.
     if (options.producer === 'jetbrains') {
-      exceptions.push(...JSON.parse(readFileSync(new URL('./gradle-jetbrains-diagnostics.json', import.meta.url), 'utf8')));
+      exceptions.push(...expandDiagnosticExceptions(JSON.parse(readFileSync(new URL('./gradle-jetbrains-diagnostics.json', import.meta.url), 'utf8'))));
     }
     context = createContext(invocationId);
     writeFileSync(join(dir, 'context.json'), `${JSON.stringify(context, null, 2)}\n`, { flag: 'wx' });

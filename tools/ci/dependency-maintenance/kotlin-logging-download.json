@@ -1,0 +1,179 @@
+{
+  "id": "kotlin-logging-download",
+  "issue": "https://github.com/albertocavalcante/gvy/issues/1620",
+  "responsibleScope": "gvy Bazel dependency maintainers",
+  "lastVerified": "2026-12-28",
+  "reviewDue": "2027-01-04",
+  "reason": "Historical GMM resolution selected kotlin-logging sources as classes; direct 7.0.14 jar and disabled source fetching preserve classes.",
+  "upstreamStatus": "Matching upstream report/fix status was not established by this audit. Local tracker search and broad GMM tracker #909 do not establish whether the exact classifier defect has been reported; no gvy upstream submission was made. 2026-12-11 recheck: no upstream release or change satisfying the trigger was found (details in verification). 2026-12-20 recheck: kotlin-logging remains 8.0.7; rules_jvm_external 7.3 (2026-12-15) still pins Coursier 2.1.24; Maven resolution without custom download remains untested.",
+  "upstreamTrigger": "Evaluate released resolver/Coursier behavior before treating the old classifier bug as current.",
+  "evidence": [
+    "https://github.com/bazel-contrib/rules_jvm_external/releases/tag/7.2",
+    "https://github.com/bazel-contrib/rules_jvm_external/blob/7.2/private/versions.bzl",
+    "https://github.com/coursier/coursier/releases/tag/v2.1.26",
+    "https://github.com/albertocavalcante/gvy/issues/1029",
+    "https://github.com/albertocavalcante/gvy/issues/1620",
+    "https://github.com/albertocavalcante/gvy/pull/1642",
+    "https://github.com/albertocavalcante/gvy/actions/runs/44238397290",
+    "https://github.com/coursier/coursier/releases/tag/v2.1.27",
+    "https://github.com/albertocavalcante/gvy/actions/runs/45505110673",
+    "https://github.com/bazel-contrib/rules_jvm_external/releases",
+    "https://github.com/bazel-contrib/rules_jvm_external/pull/1646",
+    "https://github.com/coursier/coursier/commits/master",
+    "https://repo1.maven.org/maven2/io/github/oshai/kotlin-logging-jvm/maven-metadata.xml",
+    "https://github.com/albertocavalcante/gvy/actions/runs/48720640925",
+    "https://github.com/bazel-contrib/rules_jvm_external/releases/tag/7.3",
+    "https://github.com/bazel-contrib/rules_jvm_external/blob/7.3/private/versions.bzl",
+    "https://github.com/albertocavalcante/gvy/actions/runs/50581503831",
+    "https://github.com/albertocavalcante/gvy/actions/runs/50577881480"
+  ],
+  "nextAction": "Compare classes and sources classifiers for 7.0.14 with GMM attributes under historical/current stable resolvers.",
+  "removalCriteria": "Resolve correct classes plus optional sources on Linux/macOS; remove custom extension/target override and redundant hash/version; restore source fetching with regression coverage.",
+  "coverPaths": [
+    "gradle/libs.versions.toml"
+  ],
+  "sources": [
+    {
+      "id": "MODULE.bazel:maven.install:maven:sources-disabled",
+      "sha256": "488d9525f682f05fe87b74a285066ad25ebaab42a387fe9ba5e057bf19566ca5"
+    },
+    {
+      "id": "MODULE.bazel:maven.override:io.github.oshai:kotlin-logging-jvm",
+      "sha256": "636cddfbc8737bc52e6077b300474693604102c8ad0faf88a9b9f6e6401ee79a"
+    },
+    {
+      "id": "tools/build_defs/kotlin_logging.bzl:direct-download",
+      "sha256": "de1ef8e16b076c40b7de9bf9ed51b3b4f9b80efc6add59d469a29c02b492dbc3"
+    }
+  ],
+  "history": [
+    {
+      "date": "2026-12-28",
+      "kind": "review",
+      "summary": [
+        "2026-12-28 review (read-only GitHub API, published metadata and upstream source checks; no",
+        "candidate or replacement was executed, no resolution was compared, nothing was built locally,",
+        "and no tracker comment was posted). oshai/kotlin-logging latest release and Maven Central",
+        "kotlin-logging-jvm are 8.0.7; gvy pins 7.0.14. bazel-contrib/rules_jvm_external latest release",
+        "is 7.3 (2026-12-15) and main is 15e5f2df6 (2026-12-16); private/versions.bzl at 7.3 pins",
+        "Coursier v2.1.24. Coursier latest stable is v2.1.27 (2026-11-18). Observed, not run for this",
+        "review: the Bazel build job of main CI run 52268961218 (f3ad4e4e0, 2026-12-28) passed with this",
+        "workaround in place. The classes and sources classifiers were not resolved without the direct",
+        "download. Candidate integration remains pending; removal criteria are not met; the workaround",
+        "stays."
+      ]
+    },
+    {
+      "date": "2026-12-20",
+      "kind": "review",
+      "summary": [
+        "2026-12-20 review (GitHub API / Maven Central metadata and upstream source inspection only; no",
+        "candidate or replacement was executed, and gvy source fingerprints are unchanged): NEW upstream",
+        "release: bazel-contrib/rules_jvm_external released 7.3 on 2026-12-15 (requires Bazel",
+        "7.7.3/8.9.0/9 and Java 11+; introduces lock-file format v4 from #1646; master is 15e5f2df6 on",
+        "2026-12-16). Direct source inspection at tag 7.3 confirms private/versions.bzl still pins",
+        "_COURSIER_CLI_VERSION = \"v2.1.24\" (unchanged since 2025-02-06). Coursier latest stable is still",
+        "v2.1.27 (2026-11-18); master is af1c7dd40 (2026-12-17; recent commits",
+        "#4118/#4131/#4133/#4134/#4135 are cache/connection/speed/build changes, unreleased). Main CI run",
+        "50577881480 and scheduled CI (Bazel) run 50581503831 (both 2026-12-20 on a9356029d) passed with",
+        "this workaround in place. oshai/kotlin-logging latest release is still 8.0.7 (2026-11-10; Maven",
+        "Central kotlin-logging-jvm latest 8.0.7; master 17b14c411 on 2026-12-19 has dependency bumps",
+        "only). No tracker comment on #1620 since 2026-12-11. No stable-resolver candidate without the",
+        "custom download was executed; candidate integration remains pending; removal criteria are not",
+        "met."
+      ]
+    },
+    {
+      "date": "2026-12-11",
+      "kind": "review",
+      "summary": [
+        "2026-12-11 review (GitHub API / Maven Central metadata inspection only; no candidate or",
+        "replacement was executed, and gvy source fingerprints are unchanged): rules_jvm_external still",
+        "has no release after 7.2 (2026-10-12); master fa1aa4d96 (2026-12-10, lock-file format v4, #1646)",
+        "still pins Coursier v2.1.24 (private/versions.bzl last changed 2025-02-06). Coursier latest",
+        "stable is still v2.1.27 (2026-11-18); its master (9d6c3b211, 2026-12-10) has unreleased",
+        "Gradle-metadata commits (#4074 boolean module attribute values, #4079 SameVersion alignment,",
+        "#4087 defaultConfiguration) that are in no release and were not run. No tracker comment since",
+        "2026-11-25. Upstream kotlin-logging latest is 8.0.7 (2026-11-10; Maven Central latest 8.0.7);",
+        "gvy uses 7.0.14. Whether the classifier defect persists with released Coursier was not tested;",
+        "no matching upstream report found in this review (not searched exhaustively). Removal criteria",
+        "are not met; the dependency/workaround stays."
+      ]
+    },
+    {
+      "date": "2026-12-03",
+      "kind": "review",
+      "summary": [
+        "2026-12-03 weekly review (reading and CI observation only; full verification still owed).",
+        "Checked 2026-12-03: rules_jvm_external still has no release after 7.2 (2026-10-12); master is",
+        "now 79b0e56bb (2026-11-27, build: register apple_support's C++ toolchain first, #1652; 12",
+        "commits ahead of 7.2) and still pins Coursier v2.1.24 in private/versions.bzl. The only commit",
+        "since the 2026-11-25 review's master (1ba9a81c9) is 79b0e56bb, which does not touch the patched",
+        "upstream files. Coursier still has no release after v2.1.27 (2026-11-18); master commits since",
+        "that release (36, titles inspected, patches not read) are dependency bumps, CI, docs and",
+        "release-process changes plus removal of Scala Native launcher generation (#4080), and none is",
+        "titled for Gradle module, variant, cycle or classifier resolution. Full main CI run 46074141328",
+        "on 96ded5ba8 (2026-11-27, the current main) passed, including Bazel validation / Build",
+        "(linux-amd64) and Lint (Buildifier), with this workaround in place; scheduled CI (Bazel) run",
+        "47037438554 on 96ded5ba8 (2026-12-03) also passed Build (linux-amd64) and Lint (Buildifier).",
+        "Main has had no push CI since the temporary-dependency gate expired on 2026-12-02, so no newer",
+        "push run exists. This record's source fingerprint is unchanged by this review. No candidate",
+        "(rules_jvm_external 7.2, Coursier 2.1.26 or 2.1.27) was executed without the workaround.",
+        "Candidate integration remains pending."
+      ]
+    },
+    {
+      "date": "2026-11-25",
+      "kind": "review",
+      "summary": [
+        "2026-11-25 weekly review (reading and CI observation only; full verification still owed).",
+        "Checked 2026-11-25: rules_jvm_external still has no release after 7.2 (2026-10-12); master",
+        "(1ba9a81c9, 2026-11-13) still pins Coursier v2.1.24 in private/versions.bzl. NEW since the",
+        "2026-11-18 review: Coursier v2.1.27 (stable, published 2026-11-18T09:35Z, after that review's",
+        "check). Its notes are mostly security hardening; searched for",
+        "Gradle/module/variant/classifier/cycle terms, the only Gradle-module behaviour change is a fix",
+        "to org.gradle.jvm.version variant matching (#4025), which the notes say can change which variant",
+        "gets picked. Full main CI run 45505110673 on f7778c969 (2026-11-24; ancestor of the current main",
+        "6cd1522c7, whose own CI stopped at check-paths on this gate) passed, including Bazel validation",
+        "/ Build (linux-amd64) and Lint (Buildifier), with this workaround in place; scheduled CI (Bazel)",
+        "run 45327501659 on 23eed5d61 (2026-11-24) also built successfully. This record's source",
+        "fingerprint is unchanged by this review. No candidate (rules_jvm_external 7.2, Coursier 2.1.26",
+        "or 2.1.27) was executed without the workaround. Only the shared resolver state above was checked",
+        "for this record; the classifier-specific upstream issue was not searched again this week, and",
+        "the classes-versus-sources comparison for kotlin-logging 7.0.14 under a stable resolver is still",
+        "owed."
+      ]
+    },
+    {
+      "date": "2026-11-18",
+      "kind": "review",
+      "summary": [
+        "2026-11-18 weekly review (reading only; full verification still owed). Checked 2026-11-18 by",
+        "reading and CI observation: no stable rules_jvm_external release newer than 7.2 (2026-10-12,",
+        "bundles Coursier v2.1.24) and no stable Coursier release newer than v2.1.26 (2026-09-30) exists;",
+        "the gvy pin is rules_jvm_external 6.10 with this patch set; this record's source fingerprint is",
+        "unchanged. CI (Bazel) run 44238397290 on main 7887a09dd built successfully with the workaround",
+        "in place. No upstream fix for the classifier selection was identified (search by reading only).",
+        "No candidate (7.2 or Coursier 2.1.26) was executed without the workaround, so full verification",
+        "is still owed: classes versus sources classifier comparison for kotlin-logging 7.0.14 under a",
+        "stable resolver."
+      ]
+    },
+    {
+      "date": "2026-11-11",
+      "kind": "initial",
+      "summary": [
+        "Integrated source uses official rules_kotlin 2.3.0 and rules_jvm_external 6.10 with Coursier",
+        "2.1.25-M23. PR #1642/fab8d96b verified official archive integrity, native locked",
+        "build/coverage/server and isolated Jackson runtimes, plus current-head CI. The 8.79.0",
+        "integration additionally passed selected native error-mode tests and both Jackson 2.21.2 runtime",
+        "roots. Upstream 7.2/stable Coursier 2.1.26 release/source inspection is separate: their",
+        "replacement-resolution cases have not been run, so retaining a workaround does not establish",
+        "that those candidates fail. On 2026-11-22 tools/build_defs/kotlin_logging.bzl changed only by",
+        "renaming the unused module-extension parameter ctx to _module_ctx (buildifier 8.5.1.4",
+        "unused-variable lint, Renovate PR #1616); the download URL, version and SHA-256 are unchanged;",
+        "not independently re-verified beyond CI."
+      ]
+    }
+  ]
+}

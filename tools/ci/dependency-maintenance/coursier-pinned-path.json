@@ -1,0 +1,170 @@
+{
+  "id": "coursier-pinned-path",
+  "issue": "https://github.com/albertocavalcante/gvy/issues/1029",
+  "responsibleScope": "gvy Bazel dependency maintainers",
+  "lastVerified": "2026-12-28",
+  "reviewDue": "2027-01-04",
+  "reason": "Relativize pinned Coursier v1 cache paths when returned paths are absolute.",
+  "upstreamStatus": "Upstream 7.2 has no equivalent to this pinned-path relativization in private/rules/coursier.bzl (pinned downloads still use v1/<file> from the lock content); equivalence or necessity was not executed. gvy currently does not use pinned mode (maven-lock), so this patch is exercised only when lock enforcement is restored. 2026-12-11 recheck: no upstream release or change satisfying the trigger was found (details in verification). 2026-12-20 recheck: rules_jvm_external 7.3 (2026-12-15) introduces lock-file format v4; gvy remains unpinned and 7.3 pinned mode is untested.",
+  "upstreamTrigger": "Evaluate released rules_jvm_external 7.2 and Coursier 2.1.26 against this exact patch case.",
+  "evidence": [
+    "https://github.com/bazel-contrib/rules_jvm_external/releases/tag/7.2",
+    "https://github.com/bazel-contrib/rules_jvm_external/blob/7.2/private/versions.bzl",
+    "https://github.com/coursier/coursier/releases/tag/v2.1.26",
+    "https://github.com/albertocavalcante/gvy/issues/1029",
+    "https://github.com/albertocavalcante/gvy/pull/1642",
+    "https://github.com/albertocavalcante/gvy/actions/runs/44238397290",
+    "https://github.com/bazel-contrib/rules_jvm_external/blob/7.2/private/rules/coursier.bzl",
+    "https://github.com/bazel-contrib/rules_jvm_external/blob/master/private/rules/coursier.bzl",
+    "https://github.com/albertocavalcante/gvy/actions/runs/45505110673",
+    "https://github.com/bazel-contrib/rules_jvm_external/releases",
+    "https://github.com/bazel-contrib/rules_jvm_external/pull/1646",
+    "https://github.com/coursier/coursier/commits/master",
+    "https://github.com/coursier/coursier/releases/tag/v2.1.27",
+    "https://github.com/albertocavalcante/gvy/actions/runs/48720640925",
+    "https://github.com/bazel-contrib/rules_jvm_external/releases/tag/7.3",
+    "https://github.com/bazel-contrib/rules_jvm_external/blob/7.3/private/versions.bzl",
+    "https://github.com/albertocavalcante/gvy/actions/runs/50581503831",
+    "https://github.com/albertocavalcante/gvy/actions/runs/50577881480",
+    "https://github.com/bazel-contrib/rules_jvm_external/blob/7.3/private/rules/coursier.bzl"
+  ],
+  "nextAction": "Enable pinned mode in a minimal probe, use explicit cache roots on Linux/macOS, and compare normalized paths with no patch.",
+  "removalCriteria": "Remove this patch only when its isolated before/after regression and representative clean gvy resolution/build/tests pass without it on Linux and macOS.",
+  "coverPaths": [
+    "MODULE.bazel"
+  ],
+  "sources": [
+    {
+      "id": "third_party/patches/rules_jvm_external_path_relativize.patch:patch",
+      "sha256": "b1fad4591a65cf3223202812f92f41d554a6f75300a407a56b6ae086dd347b35"
+    }
+  ],
+  "history": [
+    {
+      "date": "2026-12-28",
+      "kind": "review",
+      "summary": [
+        "2026-12-28 review (read-only GitHub API, published metadata and upstream source checks; no",
+        "candidate or replacement was executed, no resolution was compared, nothing was built locally,",
+        "and no tracker comment was posted). bazel-contrib/rules_jvm_external latest release is 7.3",
+        "(2026-12-15) and main is 15e5f2df6 (2026-12-16); private/versions.bzl at 7.3 pins Coursier",
+        "v2.1.24. A search of private/rules/coursier.bzl at 7.3 found no handling of absolute /v1/ paths",
+        "in pinned mode like the patch's; whether other 7.3 code makes it unnecessary was not",
+        "established. gvy still does not use pinned mode, so the CI builds do not exercise this patch. No",
+        "pinned-mode probe was run. Candidate integration remains pending; removal criteria are not met;",
+        "the workaround stays."
+      ]
+    },
+    {
+      "date": "2026-12-20",
+      "kind": "review",
+      "summary": [
+        "2026-12-20 review (GitHub API / Maven Central metadata and upstream source inspection only; no",
+        "candidate or replacement was executed, and gvy source fingerprints are unchanged): NEW upstream",
+        "release: bazel-contrib/rules_jvm_external released 7.3 on 2026-12-15 (requires Bazel",
+        "7.7.3/8.9.0/9 and Java 11+; introduces lock-file format v4 from #1646; master is 15e5f2df6 on",
+        "2026-12-16). Direct source inspection at tag 7.3 confirms private/versions.bzl still pins",
+        "_COURSIER_CLI_VERSION = \"v2.1.24\" (unchanged since 2025-02-06). Coursier latest stable is still",
+        "v2.1.27 (2026-11-18); master is af1c7dd40 (2026-12-17; recent commits",
+        "#4118/#4131/#4133/#4134/#4135 are cache/connection/speed/build changes, unreleased). Main CI run",
+        "50577881480 and scheduled CI (Bazel) run 50581503831 (both 2026-12-20 on a9356029d) passed with",
+        "this workaround in place. rules_jvm_external 7.3 changes the lock-file format to v4 (#1646);",
+        "pinned-path relativization was not executed against 7.3 and gvy still does not enable pinned",
+        "mode (maven-lock). No tracker comment on #1029 since 2026-12-11. Candidate integration remains",
+        "pending; removal criteria are not met."
+      ]
+    },
+    {
+      "date": "2026-12-11",
+      "kind": "review",
+      "summary": [
+        "2026-12-11 review (GitHub API / Maven Central metadata inspection only; no candidate or",
+        "replacement was executed, and gvy source fingerprints are unchanged): rules_jvm_external still",
+        "has no release after 7.2 (2026-10-12); master fa1aa4d96 (2026-12-10, lock-file format v4, #1646)",
+        "still pins Coursier v2.1.24 (private/versions.bzl last changed 2025-02-06). Coursier latest",
+        "stable is still v2.1.27 (2026-11-18); its master (9d6c3b211, 2026-12-10) has unreleased",
+        "Gradle-metadata commits (#4074 boolean module attribute values, #4079 SameVersion alignment,",
+        "#4087 defaultConfiguration) that are in no release and were not run. No tracker comment since",
+        "2026-11-25. private/rules/coursier.bzl changed on master after 7.2 (#1646 adds unreleased",
+        "lock-format v4 that older releases cannot read); the pinned-path relativization was not",
+        "re-inspected there. gvy still does not use pinned mode. Removal criteria are not met; the",
+        "dependency/workaround stays."
+      ]
+    },
+    {
+      "date": "2026-12-03",
+      "kind": "review",
+      "summary": [
+        "2026-12-03 weekly review (reading and CI observation only; full verification still owed).",
+        "Checked 2026-12-03: rules_jvm_external still has no release after 7.2 (2026-10-12); master is",
+        "now 79b0e56bb (2026-11-27, build: register apple_support's C++ toolchain first, #1652; 12",
+        "commits ahead of 7.2) and still pins Coursier v2.1.24 in private/versions.bzl. The only commit",
+        "since the 2026-11-25 review's master (1ba9a81c9) is 79b0e56bb, which does not touch the patched",
+        "upstream files. Coursier still has no release after v2.1.27 (2026-11-18); master commits since",
+        "that release (36, titles inspected, patches not read) are dependency bumps, CI, docs and",
+        "release-process changes plus removal of Scala Native launcher generation (#4080), and none is",
+        "titled for Gradle module, variant, cycle or classifier resolution. Full main CI run 46074141328",
+        "on 96ded5ba8 (2026-11-27, the current main) passed, including Bazel validation / Build",
+        "(linux-amd64) and Lint (Buildifier), with this workaround in place; scheduled CI (Bazel) run",
+        "47037438554 on 96ded5ba8 (2026-12-03) also passed Build (linux-amd64) and Lint (Buildifier).",
+        "Main has had no push CI since the temporary-dependency gate expired on 2026-12-02, so no newer",
+        "push run exists. This record's source fingerprint is unchanged by this review. No candidate",
+        "(rules_jvm_external 7.2, Coursier 2.1.26 or 2.1.27) was executed without the workaround. Patched",
+        "upstream file private/rules/coursier.bzl: the latest commit touching it is 1ba9a81c9",
+        "(2026-11-13, already master at the 2026-11-25 review); none since. Candidate integration remains",
+        "pending."
+      ]
+    },
+    {
+      "date": "2026-11-25",
+      "kind": "review",
+      "summary": [
+        "2026-11-25 weekly review (reading and CI observation only; full verification still owed).",
+        "Checked 2026-11-25: rules_jvm_external still has no release after 7.2 (2026-10-12); master",
+        "(1ba9a81c9, 2026-11-13) still pins Coursier v2.1.24 in private/versions.bzl. NEW since the",
+        "2026-11-18 review: Coursier v2.1.27 (stable, published 2026-11-18T09:35Z, after that review's",
+        "check). Its notes are mostly security hardening; searched for",
+        "Gradle/module/variant/classifier/cycle terms, the only Gradle-module behaviour change is a fix",
+        "to org.gradle.jvm.version variant matching (#4025), which the notes say can change which variant",
+        "gets picked. Full main CI run 45505110673 on f7778c969 (2026-11-24; ancestor of the current main",
+        "6cd1522c7, whose own CI stopped at check-paths on this gate) passed, including Bazel validation",
+        "/ Build (linux-amd64) and Lint (Buildifier), with this workaround in place; scheduled CI (Bazel)",
+        "run 45327501659 on 23eed5d61 (2026-11-24) also built successfully. This record's source",
+        "fingerprint is unchanged by this review. No candidate (rules_jvm_external 7.2, Coursier 2.1.26",
+        "or 2.1.27) was executed without the workaround. No 7.2 or master equivalent found: pinned",
+        "downloads at master still use download_path = \"v1/%s\" % artifact[\"file\"]",
+        "(private/rules/coursier.bzl line 787). The only unreleased master change near cache paths is",
+        "#1648 (strip the full credential prefix when the username contains a slash), which is not",
+        "absolute-path relativization; equivalence was not executed. gvy does not use pinned mode",
+        "(maven-lock), so a pinned-mode probe with explicit cache roots on Linux and macOS is still owed."
+      ]
+    },
+    {
+      "date": "2026-11-18",
+      "kind": "review",
+      "summary": [
+        "2026-11-18 weekly review (reading only; full verification still owed). Checked 2026-11-18 by",
+        "reading and CI observation: no stable rules_jvm_external release newer than 7.2 (2026-10-12,",
+        "bundles Coursier v2.1.24) and no stable Coursier release newer than v2.1.26 (2026-09-30) exists;",
+        "the gvy pin is rules_jvm_external 6.10 with this patch set; this record's source fingerprint is",
+        "unchanged. CI (Bazel) run 44238397290 on main 7887a09dd built successfully with the workaround",
+        "in place. STILL NEEDED by source inspection if pinned mode is enabled: no 7.2 equivalent was",
+        "found. No candidate (7.2 or Coursier 2.1.26) was executed without the workaround, so full",
+        "verification is still owed: a pinned-mode probe with explicit cache roots on Linux and macOS."
+      ]
+    },
+    {
+      "date": "2026-11-11",
+      "kind": "initial",
+      "summary": [
+        "Integrated source uses official rules_kotlin 2.3.0 and rules_jvm_external 6.10 with Coursier",
+        "2.1.25-M23. PR #1642/fab8d96b verified official archive integrity, native locked",
+        "build/coverage/server and isolated Jackson runtimes, plus current-head CI. The 8.79.0",
+        "integration additionally passed selected native error-mode tests and both Jackson 2.21.2 runtime",
+        "roots. Upstream 7.2/stable Coursier 2.1.26 release/source inspection is separate: their",
+        "replacement-resolution cases have not been run, so retaining a workaround does not establish",
+        "that those candidates fail."
+      ]
+    }
+  ]
+}

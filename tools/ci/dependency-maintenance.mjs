@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Alberto Cavalcante and the gvy contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { resolve } from 'node:path';
@@ -9,11 +9,35 @@ import { fileURLToPath } from 'node:url';
 
 // A review more than this many days overdue fails every pull request, touched or not, so reviews cannot lapse forever.
 export const OVERDUE_ESCALATION_DAYS = 30;
-export const LEDGER_PATH = 'tools/ci/dependency-maintenance.json';
+export const LEDGER_DIR = 'tools/ci/dependency-maintenance';
+export const MANUAL_SOURCES_FILE = 'manual-sources.json';
+export const MANUAL_SOURCES_PATH = `${LEDGER_DIR}/${MANUAL_SOURCES_FILE}`;
+export const LEGACY_LEDGER_PATH = 'tools/ci/dependency-maintenance.json';
 // The only record fields a renewal may change; a pull request changing anything else touches the record.
-export const RENEWAL_FIELDS = ['lastVerified', 'reviewDue', 'verification'];
+export const RENEWAL_FIELDS = ['lastVerified', 'reviewDue', 'history'];
+export const HISTORY_KINDS = new Set(['review', 'fingerprint-refresh', 'initial']);
+export const MANUAL_SOURCE_SCOPES = new Set(['file', 'anchor-line', 'markers']);
+export const GMM_RELEVANT_ATTRIBUTES = [
+  'additional_coursier_options',
+  'resolver',
+  'version_conflict_policy',
+  'duplicate_version_warning',
+];
+
+const RECORD_ID_PATTERN = /^[a-z0-9][a-z0-9-]*$/;
+const HISTORY_ENTRY_KEYS = new Set(['date', 'pr', 'kind', 'summary']);
+const MANUAL_SOURCE_KEYS = new Set(['id', 'path', 'anchor', 'scope']);
+const MARKER_LINE_PATTERN = /^\s*(?:#|\/\/)\s*dependency-maintenance:(start|end)\s+([^\s]+)\s*$/;
+
+export const recordPath = id => `${LEDGER_DIR}/${id}.json`;
+export const isLedgerPath = path =>
+  path === LEGACY_LEDGER_PATH || (path.startsWith(`${LEDGER_DIR}/`) && path.endsWith('.json'));
 
 export const fingerprint = text => createHash('sha256').update(text).digest('hex');
+
+function isPlainObject(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
 
 // A small lexical inventory, not a Starlark evaluator. Strings/comments cannot introduce calls.
 function tokens(text) {
@@ -68,6 +92,44 @@ function literal(values, description) {
   return values[0].slice(1, -1);
 }
 
+function extractManualContent(source, text) {
+  const scope = source.scope ?? 'file';
+  if (!MANUAL_SOURCE_SCOPES.has(scope)) {
+    throw new Error(`Invalid manual source scope for ${source.id}: ${source.scope}`);
+  }
+  if (scope === 'file') {
+    if (!text.includes(source.anchor)) throw new Error(`Missing manual anchor: ${source.id}`);
+    return text;
+  }
+  const lines = text.split(/\r?\n/);
+  if (scope === 'anchor-line') {
+    const matched = lines.filter(line => line.includes(source.anchor));
+    if (!matched.length) throw new Error(`Missing manual anchor: ${source.id}`);
+    return matched.join('\n');
+  }
+  // scope === "markers": extract lines strictly between paired start/end markers for source.id.
+  const blocks = [];
+  let startIndex = -1;
+  for (let index = 0; index < lines.length; index++) {
+    const match = lines[index].match(MARKER_LINE_PATTERN);
+    if (!match || match[2] !== source.id) continue;
+    if (match[1] === 'start') {
+      if (startIndex !== -1) throw new Error(`Unbalanced manual markers: ${source.id}`);
+      startIndex = index;
+    } else {
+      if (startIndex === -1) throw new Error(`Unbalanced manual markers: ${source.id}`);
+      const blockLines = lines.slice(startIndex + 1, index);
+      if (!blockLines.length) throw new Error(`Empty manual marker block: ${source.id}`);
+      blocks.push(blockLines.join('\n'));
+      startIndex = -1;
+    }
+  }
+  if (startIndex !== -1 || !blocks.length) throw new Error(`Missing or unbalanced manual markers: ${source.id}`);
+  const scoped = blocks.join('\n');
+  if (!scoped.includes(source.anchor)) throw new Error(`Missing manual anchor: ${source.id}`);
+  return scoped;
+}
+
 export function inventory(files, manualSources = []) {
   const found = new Map();
   function add(id, content) {
@@ -115,20 +177,58 @@ export function inventory(files, manualSources = []) {
         }
         if (call.attributes.get('fetch_sources')?.join('') !== 'True') add(`${prefix}:sources-disabled`, 'fetch_sources disabled');
         const options = call.attributes.get('additional_coursier_options');
-        if (options?.some(value => /^['"]--enable-modules['"]$/.test(value))) add(`${prefix}:gmm`, JSON.stringify(call.body));
+        if (options?.some(value => /^['"]--enable-modules['"]$/.test(value))) {
+          const gmmAttributes = GMM_RELEVANT_ATTRIBUTES
+            .filter(attr => call.attributes.has(attr))
+            .map(attr => [attr, call.attributes.get(attr)]);
+          add(`${prefix}:gmm`, JSON.stringify(gmmAttributes));
+        }
       }
     }
   }
   if (!Array.isArray(manualSources)) throw new Error('manualSources must be an array');
   for (const source of manualSources) {
-    if (typeof source?.id !== 'string' || !source.id.trim() || typeof source.path !== 'string') throw new Error('Invalid manual source');
+    if (!isPlainObject(source)) throw new Error('Invalid manual source');
+    for (const key of Object.keys(source)) {
+      if (!MANUAL_SOURCE_KEYS.has(key)) throw new Error(`Unknown manual source key: ${key}`);
+    }
+    if (typeof source.id !== 'string' || !source.id.trim() || typeof source.path !== 'string') throw new Error('Invalid manual source');
     if (typeof source.anchor !== 'string' || !source.anchor.trim()) throw new Error('Invalid manual anchor');
     const text = files.get(source.path);
     if (text === undefined) throw new Error(`Missing manual source: ${source.path}`);
-    if (!text.includes(source.anchor)) throw new Error(`Missing manual anchor: ${source.id}`);
-    add(`manual:${source.id}`, text);
+    add(`manual:${source.id}`, extractManualContent(source, text));
   }
   return [...found.values()].sort((left, right) => left.id.localeCompare(right.id, 'en'));
+}
+
+export function loadLedger(root) {
+  const dir = resolve(root, LEDGER_DIR);
+  let entries;
+  try {
+    entries = readdirSync(dir, { withFileTypes: true }).sort((left, right) => left.name.localeCompare(right.name, 'en'));
+  } catch (error) {
+    throw new Error(`Cannot read ledger directory ${LEDGER_DIR}: ${error.message}`);
+  }
+  let manualSources;
+  const records = [];
+  for (const item of entries) {
+    if (!item.isFile() || !item.name.endsWith('.json')) {
+      throw new Error(`Unexpected entry in ${LEDGER_DIR}: ${item.name}`);
+    }
+    const parsed = JSON.parse(readFileSync(resolve(dir, item.name), 'utf8'));
+    if (item.name === MANUAL_SOURCES_FILE) {
+      if (!Array.isArray(parsed)) throw new Error(`${MANUAL_SOURCES_PATH} must be a JSON array`);
+      manualSources = parsed;
+      continue;
+    }
+    if (!isPlainObject(parsed)) throw new Error(`${LEDGER_DIR}/${item.name} must be a JSON object`);
+    if (typeof parsed.id !== 'string' || item.name !== `${parsed.id}.json`) {
+      throw new Error(`Ledger filename ${LEDGER_DIR}/${item.name} must match record id (${parsed.id ?? '<missing>'})`);
+    }
+    records.push(parsed);
+  }
+  if (manualSources === undefined) throw new Error(`Missing ${MANUAL_SOURCES_PATH}`);
+  return { records, manualSources };
 }
 
 function validDate(value) {
@@ -167,6 +267,8 @@ const canonical = value => JSON.stringify(value, (_key, item) => item && typeof 
 function withoutRenewalFields(entry) {
   const copy = { ...entry };
   for (const field of RENEWAL_FIELDS) delete copy[field];
+  // Legacy records before the per-record ledger split stored history in `verification`.
+  delete copy.verification;
   return canonical(copy);
 }
 
@@ -190,14 +292,53 @@ export function checkCoverPaths(records, manualSources, tracked) {
   return errors;
 }
 
+function validateHistory(entry, label, today, errors) {
+  if (!Array.isArray(entry?.history) || !entry.history.length) {
+    errors.push(`${label} requires a nonempty history array`);
+    return;
+  }
+  let previousDate;
+  for (let index = 0; index < entry.history.length; index++) {
+    const item = entry.history[index];
+    const prefix = `${label} history[${index}]`;
+    if (!isPlainObject(item)) {
+      errors.push(`${prefix} must be an object`);
+      continue;
+    }
+    for (const key of Object.keys(item)) {
+      if (!HISTORY_ENTRY_KEYS.has(key)) errors.push(`${prefix} has unknown field ${key}`);
+    }
+    if (!validDate(item.date)) {
+      errors.push(`${prefix} has an invalid date`);
+    } else {
+      if (item.date > today) errors.push(`${prefix} date is in the future`);
+      if (previousDate && item.date > previousDate) errors.push(`${label} history must be ordered newest-first`);
+      previousDate = item.date;
+    }
+    if (!HISTORY_KINDS.has(item.kind)) {
+      errors.push(`${prefix} has an invalid kind`);
+    }
+    if (item.pr !== undefined && (typeof item.pr !== 'string' || !/^#[1-9][0-9]*$/.test(item.pr))) {
+      errors.push(`${prefix} has an invalid pr reference`);
+    }
+    if (!Array.isArray(item.summary) || !item.summary.length ||
+        item.summary.some(line => typeof line !== 'string' || !line.trim())) {
+      errors.push(`${prefix} requires nonempty summary lines`);
+    }
+  }
+}
+
 // Why a pull request touches an overdue record: a covered file changed, or the record itself changed beyond renewal.
 function touchReasons(entry, paths, context) {
   const reasons = [...paths].filter(path => context.changedFiles.includes(path)).map(path => `changes ${path}`);
-  if (context.changedFiles.includes(LEDGER_PATH)) {
+  const entryPath = recordPath(entry.id);
+  if (context.changedFiles.includes(entryPath) || context.changedFiles.includes(LEGACY_LEDGER_PATH)) {
     const before = context.baseRecords?.find(record => record?.id === entry.id);
     if (!before) reasons.push('adds or renames the record');
     else if (withoutRenewalFields(before) !== withoutRenewalFields(entry)) reasons.push('edits the record beyond renewal');
-    // Editing the path or anchor of a manual source the record covers touches it too.
+  }
+  if (context.changedFiles.includes(MANUAL_SOURCES_PATH) || context.changedFiles.includes(LEGACY_LEDGER_PATH)) {
+    // Editing the path, anchor or scope of a manual source the record covers touches it too.
     for (const source of Array.isArray(entry.sources) ? entry.sources : []) {
       if (typeof source?.id !== 'string' || !source.id.startsWith('manual:')) continue;
       const id = source.id.slice('manual:'.length);
@@ -230,18 +371,32 @@ export function evaluate(discovered, records, now = new Date(), context = undefi
   if (context !== undefined && (!Array.isArray(context?.changedFiles) || context.changedFiles.some(path => typeof path !== 'string' || !path))) {
     return { ok: false, complete: false, errors: ['changed files are unavailable or malformed; cannot scope overdue reviews to this pull request'], warnings, overdue };
   }
-  if (context?.changedFiles.includes(LEDGER_PATH) && (!Array.isArray(context.baseRecords) || !Array.isArray(context.baseManualSources))) {
+  const ledgerChanged = context?.changedFiles.some(isLedgerPath);
+  if (ledgerChanged && (!Array.isArray(context.baseRecords) || !Array.isArray(context.baseManualSources))) {
     return { ok: false, complete: false, errors: ['base ledger is unavailable; cannot tell a renewal from other edits'], warnings, overdue };
   }
   const today = now.toISOString().slice(0, 10);
   for (const entry of records) {
     const label = entry?.id ?? '<unnamed>';
     for (const field of ['id', 'issue', 'responsibleScope', 'reason', 'upstreamStatus', 'upstreamTrigger',
-      'lastVerified', 'reviewDue', 'verification', 'removalCriteria', 'nextAction']) {
+      'lastVerified', 'reviewDue', 'removalCriteria', 'nextAction']) {
       if (typeof entry?.[field] !== 'string' || !entry[field].trim()) errors.push(`${label} requires ${field}`);
+    }
+    if (typeof entry?.id === 'string' && entry.id.trim() && !RECORD_ID_PATTERN.test(entry.id)) {
+      errors.push(`${label} id must be kebab-case`);
     }
     if (ids.has(label)) errors.push(`Duplicate record: ${label}`);
     ids.add(label);
+    validateHistory(entry, label, today, errors);
+    if (ledgerChanged && typeof entry?.id === 'string' && context.changedFiles.includes(recordPath(entry.id))) {
+      const before = context.baseRecords?.find(record => record?.id === entry.id);
+      if (before && Array.isArray(before.history) &&
+          (entry.lastVerified !== before.lastVerified || entry.reviewDue !== before.reviewDue) &&
+          (!Array.isArray(entry.history) || entry.history.length <= before.history.length ||
+           canonical(entry.history) === canonical(before.history))) {
+        errors.push(`${label} advances lastVerified/reviewDue without adding a history entry`);
+      }
+    }
     if (!/^https:\/\/github\.com\/albertocavalcante\/gvy\/issues\/[1-9][0-9]*$/.test(entry?.issue)) errors.push(`${label} requires a gvy issue URL`);
     if (!Array.isArray(entry?.evidence) || !entry.evidence.length || entry.evidence.some(url => {
       try { return new URL(url).protocol !== 'https:'; } catch { return true; }
@@ -297,6 +452,28 @@ const git = (root, args) => {
   }
 };
 
+function readBaseLedgerFromGit(root, commit) {
+  const listed = git(root, ['ls-tree', '--name-only', commit, `${LEDGER_DIR}/`]).split(/\r?\n/).filter(Boolean);
+  if (listed.length) {
+    let manualSources;
+    const records = [];
+    for (const file of listed.sort((left, right) => left.localeCompare(right, 'en'))) {
+      if (!file.endsWith('.json')) throw new Error(`Unexpected file in base ${LEDGER_DIR}: ${file}`);
+      const parsed = JSON.parse(git(root, ['show', `${commit}:${file}`]));
+      if (file === MANUAL_SOURCES_PATH) {
+        if (!Array.isArray(parsed)) throw new Error(`Base ${MANUAL_SOURCES_PATH} must be an array`);
+        manualSources = parsed;
+      } else {
+        records.push(parsed);
+      }
+    }
+    if (manualSources === undefined) throw new Error(`Base ledger is missing ${MANUAL_SOURCES_PATH}`);
+    return { records, manualSources };
+  }
+  const legacy = JSON.parse(git(root, ['show', `${commit}:${LEGACY_LEDGER_PATH}`]));
+  return { records: legacy.records, manualSources: legacy.manualSources };
+}
+
 /** Pull-request context from the event payload and git history. Throws, never guesses, when anything is missing. */
 export function pullRequestContext(root, eventPath, manualSources) {
   if (!eventPath) throw new Error('pull_request run has no GITHUB_EVENT_PATH; cannot determine changed files');
@@ -323,14 +500,22 @@ export function pullRequestContext(root, eventPath, manualSources) {
   const changedFiles = git(root, ['diff', '--name-only', '--no-renames', '-z', from, to]).split('\0').filter(Boolean);
   let baseRecords;
   let baseManualSources;
-  if (changedFiles.includes(LEDGER_PATH)) {
+  if (changedFiles.some(isLedgerPath)) {
     try {
-      const baseLedger = JSON.parse(git(root, ['show', `${from}:${LEDGER_PATH}`]));
+      const baseLedger = readBaseLedgerFromGit(root, from);
       baseRecords = baseLedger.records;
       baseManualSources = baseLedger.manualSources;
     } catch (error) { throw new Error(`Cannot read the base ledger: ${error.message}`); }
   }
   return { changedFiles, baseRecords, baseManualSources, manualSources };
+}
+
+export function formatLatestHistory(entry) {
+  const latest = Array.isArray(entry?.history) ? entry.history[0] : undefined;
+  if (!latest) return '';
+  const pr = latest.pr ? ` (${latest.pr})` : '';
+  const text = Array.isArray(latest.summary) ? latest.summary.join(' ') : '';
+  return `${latest.date}${pr} [${latest.kind}]: ${text}`;
 }
 
 export function overdueMarkdown(overdue, runUrl = '', errors = []) {
@@ -342,8 +527,8 @@ export function overdueMarkdown(overdue, runUrl = '', errors = []) {
       `${OVERDUE_ESCALATION_DAYS} days overdue.`, '',
     '| Record | Tracker | Due | Days overdue | Scope | Next action |', '| --- | --- | --- | ---: | --- | --- |',
     ...overdue.map(item => `| ${escape(item.id)} | ${escape(item.issue)} | ${escape(item.reviewDue)} | ${item.daysOverdue} | ${escape(item.responsibleScope)} | ${escape(item.nextAction)} |`), '',
-    'Renew a record by rechecking its upstream status and updating `lastVerified`, `reviewDue` and `verification` in ' +
-      '`tools/ci/dependency-maintenance.json`; see `docs/dependency-maintenance.md`.',
+    'Renew a record by rechecking its upstream status and updating `lastVerified`, `reviewDue` and `history` in ' +
+      `\`${LEDGER_DIR}/<id>.json\`; see \`docs/dependency-maintenance.md\`.`,
     ...(errors.length ? ['', '### Check errors', '', ...errors.map(error => `- ${escape(error)}`)] : []),
     ...(runUrl ? ['', `Latest scheduled run: ${runUrl}`] : []), '',
   ].join('\n');
@@ -364,7 +549,7 @@ function main(args) {
     else throw new Error('Usage: dependency-maintenance.mjs [--root DIR] [--inventory] [--report-dir DIR] [--warn-overdue] [--now YYYY-MM-DD]');
   }
   const paths = execFileSync('git', ['ls-files', '--cached', '--others', '--exclude-standard', '-z'], { cwd: root, encoding: 'utf8' }).split('\0').filter(Boolean);
-  const ledger = JSON.parse(readFileSync(resolve(root, 'tools/ci/dependency-maintenance.json'), 'utf8'));
+  const ledger = loadLedger(root);
   const manualPaths = new Set(Array.isArray(ledger.manualSources) ? ledger.manualSources.map(source => source.path) : []);
   const files = new Map();
   for (const path of new Set(paths)) {
@@ -400,7 +585,7 @@ function main(args) {
     ...(result.warnings.length ? ['> [!WARNING]', `> ${result.warnings.length} overdue review${result.warnings.length === 1 ? '' : 's'} not touched by this pull request:`,
       ...result.warnings.map(warning => `> - ${escape(warning)}`), ''] : []),
     ...(Array.isArray(ledger.records) ? ledger.records : []).map(entry =>
-      `- **${escape(entry.id)}** ([tracker](${escape(entry.issue)})); ${escape(entry.responsibleScope)}; verified ${escape(entry.lastVerified)}, review due ${escape(entry.reviewDue)}. Status: ${escape(entry.upstreamStatus)} Trigger: ${escape(entry.upstreamTrigger)} Evidence: ${escape(entry.verification)} Next: ${escape(entry.nextAction)} Removal: ${escape(entry.removalCriteria)}`), '',
+      `- **${escape(entry.id)}** ([tracker](${escape(entry.issue)})); ${escape(entry.responsibleScope)}; verified ${escape(entry.lastVerified)}, review due ${escape(entry.reviewDue)}. Status: ${escape(entry.upstreamStatus)} Trigger: ${escape(entry.upstreamTrigger)} Latest: ${escape(formatLatestHistory(entry))} Next: ${escape(entry.nextAction)} Removal: ${escape(entry.removalCriteria)}`), '',
     'See docs/dependency-maintenance.md. Inventory is static; a passing check is not candidate integration evidence.', '',
   ].join('\n');
   console.log(summary);

@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { collectDiagnostics, checkGradleDiagnostics, GRADLE_DOCS_VERSION_TOKEN, loadNativeDiagnosticPolicy, readWrapperGradleVersion, renderSummary, validateNativeDiagnosticPolicy } from './check-gradle-diagnostics.mjs';
-import { evaluate } from './bazel-diagnostics.mjs';
+import { evaluate, expandDiagnosticExceptions } from './bazel-diagnostics.mjs';
 
 const now = new Date('2026-11-11T00:00:00Z');
 const warning = "The ReportingExtension.file(String) method has been deprecated. This is scheduled to be removed in Gradle 10.";
@@ -353,7 +353,7 @@ test('a new warning fails even when all previous diagnostics are excepted', () =
 
 test('retired Spotless provisioning warnings fail in project and formatter task contexts', () => {
   const fixture = readFileSync(new URL('./fixtures/gradle-spotless-retired.txt', import.meta.url), 'utf8');
-  const exceptions = JSON.parse(readFileSync(new URL('./gradle-diagnostics.json', import.meta.url), 'utf8'));
+  const exceptions = expandDiagnosticExceptions(JSON.parse(readFileSync(new URL('./gradle-diagnostics.json', import.meta.url), 'utf8')));
   for (const log of [fixture, fixture.replace('> Configure project :viz:desktop', '> Task :gls:spotlessKotlinGradle')]) {
     const result = check(log + 'BUILD SUCCESSFUL in 1s\n', { exceptions });
     assert.equal(result.ok, false);
@@ -364,7 +364,7 @@ test('retired Spotless provisioning warnings fail in project and formatter task 
 
 test('the inspected pinned-plugin trace rejects retired KGP 2.3.0 debt while retaining remaining Detekt/Kover/Compose exceptions', () => {
   const log = readFileSync(new URL('./fixtures/gradle-plugin-origins.txt', import.meta.url), 'utf8');
-  const exceptions = JSON.parse(readFileSync(new URL('./gradle-diagnostics.json', import.meta.url)));
+  const exceptions = expandDiagnosticExceptions(JSON.parse(readFileSync(new URL('./gradle-diagnostics.json', import.meta.url), 'utf8')));
   const result = check(log, { exceptions });
   assert.equal(result.ok, false);
   assert.equal(result.diagnostics.length, 28);
@@ -410,7 +410,7 @@ test('cold Kover traces after project evaluation use their proven lazy emitter i
 });
 
 test('only the two exact Kover messages and origins use the migrated debt keys', () => {
-  const exceptions = JSON.parse(readFileSync(new URL('./gradle-diagnostics.json', import.meta.url)));
+  const exceptions = expandDiagnosticExceptions(JSON.parse(readFileSync(new URL('./gradle-diagnostics.json', import.meta.url), 'utf8')));
   const result = check(`${koverLazyLog}BUILD SUCCESSFUL in 1s\n`, { exceptions });
   assert.equal(result.ok, true);
   assert.equal(result.accepted.length, 2);
@@ -428,7 +428,7 @@ test('only the two exact Kover messages and origins use the migrated debt keys',
 });
 
 test('unknown Kover origins, messages, versions and first-party callers remain unexpected', () => {
-  const exceptions = JSON.parse(readFileSync(new URL('./gradle-diagnostics.json', import.meta.url)));
+  const exceptions = expandDiagnosticExceptions(JSON.parse(readFileSync(new URL('./gradle-diagnostics.json', import.meta.url), 'utf8')));
   const changed = [
     ['AbstractVariantArtifacts.kt:52', 'AbstractVariantArtifacts.kt:53'],
     ['Configurations.kt:141', 'Configurations.kt:142'],
@@ -475,7 +475,7 @@ const wireDiagnostics = [
   "[task :indexer:scip:compileKotlin] w: indexer/scip/build/generated/source/wire/scip/SyntaxKind.kt:194:7 Duplicate branch condition in 'when'.",
   "[task :indexer:scip:compileKotlin] w: indexer/scip/build/generated/source/wire/scip/SyntaxKind.kt:205:7 Duplicate branch condition in 'when'.",
 ];
-const gradleExceptions = () => JSON.parse(readFileSync(new URL('./gradle-diagnostics.json', import.meta.url)));
+const gradleExceptions = () => expandDiagnosticExceptions(JSON.parse(readFileSync(new URL('./gradle-diagnostics.json', import.meta.url), 'utf8')));
 
 const nativeLogs = ['linux-x64', 'macos-arm64'].map(platform =>
   readFileSync(new URL(`./fixtures/gradle-native-${platform}.txt`, import.meta.url), 'utf8'));

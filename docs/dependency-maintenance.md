@@ -30,7 +30,7 @@ UTC day after `reviewDue`.
 | Push to `main` in `CI` (`check-paths`)                                 | Warns (`--warn-overdue`), so a lapsed review cannot turn all of main's CI red. The strict gates above still fail.                                                |
 | Pull request, record **touched**                                       | Fails. See [what a record covers](#what-a-record-covers).                                                                                                        |
 | Pull request, record **not touched**                                   | Passes with a warning in the check summary (and a workflow annotation) listing the overdue records.                                                              |
-| Pull request, **renewal only**                                         | Passes. A renewal changes only `lastVerified`, `reviewDue` and `verification`; any other field change touches the record.                                        |
+| Pull request, **renewal only**                                         | Passes. A renewal changes only `lastVerified`, `reviewDue` and `history` (prepending a new entry); any other field change touches the record.                    |
 | Pull request, **more than 30 days** overdue                            | Fails, touched or not.                                                                                                                                           |
 
 Pull requests into `main` are gated by `CI`'s `check-paths` job; the `Dependency Maintenance` workflow covers stacked
@@ -50,7 +50,7 @@ Coverage is **path-level**. A pull request touches an overdue record when it:
   fails the check instead of narrowing coverage. Current entries are `gradle/libs.versions.toml` (OpenRewrite, CodeNarc,
   JUnit, kotlin-logging and Wire records) and `MODULE.bazel` (the OpenRewrite and CodeNarc records, which it also
   declares, the rules_jvm_external patch records and Wire);
-- edits the record beyond renewal, adds it, or edits the path or anchor of a `manualSources` entry it lists.
+- edits the record beyond renewal, adds it, or edits the path, anchor or scope of a `manualSources` entry it lists.
 
 ### How the pull-request scope is read
 
@@ -110,12 +110,14 @@ through a reviewed gvy pull request, and its GitHub releases are immutable from 
 
 ## Review and retirement
 
-`tools/ci/dependency-maintenance.json` pairs each exact source with a record containing:
+`tools/ci/dependency-maintenance/` stores one JSON record per file (`<id>.json`) alongside `manual-sources.json`,
+pairing each exact source with a record containing:
 
 - A gvy issue URL and responsible maintenance scope.
 - The original reason and current upstream status, including the release or other trigger to evaluate.
-- The last verification date, evidence links and what was actually checked. Distinguish source/metadata inspection from
-  an executed candidate test; a released fix does not mean gvy has adopted it.
+- The last verification date, evidence links and a newest-first `history` array (`date`, optional `pr`, `kind`, and
+  wrapped `summary` lines) recording what was actually checked. Distinguish source/metadata inspection from an executed
+  candidate test; a released fix does not mean gvy has adopted it.
 - A review due date, next action and observable removal criteria.
 
 Review dates use UTC calendar days and remain valid through that day. A review is due within 90 days of verification;
@@ -144,17 +146,22 @@ ordinary toolchain declarations, outside the custom-download inventory.
 Override fingerprints cover their canonical argument tokens and the affected module's declared version. Comments and
 formatting do not change those fingerprints. Patch contents are hashed individually. Custom download files are hashed in
 full so changes to URL templates, versions, hashes or loop data outside a repository call require review. Lock, checksum
-and source-fetch settings are fingerprinted separately from the artifact list. Active GMM evidence is graph-specific:
-its fingerprint covers the whole canonical `maven.install` argument body, so artifact-version/module, exclusion,
-resolver or option changes require fresh review. This does not evaluate the graph or cover every external contribution.
+and source-fetch settings are fingerprinted separately from the artifact list. Active GMM evidence is scoped to its
+resolver and GMM attributes (`additional_coursier_options`, `resolver`, `version_conflict_policy` and
+`duplicate_version_warning`), so unrelated `artifacts`, `excluded_artifacts` or `repositories` edits do not invalidate
+it while resolver or variant-option changes require fresh review. This does not evaluate the graph or cover every
+external contribution.
 
 `manualSources` registers explicit first-party workaround paths and anchors. OpenRewrite examples include whitespace,
 declarations, literal values, shebangs, enum braces, operators and
-[closure layout](https://github.com/albertocavalcante/gvy/issues/393). The check hashes each full source file and fails
-on a missing anchor or changed file. Add new dependency API workarounds there during review. The scanner does not infer
-the reason for arbitrary application code, evaluate Starlark, discover dynamically constructed/indirect calls, or
-inspect arbitrary network access in shell/Gradle programs. New source forms require scanner tests before claiming
-coverage. Each exemption covers one exact source. Changes to scanner policy and the ledger require independent review.
+[closure layout](https://github.com/albertocavalcante/gvy/issues/393). By default the check hashes each full source file
+and fails on a missing anchor or changed file. Entries in `manual-sources.json` may also set `scope: "anchor-line"`
+(hash only the matching anchor line(s)) or `scope: "markers"` (hash only lines between
+`# dependency-maintenance:start <id>` and `# dependency-maintenance:end <id>` markers, failing closed if markers are
+missing or unbalanced). Add new dependency API workarounds there during review. The scanner does not infer the reason
+for arbitrary application code, evaluate Starlark, discover dynamically constructed/indirect calls, or inspect arbitrary
+network access in shell/Gradle programs. New source forms require scanner tests before claiming coverage. Each exemption
+covers one exact source. Changes to scanner policy and the ledger require independent review.
 
 ## Current evidence and limits
 

@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import test from 'node:test';
-import { collectDiagnostics, evaluate } from './bazel-diagnostics.mjs';
+import { collectDiagnostics, evaluate, expandDiagnosticExceptions } from './bazel-diagnostics.mjs';
 
 const now = new Date('2026-11-11T00:00:00Z');
 const diagnostic = '[//indexer/scip:scip_proto] generated/scip/Descriptor.kt:226:9: warning: duplicate branch condition in \'when\'.';
@@ -128,7 +128,9 @@ test('a failed build still reports its warnings when the subsequent test log is 
 });
 
 test('the real Bazel ledger is valid through its expiry day and tolerates timing-dependent advice that a run omits', () => {
-  const ledger = JSON.parse(readFileSync(new URL('./bazel-diagnostics.json', import.meta.url), 'utf8'));
+  const rawLedger = JSON.parse(readFileSync(new URL('./bazel-diagnostics.json', import.meta.url), 'utf8'));
+  assert.equal(rawLedger.schemaVersion, 2);
+  const ledger = expandDiagnosticExceptions(rawLedger);
   const timeout = ledger.find(entry => entry.issue.endsWith('/1607'));
   assert.match(timeout.diagnostic, /^WARNING: \/\/build-tool:build-tool_test: Test execution time \(<elapsed>s excluding/);
   // A fast run emits the advice; a slower one does not. An exception a run does not match is not a failure.
@@ -137,4 +139,51 @@ test('the real Bazel ledger is valid through its expiry day and tolerates timing
     assert.equal(evaluate(diagnostics, ledger, new Date('2027-01-05T23:59:59Z')).ok, true);
   }
   assert.throws(() => evaluate(others, ledger, new Date('2027-01-06T00:00:00Z')), /Expired exception/);
+});
+
+test('expandDiagnosticExceptions expands schemaVersion 2 grouped ledgers and rejects malformed input', () => {
+  const v2 = {
+    schemaVersion: 2,
+    groups: [
+      {
+        id: 'sample-group',
+        owner: 'build tooling maintainers',
+        issue: 'https://github.com/albertocavalcante/gvy/issues/1599',
+        expires: '2027-01-05',
+        reason: ['First line of reason.', 'Second line of reason.'],
+        nextAction: 'Single string next action.',
+        acceptance: ['Acceptance line.'],
+        diagnostics: [
+          'WARNING: first diagnostic',
+          { diagnostic: 'WARNING: second diagnostic', requiresProof: 'native-provisioning-v1' },
+        ],
+      },
+    ],
+  };
+  const expanded = expandDiagnosticExceptions(v2);
+  assert.equal(expanded.length, 2);
+  assert.deepEqual(expanded[0], {
+    diagnostic: 'WARNING: first diagnostic',
+    owner: 'build tooling maintainers',
+    issue: 'https://github.com/albertocavalcante/gvy/issues/1599',
+    reason: 'First line of reason. Second line of reason.',
+    nextAction: 'Single string next action.',
+    acceptance: 'Acceptance line.',
+    expires: '2027-01-05',
+  });
+  assert.equal(expanded[1].requiresProof, 'native-provisioning-v1');
+  assert.equal(evaluate(['WARNING: first diagnostic'], v2, new Date('2026-12-31T00:00:00Z')).ok, true);
+
+  for (const [bad, pattern] of [
+    [{ schemaVersion: 3, groups: [] }, /Unsupported diagnostic ledger schemaVersion/],
+    [{ schemaVersion: 2, groups: [], extra: true }, /Unknown diagnostic ledger key/],
+    [{ schemaVersion: 2, groups: [{ ...v2.groups[0], id: 'Bad_Id' }] }, /kebab-case id/],
+    [{ schemaVersion: 2, groups: [v2.groups[0], v2.groups[0]] }, /Duplicate diagnostic group id/],
+    [{ schemaVersion: 2, groups: [{ ...v2.groups[0], diagnostics: [] }] }, /nonempty diagnostics array/],
+    [{ schemaVersion: 2, groups: [{ ...v2.groups[0], reason: [] }] }, /Exception requires reason/],
+    [{ schemaVersion: 2, groups: [{ ...v2.groups[0], unknownKey: 1 }] }, /Unknown diagnostic group key/],
+    [{ schemaVersion: 2, groups: [{ ...v2.groups[0], diagnostics: [{ diagnostic: 'x', bogus: 1 }] }] }, /Unknown diagnostic item key/],
+  ]) {
+    assert.throws(() => expandDiagnosticExceptions(bad), pattern);
+  }
 });

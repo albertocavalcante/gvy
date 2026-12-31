@@ -1,0 +1,79 @@
+{
+  "id": "openrewrite-closure-layout",
+  "issue": "https://github.com/albertocavalcante/gvy/issues/393",
+  "responsibleScope": "gvy formatter maintainers",
+  "lastVerified": "2026-12-30",
+  "reviewDue": "2027-01-06",
+  "reason": "AutoFormat removes the opening space before explicit Groovy parameters and expands inline closures. Restore spacing on the syntax tree and keep simple single-statement bodies inline.",
+  "upstreamStatus": "Reproduced with rewrite-groovy 8.84.1 and 8.90.4. Upstream #8812 addresses wrapping in v8.92.2. Its effect on parameter spacing remains unverified. Local reproduction prepared for human review. No upstream submission.",
+  "upstreamTrigger": "Recheck both behaviors with an obtainable rewrite-groovy release containing openrewrite/rewrite#8812 or a parameter-spacing fix.",
+  "evidence": [
+    "https://github.com/albertocavalcante/gvy/issues/393",
+    "https://github.com/albertocavalcante/gvy/pull/2799",
+    "https://github.com/openrewrite/rewrite/pull/8812",
+    "https://github.com/openrewrite/rewrite/releases/tag/v8.92.2",
+    "https://repo.maven.apache.org/maven2/org/openrewrite/rewrite-groovy/maven-metadata.xml"
+  ],
+  "nextAction": "Repeat raw AutoFormat for typed, multiple, nested and multiline parameters. Test the candidate in gvy with each compensation disabled independently.",
+  "removalCriteria": "Remove the corresponding helper only after raw output and gvy without it preserve parameter spacing or inline layout on both passes. Retain token validation, formatter regressions and the two packaged NO_OP checks.",
+  "coverPaths": [
+    "gradle/libs.versions.toml",
+    "MODULE.bazel"
+  ],
+  "sources": [
+    {
+      "id": "manual:openrewrite-closure-layout",
+      "sha256": "4269821b0beba98d9648fdef2c0cd8efb294f0444cba3cbfe25297acff9810ed"
+    }
+  ],
+  "history": [
+    {
+      "date": "2026-12-30",
+      "kind": "review",
+      "summary": [
+        "2026-12-30 review (read-only GitHub API, Maven Central metadata and upstream source inspection",
+        "only; no candidate, replacement or gvy build was executed, no tracker comment was posted, and",
+        "gvy source fingerprints are unchanged; candidate integration remains pending).",
+        "openrewrite/rewrite latest GitHub release is v8.148.0 (2026-12-30), while Maven Central metadata",
+        "for org.openrewrite:rewrite-groovy, rewrite-core and rewrite-java still lists 8.90.4 as",
+        "latest/release (lastUpdated 2026-08-24) and the rewrite-groovy 8.148.0 POM and 8.92.2 JAR return",
+        "HTTP 404 there; gvy pins 8.84.1. Since 2026-12-25, commits under rewrite-groovy/ consist only of",
+        "test commit 03f08f6f0 (#10715, HasMinimumJavaVersionTest.java), with zero commits under",
+        "rewrite-groovy/src/main, TabsAndIndentsVisitor.java, rewrite-java/format or rewrite-java/style.",
+        "No obtainable Maven Central release contains openrewrite/rewrite#8812 and no parameter-spacing",
+        "fix was found, so the 2026-12-18 raw AutoFormat observations for obtainable versions stand; no",
+        "candidate was executed. Removal criteria are not met; the workaround stays."
+      ]
+    },
+    {
+      "date": "2026-12-25",
+      "kind": "review",
+      "summary": [
+        "2026-12-25 review (GitHub API, Maven Central, BCR and upstream source inspection only; no",
+        "candidate, replacement or gvy build was executed, and gvy source fingerprints are unchanged;",
+        "candidate integration remains pending). openrewrite/rewrite latest GitHub release is v8.142.2",
+        "(2026-12-24), but Maven Central rewrite-groovy, rewrite-core and rewrite-java still list 8.90.4",
+        "as latest (lastUpdated 2026-08-24) and the rewrite-groovy 8.92.2, 8.110.0 and 8.138.0 jars",
+        "return HTTP 404 there; gvy pins 8.84.1. Commits since 2026-12-18 under rewrite-groovy/ and the",
+        "rewrite-java format and style packages: 2fe7c7678 (/// doc comment margin), 20700adb4 (test",
+        "dependencies), 04ed6d82f (removes unused private methods, TabsAndIndentsVisitor) and 8ab3e2b26",
+        "(trailing whitespace in tests). No obtainable release contains rewrite#8812 (merged after 8.90.4",
+        "was published) and none of the commits above is a parameter-spacing fix, so the 2026-12-18 raw",
+        "AutoFormat results for the obtainable versions stand. Removal criteria are not met; the",
+        "workaround stays."
+      ]
+    },
+    {
+      "date": "2026-12-18",
+      "kind": "initial",
+      "summary": [
+        "On 2026-12-18 UTC with JDK 21 and Groovy 4.0.33, raw AutoFormat on both versions removed the",
+        "space before the parameter in `list.each { it ->` and split `collect { a -> a * 2 }` across",
+        "three lines. Maven Central metadata served 8.90.4 as latest. Requests for 8.92.2 and 8.136.1",
+        "jars returned 404 there. Neither release was executed. The old packaged server failed",
+        "closure.edits. The repaired 8.84.1 integration passed the formatter suite and both packaged",
+        "formatting scenarios."
+      ]
+    }
+  ]
+}

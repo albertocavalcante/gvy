@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { evaluate } from './bazel-diagnostics.mjs';
+import { evaluate, expandDiagnosticExceptions } from './bazel-diagnostics.mjs';
 
 export const schemaVersion = 1;
 export const GRADLE_DOCS_VERSION_TOKEN = '<gradle-version>';
@@ -21,16 +21,17 @@ export function readWrapperGradleVersion(rootDir = process.cwd()) {
 }
 
 export function validateNativeDiagnosticPolicy(entries, now = new Date()) {
-  evaluate([], entries, now);
+  const expanded = expandDiagnosticExceptions(entries);
+  evaluate([], expanded, now);
   const expected = ['linux-x86_64', 'macos-aarch64', 'windows-x86_64'].map(platform =>
     `[emitter kotlin-native bundle provisioning] Kotlin/Native bundle directory <konan>/kotlin-native-prebuilt-${platform}-2.5.0 is not empty. Native bundle files will be overwritten.`);
   const fields = ['diagnostic', 'owner', 'issue', 'reason', 'nextAction', 'acceptance', 'expires', 'requiresProof'];
-  if (entries.length !== 3 || entries.some(entry => entry.requiresProof !== 'native-provisioning-v1' ||
+  if (expanded.length !== 3 || expanded.some(entry => entry.requiresProof !== 'native-provisioning-v1' ||
       Object.keys(entry).some(key => !fields.includes(key))) ||
-      !expected.every(diagnostic => entries.some(entry => entry.diagnostic === diagnostic))) {
+      !expected.every(diagnostic => expanded.some(entry => entry.diagnostic === diagnostic))) {
     throw new Error('Invalid Native conditional diagnostic policy');
   }
-  return entries;
+  return expanded;
 }
 
 export function loadNativeDiagnosticPolicy(now = new Date()) {
@@ -297,12 +298,13 @@ export function checkGradleDiagnostics({ log, commandExitCode, captureExitCode, 
   const complete = errors.length === 0;
   let policy = { ok: false, unexpected: diagnostics, accepted: [], exceptions: [] };
   try {
-    evaluate([], exceptions, now); // Validate all entries, including conditional debt.
-    if (exceptions.some(entry => entry.requiresProof !== undefined && entry.requiresProof !== 'native-provisioning-v1')) {
+    const expanded = expandDiagnosticExceptions(exceptions);
+    evaluate([], expanded, now); // Validate all entries, including conditional debt.
+    if (expanded.some(entry => entry.requiresProof !== undefined && entry.requiresProof !== 'native-provisioning-v1')) {
       throw new Error('Unknown conditional proof kind');
     }
-    const unconditional = exceptions.filter(entry => entry.requiresProof === undefined);
-    policy = { ...evaluate(diagnostics, unconditional, now), exceptions };
+    const unconditional = expanded.filter(entry => entry.requiresProof === undefined);
+    policy = { ...evaluate(diagnostics, unconditional, now), exceptions: expanded };
   } catch (error) {
     errors.push(`Diagnostic policy: ${error.message}`);
   }
@@ -373,7 +375,7 @@ function main(args) {
     bytes = readFileSync(options.log);
     log = bytes.toString('utf8');
   } catch (error) { errors.push(`Cannot read Gradle log: ${error.code ?? error.message}`); }
-  try { exceptions = JSON.parse(readFileSync(options.baseline, 'utf8')); }
+  try { exceptions = expandDiagnosticExceptions(JSON.parse(readFileSync(options.baseline, 'utf8'))); }
   catch (error) { errors.push(`Cannot read diagnostic policy: ${error.message}`); }
   try { exceptions = [...exceptions, ...loadNativeDiagnosticPolicy()]; }
   catch (error) { errors.push(`Cannot read Native conditional diagnostic policy: ${error.message}`); }
