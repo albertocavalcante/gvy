@@ -249,23 +249,3 @@ data class GenericError(
 ) : ErrorDetails {
     override val type: String = errorCode
 }
-
-/**
- * Legacy server status enum for backwards compatibility.
- *
- * @deprecated Use [Health] and [StatusNotification] instead.
- */
-@Deprecated("Use Health enum and StatusNotification with quiescent field", ReplaceWith("Health"))
-enum class ServerStatus {
-    /** Server is initializing (after `initialize` but before ready). */
-    Starting,
-
-    /** Server is fully ready to handle requests. */
-    Ready,
-
-    /** Server is performing background indexing. */
-    Indexing,
-
-    /** An error occurred during initialization. */
-    Error,
-}

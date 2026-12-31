@@ -95,7 +95,7 @@ class HarnessLanguageClient(policy: ScriptedClientResponses? = null) : DocumentA
     private val messagesStorage = LinkedBlockingDeque<MessageParams>()
 
     /**
-     * CompletableFuture that completes when the server sends `groovy/status` with status="Ready".
+     * CompletableFuture that completes when the server sends `groovy/status` with `health=Ok` and `quiescent=true`.
      *
      * E2E tests can await this future to synchronize with server initialization instead of
      * using brittle Thread.sleep() calls.
@@ -271,9 +271,9 @@ class HarnessLanguageClient(policy: ScriptedClientResponses? = null) : DocumentA
     /**
      * Handles the `groovy/status` notification from the server.
      *
-     * When the server signals "Ready" status, this completes the [readyFuture]
-     * allowing E2E tests to proceed with their assertions. If the server signals
-     * "Error" status, the future is completed exceptionally so tests fail fast.
+     * When the server signals `health == Health.Ok` and `quiescent == true`, this completes [readyFuture]
+     * so E2E tests can proceed with their assertions. If the server signals `health == Health.Error`,
+     * the future is completed exceptionally so tests fail fast.
      */
     override fun groovyStatus(status: StatusNotification) {
         logger.info {

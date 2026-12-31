@@ -64,13 +64,11 @@ interface MockLanguageClient {
     Starting: number;
     Running: number;
   };
-  ProgressType: sinon.SinonStub;
 }
 
 interface ClientStub {
   state: number;
   onDidChangeState: sinon.SinonStub;
-  onProgress: sinon.SinonStub;
   onNotification: sinon.SinonStub;
 }
 
@@ -95,6 +93,8 @@ interface StatusNotification {
   message?: string;
   filesIndexed?: number;
   filesTotal?: number;
+  errorCode?: string;
+  errorDetails?: unknown;
 }
 
 /**
@@ -201,17 +201,11 @@ describe("StatusBar", () => {
       Running: 3,
     };
 
-    mockLanguageClient = {
-      State,
-      ProgressType: sinon.stub().callsFake(function () {
-        return {};
-      }),
-    };
+    mockLanguageClient = { State };
 
     clientStub = {
       state: State.Stopped,
       onDidChangeState: sinon.stub().returns({ dispose: sinon.stub() }),
-      onProgress: sinon.stub().returns({ dispose: sinon.stub() }),
       // Basic stub required by all tests; individual suites may override with more specific behavior
       onNotification: sinon.stub().returns({ dispose: sinon.stub() }),
     };
@@ -234,11 +228,6 @@ describe("StatusBar", () => {
       vscode: mockVscode,
       "basevsc/status": loadStatusLibrary(mockVscode),
       "vscode-languageclient/node": mockLanguageClient,
-      "vscode-languageclient": {
-        WorkDoneProgressBegin: {},
-        WorkDoneProgressReport: {},
-        WorkDoneProgressEnd: {},
-      },
       "./languageStatus": mockLanguageStatus,
       "./errorNotificationHandler": {
         showErrorNotification: showErrorNotificationStub,
@@ -289,7 +278,9 @@ describe("StatusBar", () => {
       statusBarModule.registerStatusBarItem(clientStub);
 
       assert.isTrue(clientStub.onDidChangeState.calledOnce);
-      assert.isTrue(clientStub.onProgress.calledOnce);
+      assert.isTrue(
+        clientStub.onNotification.calledWith("groovy/status", sinon.match.func),
+      );
     });
   });
 
@@ -333,23 +324,23 @@ describe("StatusBar", () => {
       const firstClient = {
         ...clientStub,
         onDidChangeState: sinon.stub().returns({ dispose: sinon.stub() }),
-        onProgress: sinon.stub().returns({ dispose: sinon.stub() }),
+        onNotification: sinon.stub().returns({ dispose: sinon.stub() }),
       };
 
       statusBarModule.setClient(firstClient);
       const firstStateDisposable = firstClient.onDidChangeState.returnValues[0];
-      const firstProgressDisposable = firstClient.onProgress.returnValues[0];
+      const firstStatusDisposable = firstClient.onNotification.returnValues[0];
 
       const secondClient = {
         ...clientStub,
         onDidChangeState: sinon.stub().returns({ dispose: sinon.stub() }),
-        onProgress: sinon.stub().returns({ dispose: sinon.stub() }),
+        onNotification: sinon.stub().returns({ dispose: sinon.stub() }),
       };
 
       statusBarModule.setClient(secondClient);
 
       assert.isTrue(firstStateDisposable.dispose.calledOnce);
-      assert.isTrue(firstProgressDisposable.dispose.calledOnce);
+      assert.isTrue(firstStatusDisposable.dispose.calledOnce);
     });
 
     it("should subscribe to client state changes", () => {
@@ -358,10 +349,12 @@ describe("StatusBar", () => {
       assert.isTrue(clientStub.onDidChangeState.calledOnce);
     });
 
-    it("should subscribe to progress notifications", () => {
+    it("should subscribe to groovy/status notifications", () => {
       statusBarModule.setClient(clientStub);
 
-      assert.isTrue(clientStub.onProgress.calledOnce);
+      assert.isTrue(
+        clientStub.onNotification.calledWith("groovy/status", sinon.match.func),
+      );
     });
 
     it("should update status bar text to stopped when client is undefined", () => {
@@ -378,172 +371,6 @@ describe("StatusBar", () => {
       stateChangeHandler({ newState: mockLanguageClient.State.Running });
 
       assert.include(statusBarItemStub.text, "$(pass-filled)");
-    });
-  });
-
-  describe("progress notification handling", () => {
-    let progressHandler: (notification: {
-      kind: string;
-      title?: string;
-      message?: string;
-    }) => void;
-
-    beforeEach(() => {
-      statusBarModule.registerStatusBarItem();
-      statusBarModule.setClient(clientStub);
-      progressHandler = clientStub.onProgress.firstCall.args[2];
-    });
-
-    it("should update state on progress begin", () => {
-      progressHandler({
-        kind: "begin",
-        title: "Resolving dependencies",
-        message: "Connecting to Gradle...",
-      });
-
-      assert.include(statusBarItemStub.text, "Deps");
-    });
-
-    it("should update message on progress report", () => {
-      progressHandler({
-        kind: "begin",
-        title: "Resolving dependencies",
-        message: "Starting...",
-      });
-
-      progressHandler({
-        kind: "report",
-        message: "Found 50 dependencies",
-      });
-
-      assert.include(statusBarItemStub.text, "Deps");
-    });
-
-    it("should transition to ready on progress end", () => {
-      progressHandler({
-        kind: "begin",
-        title: "Resolving dependencies",
-      });
-
-      progressHandler({
-        kind: "end",
-        message: "Complete",
-      });
-
-      assert.include(statusBarItemStub.text, "$(pass-filled)");
-    });
-
-    it("should handle concurrent progress tasks", () => {
-      // Start two tasks
-      progressHandler({
-        kind: "begin",
-        title: "Resolving dependencies",
-      });
-
-      progressHandler({
-        kind: "begin",
-        title: "Indexing",
-      });
-
-      // End first task - should NOT transition to ready
-      progressHandler({
-        kind: "end",
-      });
-
-      assert.notInclude(statusBarItemStub.text, "$(pass-filled)");
-
-      // End second task - NOW should transition to ready
-      progressHandler({
-        kind: "end",
-      });
-
-      assert.include(statusBarItemStub.text, "$(pass-filled)");
-    });
-  });
-
-  describe("state inference from messages", () => {
-    let progressHandler: (notification: {
-      kind: string;
-      message?: string;
-    }) => void;
-
-    beforeEach(() => {
-      statusBarModule.registerStatusBarItem();
-      statusBarModule.setClient(clientStub);
-      progressHandler = clientStub.onProgress.firstCall.args[2];
-    });
-
-    it('should detect error state from "failed" keyword', () => {
-      progressHandler({
-        kind: "begin",
-        message: "Dependency resolution failed",
-      });
-
-      assert.include(statusBarItemStub.text, "$(warning)");
-    });
-
-    it('should detect error state from "error" keyword', () => {
-      progressHandler({
-        kind: "begin",
-        message: "Error connecting to Maven",
-      });
-
-      assert.include(statusBarItemStub.text, "$(warning)");
-    });
-
-    it('should detect resolving-deps from "gradle" keyword', () => {
-      progressHandler({
-        kind: "begin",
-        message: "Connecting to Gradle",
-      });
-
-      assert.include(statusBarItemStub.text, "Deps");
-    });
-
-    it('should detect resolving-deps from "maven" keyword', () => {
-      progressHandler({
-        kind: "begin",
-        message: "Resolving Maven dependencies",
-      });
-
-      assert.include(statusBarItemStub.text, "Deps");
-    });
-
-    it('should detect resolving-deps from "dependencies" keyword', () => {
-      progressHandler({
-        kind: "begin",
-        message: "Loading dependencies",
-      });
-
-      assert.include(statusBarItemStub.text, "Deps");
-    });
-
-    it('should detect indexing from "compiling" keyword', () => {
-      progressHandler({
-        kind: "begin",
-        message: "Compiling workspace",
-      });
-
-      assert.include(statusBarItemStub.text, "Indexing");
-    });
-
-    it('should detect indexing from "analyzing" keyword', () => {
-      progressHandler({
-        kind: "begin",
-        message: "Analyzing source files",
-      });
-
-      assert.include(statusBarItemStub.text, "Indexing");
-    });
-
-    it("should prioritize error over other keywords", () => {
-      progressHandler({
-        kind: "begin",
-        message: "Gradle indexing failed",
-      });
-
-      // Should show degraded (warning), not indexing
-      assert.include(statusBarItemStub.text, "$(warning)");
     });
   });
 
@@ -619,10 +446,11 @@ describe("StatusBar", () => {
     });
 
     it("should preserve granular state when transitioning to Running", () => {
-      // First set a granular state via progress
-      const progressHandler = clientStub.onProgress.firstCall.args[2];
-      progressHandler({
-        kind: "begin",
+      // First set a granular state via groovy/status
+      const statusHandler = clientStub.onNotification.firstCall.args[1];
+      statusHandler({
+        health: "ok",
+        quiescent: false,
         message: "Resolving dependencies",
       });
 
@@ -635,20 +463,15 @@ describe("StatusBar", () => {
   });
 
   describe("background colors", () => {
-    let progressHandler: (notification: {
-      kind: string;
-      message?: string;
-    }) => void;
-
     beforeEach(() => {
       statusBarModule.registerStatusBarItem();
       statusBarModule.setClient(clientStub);
-      progressHandler = clientStub.onProgress.firstCall.args[2];
     });
 
     it("should set warning background for degraded state", () => {
-      progressHandler({
-        kind: "begin",
+      clientStub.onNotification.firstCall.args[1]({
+        health: "warning",
+        quiescent: true,
         message: "Build failed",
       });
 
@@ -986,13 +809,21 @@ describe("StatusBar", () => {
     });
 
     it("reads as separate sentences to a screen reader", () => {
-      const progressHandler = clientStub.onProgress.firstCall.args[2];
-      progressHandler({ kind: "begin", message: "Compiling classes" });
+      const statusHandler = clientStub.onNotification.firstCall.args[1];
+      statusHandler({
+        health: "ok",
+        quiescent: false,
+        message: "Indexing classes",
+      });
       assert.equal(
         statusBarItemStub.accessibilityInformation?.label,
-        "Groovy: Working, Indexing. Activity: Compiling classes. Extension v0.4.8",
+        "Groovy: Working, Indexing. Activity: Indexing classes. Extension v0.4.8",
       );
-      progressHandler({ kind: "report", message: "Downloading..." });
+      statusHandler({
+        health: "ok",
+        quiescent: false,
+        message: "Downloading...",
+      });
       assert.include(
         statusBarItemStub.accessibilityInformation?.label,
         "Activity: Downloading... Extension",
@@ -1007,9 +838,10 @@ describe("StatusBar", () => {
     });
 
     it("should include progress message in tooltip when active", () => {
-      const progressHandler = clientStub.onProgress.firstCall.args[2];
-      progressHandler({
-        kind: "begin",
+      const statusHandler = clientStub.onNotification.firstCall.args[1];
+      statusHandler({
+        health: "ok",
+        quiescent: false,
         message: "Downloading dependencies...",
       });
 
@@ -1083,8 +915,12 @@ describe("StatusBar", () => {
     beforeEach(() => {
       statusBarModule.registerStatusBarItem(clientStub, extensionVersion);
       statusBarModule.getStatusBarManager()?.setServerVersion(serverVersion);
-      const progressHandler = clientStub.onProgress.firstCall.args[2];
-      progressHandler({ kind: "begin", message: activity });
+      const statusHandler = clientStub.onNotification.firstCall.args[1];
+      statusHandler({
+        health: "ok",
+        quiescent: false,
+        message: activity,
+      });
     });
 
     for (const [name, value] of [
@@ -1134,7 +970,7 @@ describe("StatusBar", () => {
         health: "error",
         quiescent: true,
         errorCode: "GRADLE_JDK_INCOMPATIBLE",
-      } as StatusNotification);
+      });
       assert.isTrue(showErrorNotificationStub.notCalled);
 
       statusHandler({
@@ -1142,7 +978,7 @@ describe("StatusBar", () => {
         quiescent: true,
         errorCode: "GRADLE_JDK_INCOMPATIBLE",
         errorDetails,
-      } as unknown as StatusNotification);
+      });
       assert.isTrue(
         showErrorNotificationStub.calledOnceWith(
           "GRADLE_JDK_INCOMPATIBLE",
@@ -1242,28 +1078,6 @@ describe("StatusBar", () => {
       // File counts should not be shown
       assert.notInclude(statusBarItemStub.text, "/");
       assert.include(statusBarItemStub.text, "$(pass-filled)");
-    });
-
-    it("should ignore progress inference when receiving groovy/status notifications", () => {
-      // First receive a groovy/status notification with file counts
-      statusHandler({
-        health: "ok",
-        quiescent: false,
-        message: "Indexing 10/100 files",
-        filesIndexed: 10,
-        filesTotal: 100,
-      });
-
-      // Then receive a progress notification (legacy fallback)
-      const progressHandler = clientStub.onProgress.firstCall.args[2];
-      progressHandler({
-        kind: "begin",
-        message: "Resolving dependencies", // Would normally trigger resolving-deps
-      });
-
-      // Should still show indexing with file counts, not deps
-      // (because groovy/status takes precedence)
-      assert.include(statusBarItemStub.text, "10/100");
     });
 
     it("should update progress message from groovy/status", () => {
