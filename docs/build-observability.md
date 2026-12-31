@@ -170,7 +170,8 @@ Bazel version and all four metadata values must match the context. An existing a
 revision cannot satisfy that check. This binding checks producer consistency; it is not cryptographic attestation of a
 checkout or a substitute for the workflow's checkout verification.
 
-A valid stream has exactly one start and finish event, all announced child IDs, no duplicate event IDs, and a final
+A valid stream has exactly one start and finish event, all announced child IDs, no duplicate non-`fetch` event IDs
+(repeated `fetch` events from shared URLs or retried downloads are counted in `repeatedFetches`), and a final
 `lastMessage`. `finished.exitCode.code` must match the actual command exit code. The checker fails on malformed or
 truncated JSON, absent artifacts/metadata, mismatched identity, failed actions/targets, aborted events, failed/flaky
 summaries and retried attempts. A successful `test` invocation must contain test summaries. Incompatible targets with

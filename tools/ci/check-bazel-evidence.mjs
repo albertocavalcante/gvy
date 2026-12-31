@@ -37,7 +37,7 @@ function validateContext(context) {
 export function evaluateEvidence(text, context, exitCode, captureExitCode = 0) {
   const result = {
     schemaVersion: 1, ok: false, complete: false, context: null, errors: [],
-    commandExitCode: exitCode, captureExitCode, bazelExitCode: null, eventCount: 0,
+    commandExitCode: exitCode, captureExitCode, bazelExitCode: null, eventCount: 0, repeatedFetches: 0,
     actions: { reported: 0, succeeded: 0, failed: 0, byMnemonic: {} },
     targets: { succeeded: 0, failed: 0, skipped: 0, aborted: 0 },
     tests: { attempts: 0, locallyCachedAttempts: 0, remotelyCachedAttempts: 0, summaries: [] },
@@ -76,7 +76,12 @@ export function evaluateEvidence(text, context, exitCode, captureExitCode = 0) {
     if (!isObject(event) || !isObject(event.id) || Object.keys(event.id).length !== 1) { fail('Invalid event ID'); malformed = true; continue; }
     let key;
     try { key = eventKey(event.id); } catch { fail('Invalid or deeply nested event ID'); malformed = true; continue; }
-    if (seen.has(key)) { fail('Duplicate event ID'); malformed = true; }
+    if (seen.has(key)) {
+      // Bazel emits one fetch event per download call keyed only by URL and downloader,
+      // so shared URLs and allow_fail retries legitimately reuse a fetch event ID.
+      if (isObject(event.id) && Object.hasOwn(event.id, 'fetch')) result.repeatedFetches++;
+      else { fail('Duplicate event ID'); malformed = true; }
+    }
     seen.add(key);
     pending.delete(key);
     if (event.children !== undefined && !Array.isArray(event.children)) { fail('Invalid children list'); malformed = true; continue; }
