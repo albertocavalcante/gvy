@@ -32,9 +32,34 @@ class IdentifierRangesUnicodeBoundaryTest {
     }
 
     @Test
+    fun `a range that ends before an adjacent GString interpolation marker contains the name`() {
+        val shorthand = TextIndex("\"\$name\$it\"")
+        assertEquals(
+            Range(Position(0, 2), Position(0, 6)),
+            firstNameOccurrence(shorthand, Range(Position(0, 2), Position(0, 6)), "name"),
+        )
+        val braced = TextIndex("\"\$name\${it}\"")
+        assertEquals(
+            Range(Position(0, 2), Position(0, 6)),
+            firstNameOccurrence(braced, Range(Position(0, 2), Position(0, 6)), "name"),
+        )
+    }
+
+    @Test
+    fun `a range ending at the end of text does not read past the text`() {
+        val index = TextIndex("\$value")
+        assertEquals(
+            Range(Position(0, 1), Position(0, 6)),
+            firstNameOccurrence(index, Range(Position(0, 1), Position(0, 6)), "value"),
+        )
+    }
+
+    @Test
     fun `a dollar inside the searched range still joins an identifier`() {
         val index = TextIndex("x\$value + \$value")
         assertNull(firstNameOccurrence(index, Range(Position(0, 0), Position(0, 17)), "value"))
+        val suffix = TextIndex("a\$b")
+        assertNull(firstNameOccurrence(suffix, Range(Position(0, 0), Position(0, 3)), "a"))
     }
 
     @Test
