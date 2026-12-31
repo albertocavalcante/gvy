@@ -25,6 +25,14 @@ pre-commit:
     extension-lint:
       glob: 'editors/code/**/*.ts'
       run: cd editors/code && pnpm run check-types && pnpm run lint
+    tools-typecheck:
+      glob: '{tools/**/*.mts,tools/tsconfig.json}'
+      run: |
+        if [ ! -x editors/code/node_modules/.bin/tsc ]; then
+          echo "Missing editors/code/node_modules/.bin/tsc; run: pnpm --dir editors/code install --frozen-lockfile --ignore-scripts" >&2
+          exit 1
+        fi
+        pnpm --dir editors/code exec tsc --noEmit -p ../../tools/tsconfig.json
     extension-format:
       glob: 'editors/code/**/*.{ts,js,json,css,md,yaml,yml}'
       run: editors/code/node_modules/.bin/prettier --check {staged_files}

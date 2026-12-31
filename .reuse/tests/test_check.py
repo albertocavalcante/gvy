@@ -98,6 +98,21 @@ class HeaderTests(unittest.TestCase):
                 self.assertEqual([], check.header_errors(path, valid))
                 self.assertTrue(check.header_errors(path, wrong))
 
+    def test_typescript_module_sources_require_slash_comments(self) -> None:
+        valid_line = (
+            b"// SPDX-FileCopyrightText: Alice\n// SPDX-License-Identifier: Apache-2.0\nexport const ok = true;\n"
+        )
+        valid_block = b"/*\n * SPDX-FileCopyrightText: Alice\n * SPDX-License-Identifier: Apache-2.0\n */\nexport const ok = true;\n"
+        wrong = b"# SPDX-FileCopyrightText: Alice\n# SPDX-License-Identifier: Apache-2.0\nexport const ok = true;\n"
+        for suffix in (".mts", ".cts"):
+            path = Path(f"tools/ci/helper{suffix}")
+            with self.subTest(suffix=suffix):
+                self.assertTrue(check.maintained(path, b""))
+                self.assertEqual([], check.header_errors(path, valid_line))
+                self.assertEqual([], check.header_errors(path, valid_block))
+                self.assertTrue(check.header_errors(path, wrong))
+                self.assertTrue(check.header_errors(path, b"export const ok = true;\n"))
+
     def test_runtime_sources_and_explicit_imports_have_distinct_policies(self) -> None:
         self.assertTrue(check.maintained(Path("build-tool/src/main/kotlin/gvy/build/Build.kt"), b""))
         self.assertTrue(check.maintained(Path("build-tool/src/main/resources/runtime.gradle"), b""))
