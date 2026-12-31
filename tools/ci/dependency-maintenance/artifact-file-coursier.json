@@ -2,8 +2,8 @@
   "id": "artifact-file-coursier",
   "issue": "https://github.com/albertocavalcante/gvy/issues/1029",
   "responsibleScope": "gvy Bazel dependency maintainers",
-  "lastVerified": "2026-12-28",
-  "reviewDue": "2027-01-04",
+  "lastVerified": "2026-12-31",
+  "reviewDue": "2027-03-01",
   "reason": "Avoid KeyError for fileless GMM artifacts in two Coursier loops.",
   "upstreamStatus": "Upstream 7.2 changed the first loop (private/rules/coursier.bzl now uses artifact.get(\"file\", None)) but the later jar-index loop still evaluates artifact[\"file\"] directly (source inspection 2026-11-18). One of the two patched sites is therefore narrowed upstream and one remains; neither was executed. 2026-12-11 recheck: no upstream release or change satisfying the trigger was found (details in verification). 2026-12-20 recheck: rules_jvm_external 7.3 (2026-12-15) private/rules/coursier.bzl retains 12 direct artifact[\"file\"] references; untested.",
   "upstreamTrigger": "Evaluate released rules_jvm_external 7.2 and Coursier 2.1.26 against this exact patch case.",
@@ -40,6 +40,18 @@
     }
   ],
   "history": [
+    {
+      "date": "2026-12-31",
+      "kind": "review",
+      "summary": [
+        "2026-12-31 review (read-only GitHub API and repo inspection; no candidate executed):",
+        "bazel-contrib/rules_jvm_external remains at 7.3 (2026-12-15, HEAD 15e5f2df6, pinning Coursier",
+        "v2.1.24) and coursier/coursier latest stable remains v2.1.27 (2026-11-18, HEAD c47154a85).",
+        "gvy remains on rules_jvm_external 6.10 (with rules_kotlin 2.5.0). Neither missing-file-key",
+        "path was executed against 7.3; removal criteria not met. Renewed on 60-day cadence to",
+        "2027-03-01."
+      ]
+    },
     {
       "date": "2026-12-28",
       "kind": "review",

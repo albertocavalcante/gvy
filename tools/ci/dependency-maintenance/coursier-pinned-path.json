@@ -2,8 +2,8 @@
   "id": "coursier-pinned-path",
   "issue": "https://github.com/albertocavalcante/gvy/issues/1029",
   "responsibleScope": "gvy Bazel dependency maintainers",
-  "lastVerified": "2026-12-28",
-  "reviewDue": "2027-01-04",
+  "lastVerified": "2026-12-31",
+  "reviewDue": "2027-03-01",
   "reason": "Relativize pinned Coursier v1 cache paths when returned paths are absolute.",
   "upstreamStatus": "Upstream 7.2 has no equivalent to this pinned-path relativization in private/rules/coursier.bzl (pinned downloads still use v1/<file> from the lock content); equivalence or necessity was not executed. gvy currently does not use pinned mode (maven-lock), so this patch is exercised only when lock enforcement is restored. 2026-12-11 recheck: no upstream release or change satisfying the trigger was found (details in verification). 2026-12-20 recheck: rules_jvm_external 7.3 (2026-12-15) introduces lock-file format v4; gvy remains unpinned and 7.3 pinned mode is untested.",
   "upstreamTrigger": "Evaluate released rules_jvm_external 7.2 and Coursier 2.1.26 against this exact patch case.",
@@ -40,6 +40,17 @@
     }
   ],
   "history": [
+    {
+      "date": "2026-12-31",
+      "kind": "review",
+      "summary": [
+        "2026-12-31 review (read-only GitHub API and repo inspection; no candidate executed):",
+        "bazel-contrib/rules_jvm_external remains at 7.3 (2026-12-15, HEAD 15e5f2df6, lock-file format",
+        "v4) and coursier/coursier latest stable remains v2.1.27 (HEAD c47154a85). gvy remains",
+        "unpinned on 6.10, so pinned-path relativization remains untested on 7.3; removal criteria not",
+        "met. Renewed on 60-day cadence to 2027-03-01."
+      ]
+    },
     {
       "date": "2026-12-28",
       "kind": "review",

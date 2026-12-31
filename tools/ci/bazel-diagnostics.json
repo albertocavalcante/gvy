@@ -5,7 +5,7 @@
       "id": "wire-scip-generated-kotlin",
       "owner": "build tooling maintainers",
       "issue": "https://github.com/albertocavalcante/gvy/issues/1599",
-      "expires": "2027-01-05",
+      "expires": "2027-03-01",
       "reason": [
         "Wire 6.4.5 emits this diagnostic in generated SCIP sources; protocol aliases must remain",
         "compatible."
@@ -28,7 +28,7 @@
       "id": "kmp-common-test-typealias-jdeps",
       "owner": "build tooling maintainers",
       "issue": "https://github.com/albertocavalcante/gvy/issues/1601",
-      "expires": "2027-01-05",
+      "expires": "2027-03-01",
       "reason": [
         "KMP commonTest imports the compile-time kotlin.test.Test typealias; jdeps cannot see the erased",
         "metadata dependency."
@@ -49,7 +49,7 @@
       "id": "build-tool-test-moderate-timeout",
       "owner": "build and test maintainers",
       "issue": "https://github.com/albertocavalcante/gvy/issues/1607",
-      "expires": "2027-01-05",
+      "expires": "2027-03-01",
       "reason": [
         "Observed build-tool runtime is 52.6s on macOS vs 20.8s on Linux; a portable moderate budget",
         "avoids a fragile 60s timeout. Bazel emits this advice only when the target runs fast enough for",

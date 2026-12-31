@@ -2,8 +2,8 @@
   "id": "codenarc-analysis-failure-propagation",
   "issue": "https://github.com/albertocavalcante/gvy/issues/1740",
   "responsibleScope": "gvy diagnostics and CodeNarc adapter maintainers",
-  "lastVerified": "2026-12-30",
-  "reviewDue": "2027-01-06",
+  "lastVerified": "2026-12-31",
+  "reviewDue": "2027-03-01",
   "reason": "The batch FilesSourceAnalyzer catches Throwable and omits a failed file, so one-document analysis can look successfully empty. Its failOnError mode creates AnalyzerException without the original cause, losing cancellation/fatal identity. Second purpose (#2532): for a rule that asks for an AST past the default phase, CodeNarc compiles the linted text itself with a plain compilation unit, which runs the local AST transforms of that text outside gvy's analysis policy; the adapter therefore supplies those rules an AST compiled by gvy's analysis parser instead.",
   "upstreamStatus": "Reproduced with pinned CodeNarc 3.7.0-groovy-4.0 and Groovy 4.0.33. Official GitHub release v4.0.0 exists; FilesSourceAnalyzer source is byte-identical across v3.7.0, v4.0.0 and master as of 2026-11-18 (identical checksums). This is source inspection, not an executed 4.0.0 artifact or compatibility test. No released replacement preserving the required behavior has been verified. No upstream report submitted. 2026-12-11 recheck: no upstream release or change satisfying the trigger was found (details in verification).",
   "upstreamTrigger": "Evaluate a supported released CodeNarc source-analysis API that propagates original ordinary/cancellation/fatal faults and preserves file paths, source metadata, filtering, exclusions and result shape. Verify artifact/runtime compatibility before adopting a candidate. For #2532, also evaluate a released CodeNarc hook that lets the caller supply the AST or the compiler configuration used for rules with a later compile phase.",
@@ -41,6 +41,18 @@
     }
   ],
   "history": [
+    {
+      "date": "2026-12-31",
+      "kind": "review",
+      "summary": [
+        "2026-12-31 review (read-only GitHub API, Maven Central and repo inspection; no candidate",
+        "executed): CodeNarc/CodeNarc latest release remains v4.0.0 (2026-07-18, Maven Central 4.0.0;",
+        "HEAD 6c465a4be, 2026-12-30) with zero commits to FilesSourceAnalyzer.groovy since 2026-12-20.",
+        "gvy pins CodeNarc 3.7.0-groovy-4.0 with Groovy 4.0.33 and Kotlin 2.5.0 (#3349). Neither fault",
+        "propagation nor later-phase AST-hook removal criteria are met. Renewed on 60-day cadence to",
+        "2027-03-01."
+      ]
+    },
     {
       "date": "2026-12-31",
       "pr": "#3349",

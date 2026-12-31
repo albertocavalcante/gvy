@@ -376,10 +376,10 @@ test('the inspected pinned-plugin trace rejects retired KGP 2.3.0 debt while ret
   assert.equal(result.diagnostics.some(line => /^\[project :(?:build-tool|viz:ast-model)\] .*\[origin (?:org\.jetbrains\.kotlin\.gradle|kotlinx\.kover\.gradle)\./.test(line)), false);
   const nonKgp = result.diagnostics.filter(line => !line.startsWith('[emitter kotlin-gradle-plugin] '));
   assert.equal(evaluate(nonKgp, exceptions, now).ok, true);
-  assert.equal(evaluate(nonKgp, exceptions, new Date('2027-01-05T23:59:59Z')).ok, true, 'valid through its expiry day');
+  assert.equal(evaluate(nonKgp, exceptions, new Date('2027-03-01T23:59:59Z')).ok, true, 'valid through its expiry day');
   assert.equal(check(log.replaceAll('DetektPlugin.kt:28', 'DetektPlugin.kt:29'), { exceptions }).unexpected.length, 18);
   assert.equal(check(log.replace('> Configure project :viz:desktop', '> Configure project :other'), { exceptions }).unexpected.length, 19);
-  assert.equal(check('BUILD SUCCESSFUL in 1s\n', { exceptions, now: new Date('2027-01-06T00:00:00Z') }).ok, false);
+  assert.equal(check('BUILD SUCCESSFUL in 1s\n', { exceptions, now: new Date('2027-03-02T00:00:00Z') }).ok, false);
 });
 
 const koverLazyLog = readFileSync(new URL('./fixtures/gradle-kover-lazy-visibility.txt', import.meta.url), 'utf8');
@@ -423,7 +423,7 @@ test('only the two exact Kover messages and origins use the migrated debt keys',
   const untracked = check(`${koverLazyLog}BUILD SUCCESSFUL in 1s\n`);
   assert.equal(untracked.ok, false);
   assert.deepEqual(untracked.unexpected, koverLazyDiagnostics);
-  const expired = check(`${koverLazyLog}BUILD SUCCESSFUL in 1s\n`, { exceptions, now: new Date('2027-01-06T00:00:00Z') });
+  const expired = check(`${koverLazyLog}BUILD SUCCESSFUL in 1s\n`, { exceptions, now: new Date('2027-03-02T00:00:00Z') });
   assert.equal(expired.ok, false);
 });
 
@@ -725,7 +725,7 @@ test('Native attribution cannot accept unrelated Gradle deprecations or bypass m
   for (const log of nativeLogs) {
     const diagnostics = collectDiagnostics(log);
     assert.equal(evaluate(diagnostics, [], now).unexpected.length, 13);
-    assert.throws(() => evaluate(diagnostics, exceptions, new Date('2027-01-06T00:00:00Z')), /Expired exception/);
+    assert.throws(() => evaluate(diagnostics, exceptions, new Date('2027-03-02T00:00:00Z')), /Expired exception/);
     const incomplete = check(log, { exceptions });
     assert.equal(incomplete.complete, false, 'historical selective traces remain incomplete command evidence');
     assert.equal(incomplete.ok, false);

@@ -174,6 +174,15 @@ test('manual workaround anchors require an existing exact source and support ful
   ]) {
     assert.throws(() => inventory(new Map([['.github/workflows/nightly.yml', broken]]), marked));
   }
+  const duplicateBlocks = [
+    '# dependency-maintenance:start nightly-tag',
+    'tag="nightly-1"',
+    '# dependency-maintenance:end nightly-tag',
+    '# dependency-maintenance:start nightly-tag',
+    'tag="nightly-2"',
+    '# dependency-maintenance:end nightly-tag',
+  ].join('\n') + '\n';
+  assert.throws(() => inventory(new Map([['.github/workflows/nightly.yml', duplicateBlocks]]), marked), /Duplicate manual marker block/);
 });
 
 test('loadLedger validates per-record filenames, manual-sources.json and rejects stray files', t => {
@@ -379,6 +388,25 @@ test('a renewal-only pull request passes; advancing dates without history or edi
   const missingHistory = pr([forkPath], [before], [withoutHistory]);
   assert.equal(missingHistory.ok, false);
   assert.match(missingHistory.errors.join('\n'), /without adding a history entry/);
+  // Appending an older filler entry or prepending a history entry older than lastVerified fails.
+  const appendedFiller = {
+    ...before,
+    lastVerified: '2026-12-20',
+    reviewDue: '2026-12-27',
+    history: [...before.history, historyEntry({ date: '2026-12-10', kind: 'review', summary: ['Older filler.'] })],
+  };
+  const fillerResult = pr([forkPath], [before], [appendedFiller]);
+  assert.equal(fillerResult.ok, false);
+  assert.match(fillerResult.errors.join('\n'), /older than lastVerified/);
+  const stalePrepended = {
+    ...before,
+    lastVerified: '2026-12-20',
+    reviewDue: '2026-12-27',
+    history: [historyEntry({ date: '2026-12-19', kind: 'review', summary: ['Dated before lastVerified.'] }), ...before.history],
+  };
+  const staleResult = pr([forkPath], [before], [stalePrepended]);
+  assert.equal(staleResult.ok, false);
+  assert.match(staleResult.errors.join('\n'), /older than lastVerified/);
   // A second record stays overdue while only the first record file changes: still a pass, with a warning.
   const manualSource = discoveredSources[1];
   const first = { ...before, sources: [source] };

@@ -2,8 +2,8 @@
   "id": "openrewrite-whitespace",
   "issue": "https://github.com/albertocavalcante/gvy/issues/1598",
   "responsibleScope": "gvy formatter maintainers",
-  "lastVerified": "2026-12-28",
-  "reviewDue": "2027-01-04",
+  "lastVerified": "2026-12-31",
+  "reviewDue": "2027-03-01",
   "reason": "PostFormatWhitespaceCollapser and DeclarationSpacing compensate extra AutoFormat layout spacing; DeclarationSpacing also needs a local method-parameter adaptation with the 8.79 LST/visitor interaction.",
   "upstreamStatus": "First-party printed-source regex corruption was removed by PR #1593. Released 8.79.0 fixes as-casts but retains distinct declaration layout defects. The gvy candidate also removed spaces in def f(String s, x, y) through its local declaration visitor; raw-upstream attribution for that separator case is not established. 2026-11-25: no change to rewrite-java/format or rewrite-groovy/format since v8.110.1; v8.116.1 is the latest release and was not run against the declaration cases. 2026-12-11 recheck: no upstream release or change satisfying the trigger was found (details in verification). 2026-12-20 recheck: GitHub reached v8.138.0 (2026-12-19), but Maven Central still caps rewrite-groovy at 8.90.4; integration remains pending.",
   "upstreamTrigger": "Evaluate the adopted released OpenRewrite version per declaration, parameter, comma and comment context; 8.79.0 is known to retain some declaration defects in #1598.",
@@ -40,6 +40,17 @@
     }
   ],
   "history": [
+    {
+      "date": "2026-12-31",
+      "kind": "review",
+      "summary": [
+        "2026-12-31 review (read-only GitHub API, Maven Central and repo inspection; no candidate",
+        "executed): openrewrite/rewrite GitHub releases reached v8.149.0 (2026-12-31, HEAD beb776d68),",
+        "while Maven Central org.openrewrite:rewrite-groovy remains capped at 8.90.4. gvy remains on",
+        "8.84.1; raw upstream declaration and parameter spacing comparison remains pending; removal",
+        "criteria not met. Renewed on 60-day cadence to 2027-03-01."
+      ]
+    },
     {
       "date": "2026-12-28",
       "kind": "review",

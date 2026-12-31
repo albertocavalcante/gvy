@@ -2,8 +2,8 @@
   "id": "openrewrite-enum-closing-brace",
   "issue": "https://github.com/albertocavalcante/gvy/issues/2222",
   "responsibleScope": "gvy formatter maintainers",
-  "lastVerified": "2026-12-28",
-  "reviewDue": "2027-01-04",
+  "lastVerified": "2026-12-31",
+  "reviewDue": "2027-03-01",
   "reason": "AutoFormat adds a line break and indentation before the closing brace of a semicolon-less enum on every pass, so repeated formatting never settles. EnumClosingBraceSpacing merges that whitespace into the body end.",
   "upstreamStatus": "Reported in #1639 against the adopted rewrite-groovy 8.84.1; raw upstream attribution of which visitor adds the whitespace is not established. 2026-11-25: no upstream change relevant to the trigger found through v8.116.1 by commit titles; raw attribution still not established. 2026-12-11 recheck: no upstream release or change satisfying the trigger was found (details in verification). 2026-12-20 recheck: GitHub reached v8.138.0 (2026-12-19), but Maven Central still caps rewrite-groovy at 8.90.4; integration remains pending.",
   "upstreamTrigger": "A released rewrite-groovy formats a semicolon-less enum idempotently without this visitor.",
@@ -33,6 +33,17 @@
     }
   ],
   "history": [
+    {
+      "date": "2026-12-31",
+      "kind": "review",
+      "summary": [
+        "2026-12-31 review (read-only GitHub API, Maven Central and repo inspection; no candidate",
+        "executed): openrewrite/rewrite GitHub releases reached v8.149.0 (2026-12-31, HEAD beb776d68),",
+        "while Maven Central org.openrewrite:rewrite-groovy remains capped at 8.90.4. gvy remains on",
+        "8.84.1; raw upstream enum idempotency without EnumClosingBraceSpacing was not executed;",
+        "removal criteria not met. Renewed on 60-day cadence to 2027-03-01."
+      ]
+    },
     {
       "date": "2026-12-28",
       "kind": "review",

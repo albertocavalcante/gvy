@@ -2,8 +2,8 @@
   "id": "kotlin-logging-download",
   "issue": "https://github.com/albertocavalcante/gvy/issues/1620",
   "responsibleScope": "gvy Bazel dependency maintainers",
-  "lastVerified": "2026-12-28",
-  "reviewDue": "2027-01-04",
+  "lastVerified": "2026-12-31",
+  "reviewDue": "2027-03-01",
   "reason": "Historical GMM resolution selected kotlin-logging sources as classes; direct 7.0.14 jar and disabled source fetching preserve classes.",
   "upstreamStatus": "Matching upstream report/fix status was not established by this audit. Local tracker search and broad GMM tracker #909 do not establish whether the exact classifier defect has been reported; no gvy upstream submission was made. 2026-12-11 recheck: no upstream release or change satisfying the trigger was found (details in verification). 2026-12-20 recheck: kotlin-logging remains 8.0.7; rules_jvm_external 7.3 (2026-12-15) still pins Coursier 2.1.24; Maven resolution without custom download remains untested.",
   "upstreamTrigger": "Evaluate released resolver/Coursier behavior before treating the old classifier bug as current.",
@@ -47,6 +47,18 @@
     }
   ],
   "history": [
+    {
+      "date": "2026-12-31",
+      "kind": "review",
+      "summary": [
+        "2026-12-31 review (read-only GitHub API, Maven Central and repo inspection; no candidate",
+        "executed): oshai/kotlin-logging latest release remains 8.0.7 (2026-11-10, Maven Central 8.0.7;",
+        "HEAD 2bd9d4536, 2026-12-28); rules_jvm_external remains at 7.3 (15e5f2df6, Coursier v2.1.24)",
+        "and coursier remains v2.1.27. gvy stays on kotlin-logging-jvm 7.0.14 with direct download and",
+        "fetch_sources disabled. Candidate resolution remains untested; removal criteria not met.",
+        "Renewed on 60-day cadence to 2027-03-01."
+      ]
+    },
     {
       "date": "2026-12-28",
       "kind": "review",

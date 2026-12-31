@@ -2,8 +2,8 @@
   "id": "codenarc-final-newline-position",
   "issue": "https://github.com/albertocavalcante/gvy/issues/1708",
   "responsibleScope": "gvy diagnostics maintainers",
-  "lastVerified": "2026-12-30",
-  "reviewDue": "2027-01-06",
+  "lastVerified": "2026-12-31",
+  "reviewDue": "2027-03-01",
   "reason": "CodeNarc final-newline violations use a zero-based final logical line while ordinary violation positions are one-based; normalize only the known rule type and final logical index. 2026-11-16 (#2114): CodeNarc 3.7.0 ConsecutiveBlankLinesRule and BlankLineBeforePackageRule also pass a raw zero-based index to createViolation (upstream v3.7.0 source inspection); the same one-line conversion now applies to those two rule types.",
   "upstreamStatus": "Actual pinned 3.7.0 reproduces the invalid zero/previous-line positions. Inspected v4.0.0 source and CodeNarc master (2026-11-18) retain lines.size() - 1 in FileEndsWithoutNewlineRule and raw zero-based indexes in ConsecutiveBlankLinesRule and BlankLineBeforePackageRule; this is source evidence, not a 4.0.0 integration test. No upstream report was submitted. 2026-12-11 recheck: no upstream release or change satisfying the trigger was found (details in verification). 2026-12-20 recheck: CodeNarc remains v4.0.0; master c6a23e46d has zero commits to FileEndsWithoutNewlineRule.groovy since 2026-12-11.",
   "upstreamTrigger": "A released final-newline rule reports the correct one-based final logical line, including CR EOF and blank final rows.",
@@ -35,6 +35,17 @@
     }
   ],
   "history": [
+    {
+      "date": "2026-12-31",
+      "kind": "review",
+      "summary": [
+        "2026-12-31 review (read-only GitHub API, Maven Central and repo inspection; no candidate",
+        "executed): CodeNarc/CodeNarc latest release remains v4.0.0 (2026-07-18, Maven Central 4.0.0;",
+        "HEAD 6c465a4be, 2026-12-30) with zero commits to FileEndsWithoutNewlineRule.groovy since",
+        "2026-12-20. gvy pins CodeNarc 3.7.0-groovy-4.0. Removal criteria not met. Renewed on 60-day",
+        "cadence to 2027-03-01."
+      ]
+    },
     {
       "date": "2026-12-30",
       "kind": "review",

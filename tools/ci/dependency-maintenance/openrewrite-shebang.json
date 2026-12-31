@@ -2,8 +2,8 @@
   "id": "openrewrite-shebang",
   "issue": "https://github.com/albertocavalcante/gvy/issues/1623",
   "responsibleScope": "gvy formatter maintainers",
-  "lastVerified": "2026-12-28",
-  "reviewDue": "2027-01-04",
+  "lastVerified": "2026-12-31",
+  "reviewDue": "2027-03-01",
   "reason": "Strip/restore the shebang before/after formatting to avoid historical parser/printer mangling of executable scripts.",
   "upstreamStatus": "Earlier observation that GroovyParser has no shebang branch was incomplete: GroovyParserVisitor (v8.70.4, v8.84.1 and v8.110.1) captures a leading #! line into the G.CompilationUnit shebang field and GroovyPrinter (v8.84.1) prints it back, so upstream may already preserve it. Whether AutoFormat or gvy's pipeline still mangles a shebang script was not executed; no upstream report is known. 2026-11-25: v8.116.1 parser still carries the shebang as a field; no upstream change since v8.110.1; behaviour through AutoFormat not executed. 2026-12-11 recheck: no upstream release or change satisfying the trigger was found (details in verification). 2026-12-20 recheck: GitHub reached v8.138.0 (2026-12-19), but Maven Central still caps rewrite-groovy at 8.90.4; integration remains pending.",
   "upstreamTrigger": "Run the adopted released GroovyParser/AutoFormat without extraction and inspect the complete directive and body.",
@@ -37,6 +37,17 @@
     }
   ],
   "history": [
+    {
+      "date": "2026-12-31",
+      "kind": "review",
+      "summary": [
+        "2026-12-31 review (read-only GitHub API, Maven Central and repo inspection; no candidate",
+        "executed): openrewrite/rewrite GitHub releases reached v8.149.0 (2026-12-31, HEAD beb776d68),",
+        "while Maven Central org.openrewrite:rewrite-groovy remains capped at 8.90.4. gvy remains on",
+        "8.84.1; raw upstream AutoFormat execution on shebang scripts without extraction remains",
+        "pending; removal criteria not met. Renewed on 60-day cadence to 2027-03-01."
+      ]
+    },
     {
       "date": "2026-12-28",
       "kind": "review",

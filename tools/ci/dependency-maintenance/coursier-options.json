@@ -2,8 +2,8 @@
   "id": "coursier-options",
   "issue": "https://github.com/albertocavalcante/gvy/issues/1029",
   "responsibleScope": "gvy Bazel dependency maintainers",
-  "lastVerified": "2026-12-28",
-  "reviewDue": "2027-01-04",
+  "lastVerified": "2026-12-31",
+  "reviewDue": "2027-03-01",
   "reason": "Preserve repeated --variant flags when Maven extension options are merged.",
   "upstreamStatus": "Fixed upstream in rules_jvm_external 7.2: private/extensions/maven.bzl concat_coursier_options returns root_list + non_root_list without deduplication, the same behaviour as this patch (source inspection 2026-11-18). gvy is on 6.10, so the patch cannot be dropped until gvy adopts 7.2 and the repeated --variant case is validated; not executed. 2026-12-11 recheck: no upstream release or change satisfying the trigger was found (details in verification). 2026-12-20 recheck: rules_jvm_external 7.3 (2026-12-15) retains the concat_coursier_options fix; gvy stays on 6.10 until 7.3 upgrade is tested.",
   "upstreamTrigger": "Evaluate released rules_jvm_external 7.2 and Coursier 2.1.26 against this exact patch case.",
@@ -40,6 +40,17 @@
     }
   ],
   "history": [
+    {
+      "date": "2026-12-31",
+      "kind": "review",
+      "summary": [
+        "2026-12-31 review (read-only GitHub API and repo inspection; no candidate executed):",
+        "bazel-contrib/rules_jvm_external remains at 7.3 (2026-12-15, HEAD 15e5f2df6), which retains",
+        "the concat_coursier_options fix, while gvy remains on 6.10. Upgrading to 7.3 and validating",
+        "ordered repeated --variant flags remain pending; removal criteria not met. Renewed on 60-day",
+        "cadence to 2027-03-01."
+      ]
+    },
     {
       "date": "2026-12-28",
       "kind": "review",

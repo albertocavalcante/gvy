@@ -2,8 +2,8 @@
   "id": "openrewrite-closure-layout",
   "issue": "https://github.com/albertocavalcante/gvy/issues/393",
   "responsibleScope": "gvy formatter maintainers",
-  "lastVerified": "2026-12-30",
-  "reviewDue": "2027-01-06",
+  "lastVerified": "2026-12-31",
+  "reviewDue": "2027-03-01",
   "reason": "AutoFormat removes the opening space before explicit Groovy parameters and expands inline closures. Restore spacing on the syntax tree and keep simple single-statement bodies inline.",
   "upstreamStatus": "Reproduced with rewrite-groovy 8.84.1 and 8.90.4. Upstream #8812 addresses wrapping in v8.92.2. Its effect on parameter spacing remains unverified. Local reproduction prepared for human review. No upstream submission.",
   "upstreamTrigger": "Recheck both behaviors with an obtainable rewrite-groovy release containing openrewrite/rewrite#8812 or a parameter-spacing fix.",
@@ -27,6 +27,18 @@
     }
   ],
   "history": [
+    {
+      "date": "2026-12-31",
+      "kind": "review",
+      "summary": [
+        "2026-12-31 review (read-only GitHub API, Maven Central and repo inspection; no candidate",
+        "executed): openrewrite/rewrite GitHub releases reached v8.149.0 (2026-12-31, HEAD beb776d68),",
+        "while Maven Central org.openrewrite:rewrite-groovy remains capped at 8.90.4 (lastUpdated",
+        "20260824231726). gvy remains on 8.84.1; an obtainable Maven Central release containing #8812",
+        "(v8.92.2+) is still unavailable; removal criteria not met. Renewed on 60-day cadence to",
+        "2027-03-01."
+      ]
+    },
     {
       "date": "2026-12-30",
       "kind": "review",

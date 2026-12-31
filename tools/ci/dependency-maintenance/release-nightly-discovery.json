@@ -3,7 +3,7 @@
   "issue": "https://github.com/albertocavalcante/gvy/issues/1603",
   "responsibleScope": "gvy release and CI maintainers",
   "lastVerified": "2026-12-31",
-  "reviewDue": "2027-01-07",
+  "reviewDue": "2027-03-01",
   "reason": "Release Please scans an immutable paired-nightly release and warns about its unconfigured parsed component. Preserve legitimate published history and the single stable package while investigating supported channel interoperability.",
   "upstreamStatus": "Pinned action v5.0.3 (551209b7dd) ships a rebuilt dist/index.js bundle with release-please 17.12.0 (release-please-action#1235), adopted from v5.0.2 (which bundled 17.6.1 despite naming 17.12.0 in package-lock, release-please-action#1237). Upstream latest is release-please-action v5.0.4 (release-please 17.13.1). In v17.12.0, v17.13.1, and release-please main (914574e05d, 2026-12-30), src/util/tag-name.ts is unchanged since 2022-06-01 (5fc402ae41) and src/manifest.ts still warns before skipping an unconfigured component; no supported release-list exclusion exists in schemas/config.json. Earlier observations follow. Official action v5.0.0 bundles release-please 17.6.0. Its manifest release discovery warns before skipping an unconfigured component; v17.11.2 (latest stable) retains this branch and the same greedy tag parser, and release-please main (2026-11-18) has identical tag-name.ts and a manifest.ts that differs only by an added commit author field. No supported release-list exclusion was found in the 17.6.0 configuration schema. This is a source observation, not a tested replacement or a claim that stable releases are blocked. 2026-12-03: release-please main (2026-12-02) only gained an unreleased make-latest option in manifest.ts and the config schema; tag-name.ts is unchanged. 2026-12-11 recheck: no upstream release or change satisfying the trigger was found (details in verification). 2026-12-20 recheck: release-please-action v5.0.4 / release-please v17.13.1 released; tag-name.ts unchanged and manifest.ts change (#2998) unrelated to nightly discovery.",
   "upstreamTrigger": "A supported release-discovery/channel policy handles the existing immutable nightly tag without an extra manifest package or diagnostic suppression; evaluate an official action release when it adopts such behavior.",
@@ -45,6 +45,17 @@
     }
   ],
   "history": [
+    {
+      "date": "2026-12-31",
+      "kind": "review",
+      "summary": [
+        "2026-12-31 review (read-only GitHub API and repo inspection following #3331 v5.0.3 pin):",
+        "googleapis/release-please-action latest release remains v5.0.4 (2026-12-18, HEAD 27f1e904f)",
+        "and googleapis/release-please latest release remains v17.13.1 (2026-12-18, HEAD 914574e05,",
+        "2026-12-30), with zero commits to src/util/tag-name.ts or src/manifest.ts since 2026-12-20.",
+        "Trigger and removal criteria remain unmet. Renewed on unified 60-day cadence to 2027-03-01."
+      ]
+    },
     {
       "date": "2026-12-31",
       "pr": "#3331",

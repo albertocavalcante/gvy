@@ -2,8 +2,8 @@
   "id": "openrewrite-hidden-space-text",
   "issue": "https://github.com/albertocavalcante/gvy/issues/1609",
   "responsibleScope": "gvy formatter maintainers",
-  "lastVerified": "2026-12-28",
-  "reviewDue": "2027-01-04",
+  "lastVerified": "2026-12-31",
+  "reviewDue": "2027-03-01",
   "reason": "rewrite-groovy has no node for unary minus, unary plus or `~` and keeps their text in a whitespace Space, which AutoFormat discards. HiddenSpaceTextRestorer records that text by node identity before formatting and puts it back where it was dropped; TokenStreamGuard still judges the result.",
   "upstreamStatus": "Cause confirmed by a CI probe (see #1609); no upstream report filed, and none is to be filed without the owner's approval. 2026-11-25: released rewrite-groovy tags v8.96.3 (unary plus/minus), v8.102.0 (signed exponent) and v8.110.0 (~) parse these operators into nodes, which may satisfy the trigger; none of those releases is on Maven Central (latest there is 8.90.4) and none has been run against the gvy inputs. 2026-12-11 recheck: no upstream release or change satisfying the trigger was found (details in verification). 2026-12-20 recheck: GitHub reached v8.138.0 (2026-12-19), but Maven Central still caps rewrite-groovy at 8.90.4; fixed tags >=8.96.3 remain unpublished on Maven Central.",
   "upstreamTrigger": "A released rewrite-groovy parses these operators into nodes or keeps their text when AutoFormat runs.",
@@ -35,6 +35,17 @@
     }
   ],
   "history": [
+    {
+      "date": "2026-12-31",
+      "kind": "review",
+      "summary": [
+        "2026-12-31 review (read-only GitHub API, Maven Central and repo inspection; no candidate",
+        "executed): openrewrite/rewrite GitHub releases reached v8.149.0 (2026-12-31, HEAD beb776d68),",
+        "while Maven Central org.openrewrite:rewrite-groovy remains capped at 8.90.4, so",
+        "operator-parsing releases (>=8.96.3 / 8.110.0) remain unpublished on Maven Central. gvy",
+        "remains on 8.84.1; removal criteria not met. Renewed on 60-day cadence to 2027-03-01."
+      ]
+    },
     {
       "date": "2026-12-28",
       "kind": "review",

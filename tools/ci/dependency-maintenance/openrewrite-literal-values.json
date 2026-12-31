@@ -2,8 +2,8 @@
   "id": "openrewrite-literal-values",
   "issue": "https://github.com/albertocavalcante/gvy/issues/1598",
   "responsibleScope": "gvy formatter maintainers",
-  "lastVerified": "2026-12-30",
-  "reviewDue": "2027-01-06",
+  "lastVerified": "2026-12-31",
+  "reviewDue": "2027-03-01",
   "reason": "AutoFormat Java text-block indentation corrupts Groovy triple-double literal value and source spelling; preserve the original J.Literal value/valueSource by UUID while formatting surrounding code.",
   "upstreamStatus": "Reproduced upstream regression in 8.79.0 with Groovy 4.0.33 and declared 4.0.31; 8.70.4 preserves the same literal. Source introduction identified at 8.72.4 / PR #6429, mechanism still present in inspected 8.90.4 and, on 2026-11-18, in v8.110.1 (TabsAndIndentsVisitor still rewrites literals whose valueSource starts and ends with triple double quotes, line 534). Matching upstream report/fixed-release status is not established; no gvy upstream submission made. 2026-11-25: mechanism still present in v8.116.1 (source inspection, not executed); no matching upstream fix found. 2026-12-11 recheck: no upstream release or change satisfying the trigger was found (details in verification). 2026-12-20 recheck: GitHub reached v8.138.0 (2026-12-19), but Maven Central still caps rewrite-groovy at 8.90.4; literal probe on newer release blocked on publication.",
   "upstreamTrigger": "A released candidate passes the exact dependency-only literal probe without semantic or spelling mutation, then all gvy formatter/LSP/CLI regressions pass without this helper.",
@@ -38,6 +38,17 @@
     }
   ],
   "history": [
+    {
+      "date": "2026-12-31",
+      "kind": "review",
+      "summary": [
+        "2026-12-31 review (read-only GitHub API, Maven Central and repo inspection; no candidate",
+        "executed): openrewrite/rewrite GitHub releases reached v8.149.0 (2026-12-31, HEAD beb776d68),",
+        "while Maven Central org.openrewrite:rewrite-groovy remains capped at 8.90.4. gvy remains on",
+        "8.84.1; no published release has passed the literal-preservation probe; removal criteria not",
+        "met. Renewed on 60-day cadence to 2027-03-01."
+      ]
+    },
     {
       "date": "2026-12-30",
       "kind": "review",

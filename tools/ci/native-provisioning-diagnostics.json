@@ -5,7 +5,7 @@
       "id": "kgp-native-bundle-overwrite",
       "owner": "gvy build and CI and Native maintainers",
       "issue": "https://github.com/albertocavalcante/gvy/issues/1603",
-      "expires": "2027-01-05",
+      "expires": "2027-03-01",
       "requiresProof": "native-provisioning-v1",
       "reason": [
         "KGP 2.5.0 checks for any entries after creating its lock. A fresh job-owned namespace contains",

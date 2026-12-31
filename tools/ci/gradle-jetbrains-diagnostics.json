@@ -5,7 +5,7 @@
       "id": "intellij-platform-instrument-code-get-ant",
       "owner": "gvy JetBrains plugin and CI maintainers",
       "issue": "https://github.com/albertocavalcante/gvy/issues/1603",
-      "expires": "2027-01-05",
+      "expires": "2027-03-01",
       "reason": [
         "IntelliJ Platform Gradle Plugin 2.20.1 InstrumentCodeTask calls Task.getAnt(), which Gradle 9.9",
         "deprecated (scheduled for removal in Gradle 10)."
@@ -34,7 +34,7 @@
       "id": "jetbrains-kotlin-2-2-deprecated-language-version",
       "owner": "gvy JetBrains plugin and CI maintainers",
       "issue": "https://github.com/albertocavalcante/gvy/issues/2920",
-      "expires": "2027-01-05",
+      "expires": "2027-03-01",
       "reason": [
         "editors/jetbrains pins KotlinVersion.KOTLIN_2_2 for IntelliJ Platform 2025.3-2026.2 binary",
         "compatibility while building with Kotlin 2.5.0, which emits DEPRECATED_LANGUAGE_VERSION during",

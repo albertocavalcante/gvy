@@ -5,7 +5,7 @@
       "id": "detekt-configuration-set-visible",
       "owner": "gvy build and CI maintainers",
       "issue": "https://github.com/albertocavalcante/gvy/issues/1603",
-      "expires": "2027-01-05",
+      "expires": "2027-03-01",
       "reason": [
         "Detekt 1.23.8 mutates obsolete configuration visibility on Gradle 9.8.2; the property has no",
         "resolution effect and becomes unavailable in Gradle 11. Current stable 1.23.8 source proves",
@@ -28,7 +28,7 @@
       "id": "kover-configuration-set-visible",
       "owner": "gvy build and CI maintainers",
       "issue": "https://github.com/albertocavalcante/gvy/issues/1603",
-      "expires": "2027-01-05",
+      "expires": "2027-03-01",
       "reason": [
         "Kover 0.9.11 uses obsolete configuration visibility in the traced Gradle 9.8.2 setup. The",
         "property has no resolution effect and will be removed in Gradle 11. Upstream commit 421851fdfc8e",
@@ -56,7 +56,7 @@
       "id": "kover-task-get-ant",
       "owner": "gvy build and CI maintainers",
       "issue": "https://github.com/albertocavalcante/gvy/issues/1603",
-      "expires": "2027-01-05",
+      "expires": "2027-03-01",
       "reason": [
         "Kover 0.9.11 calls Task.getAnt() inside AbstractKoverReportTask.context when executing",
         "report/verification tasks under Gradle 9.9.4; Gradle 10 removes Task.getAnt()."
@@ -78,7 +78,7 @@
       "id": "detekt-reporting-extension-file",
       "owner": "gvy build and CI maintainers",
       "issue": "https://github.com/albertocavalcante/gvy/issues/1603",
-      "expires": "2027-01-05",
+      "expires": "2027-03-01",
       "reason": [
         "Detekt 1.23.8 calls the deprecated report-directory API during application on Gradle 9.8.2; it",
         "will fail on Gradle 10. The latest stable release checked remains 1.23.8; the 2.0 alpha",
@@ -100,7 +100,7 @@
       "id": "compose-hot-reload-set-visible",
       "owner": "gvy build and CI maintainers",
       "issue": "https://github.com/albertocavalcante/gvy/issues/1603",
-      "expires": "2027-01-05",
+      "expires": "2027-03-01",
       "reason": [
         "Compose 1.10.0 resolves Hot Reload 1.0.0, whose traced runtime configuration sets obsolete",
         "visibility on Gradle 9.8.2; removal in Gradle 11 blocks that API. Released Hot Reload 1.3.0 no",
@@ -122,7 +122,7 @@
       "id": "compose-hot-reload-usage-type-attribute",
       "owner": "gvy build and CI maintainers",
       "issue": "https://github.com/albertocavalcante/gvy/issues/1603",
-      "expires": "2027-01-05",
+      "expires": "2027-03-01",
       "reason": [
         "Hot Reload 1.0.0 declares a plain enum Gradle attribute, rejected in Gradle 10. Released Hot",
         "Reload 1.3.0 implements Named for this type; gvy has not validated adopting it."
@@ -143,7 +143,7 @@
       "id": "wire-scip-generated-kotlin",
       "owner": "gvy protobuf/build maintainers",
       "issue": "https://github.com/albertocavalcante/gvy/issues/1599",
-      "expires": "2027-01-05",
+      "expires": "2027-03-01",
       "reason": [
         "Catalog-pinned Wire 6.4.5 emits redundant alias branches and non-null assertions in generated",
         "SCIP Kotlin, blocking the Gradle diagnostic gate. Editing generated sources would be",
