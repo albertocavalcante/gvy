@@ -19,8 +19,11 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import org.eclipse.lsp4j.MessageParams
 import org.eclipse.lsp4j.MessageType
@@ -44,9 +47,23 @@ internal class WorkspaceIndexer(
 ) {
     private val logger = KotlinLogging.logger {}
     private val tooLargeNotified = OnceFlag()
+    private val runLock = Any()
+    private var currentGeneration = 0L
+    private var activeJob: Job? = null
 
     /**
-     * Starts workspace indexing in the background.
+     * Cancels any active indexing run and suppresses subsequent status updates from it.
+     */
+    internal fun cancel() {
+        val previousJob = synchronized(runLock) {
+            currentGeneration++
+            activeJob.also { activeJob = null }
+        }
+        previousJob?.cancel()
+    }
+
+    /**
+     * Starts workspace indexing in the background, cancelling any superseded run.
      *
      * @param client The LSP client for workspace notifications.
      * @param onStatusUpdate Callback for status updates.
@@ -75,18 +92,24 @@ internal class WorkspaceIndexer(
         config: ServerConfiguration,
         options: IndexOptions,
     ) {
+        val generation = claimRunGeneration()
+        val statusUpdate = guardedStatusUpdate(generation, onStatusUpdate)
         val coldIndex = options.coldIndex
         val sourceUris = compilationService.workspaceManager.getWorkspaceSourceUris()
+        if (!isCurrentRun(generation)) {
+            coldIndex?.finish()
+            return
+        }
         if (sourceUris.isEmpty()) {
             coldIndex?.finish()
             startupPhases.skip(listOf(StartupPhase.WORKSPACE_INDEX, StartupPhase.WORKSPACE_COMPILE))
-            handleEmptyWorkspace(strategyInitJobs, onStatusUpdate)
+            handleEmptyWorkspace(generation, strategyInitJobs, statusUpdate)
             return
         }
 
         val total = sourceUris.size
         logger.info { "Starting workspace indexing: $total files" }
-        onStatusUpdate(Health.Ok, false, "Indexing $total files...", 0, total, null, null)
+        statusUpdate(Health.Ok, false, "Indexing $total files...", 0, total, null, null)
 
         val indexingProgressReporter = ProgressReporter(client, options.supportsWorkDoneProgress)
         indexingProgressReporter.startDependencyResolution(
@@ -94,34 +117,100 @@ internal class WorkspaceIndexer(
             initialMessage = "Indexing $total Groovy files...",
         )
 
-        coroutineScope.launch(indexingDispatcher) {
+        launchRun(
+            generation = generation,
+            onSupersededBeforeStart = { indexingProgressReporter.cancel() },
+            onCompletion = { coldIndex?.finish() },
+        ) {
             runCatching {
                 startupPhases.measure(StartupPhase.WORKSPACE_INDEX) {
-                    performIndexing(sourceUris, total, indexingProgressReporter, onStatusUpdate)
+                    performIndexing(generation, sourceUris, total, indexingProgressReporter, statusUpdate)
                 }
                 coldIndex?.finish()
+                ensureActive()
                 // Large workspaces can publish diagnostics before a differently named class is indexed.
                 if (total > MAX_INTERACTIVE_SOURCES) options.refreshOpenDocuments()
-                performCompilation(total, config, client, onStatusUpdate)
+                performCompilation(total, config, client, statusUpdate)
                 strategyInitJobs.forEach { it.join() }
+                ensureActive()
                 logger.info { "Startup summary: ${startupPhases.formatSummary()}" }
-                onStatusUpdate(Health.Ok, true, "Ready", total, total, null, null)
+                statusUpdate(Health.Ok, true, "Ready", total, total, null, null)
             }.onFailure { throwable ->
-                handleIndexingFailure(throwable, indexingProgressReporter, onStatusUpdate)
+                handleIndexingFailure(generation, throwable, indexingProgressReporter, statusUpdate)
             }
-        }.invokeOnCompletion { coldIndex?.finish() }
+        }
     }
 
-    private fun handleEmptyWorkspace(strategyInitJobs: List<Job>, onStatusUpdate: StatusUpdateCallback) {
+    private fun claimRunGeneration(): Long {
+        val generation: Long
+        val previousJob: Job?
+        synchronized(runLock) {
+            generation = ++currentGeneration
+            previousJob = activeJob
+            activeJob = null
+        }
+        previousJob?.cancel()
+        return generation
+    }
+
+    private fun isCurrentRun(generation: Long): Boolean = synchronized(runLock) {
+        currentGeneration == generation
+    }
+
+    private fun guardedStatusUpdate(generation: Long, onStatusUpdate: StatusUpdateCallback): StatusUpdateCallback =
+        { health, quiescent, message, filesIndexed, filesTotal, errorCode, errorDetails ->
+            if (isCurrentRun(generation)) {
+                onStatusUpdate(health, quiescent, message, filesIndexed, filesTotal, errorCode, errorDetails)
+            }
+        }
+
+    private fun launchRun(
+        generation: Long,
+        onSupersededBeforeStart: () -> Unit = {},
+        onCompletion: () -> Unit = {},
+        block: suspend CoroutineScope.() -> Unit,
+    ) {
+        val job = coroutineScope.launch(indexingDispatcher, start = CoroutineStart.LAZY, block = block)
+        job.invokeOnCompletion {
+            synchronized(runLock) {
+                if (activeJob === job) {
+                    activeJob = null
+                }
+            }
+            onCompletion()
+        }
+        val installed = synchronized(runLock) {
+            if (currentGeneration != generation) {
+                false
+            } else {
+                activeJob = job
+                true
+            }
+        }
+        if (!installed) {
+            job.cancel()
+            onSupersededBeforeStart()
+            return
+        }
+        job.start()
+    }
+
+    private fun handleEmptyWorkspace(
+        generation: Long,
+        strategyInitJobs: List<Job>,
+        onStatusUpdate: StatusUpdateCallback,
+    ) {
         logger.debug { "No workspace sources to index" }
-        coroutineScope.launch(indexingDispatcher) {
+        launchRun(generation = generation) {
             strategyInitJobs.forEach { it.join() }
+            ensureActive()
             logger.info { "Startup summary: ${startupPhases.formatSummary()}" }
             onStatusUpdate(Health.Ok, true, "Ready", null, null, null, null)
         }
     }
 
     private suspend fun performIndexing(
+        generation: Long,
         sourceUris: List<java.net.URI>,
         total: Int,
         progressReporter: ProgressReporter,
@@ -131,6 +220,7 @@ internal class WorkspaceIndexer(
         // that only grow, so every report below is in order and the last one is the final count.
         var lastStatusUpdate = System.currentTimeMillis()
         compilationService.indexAllWorkspaceSources(sourceUris) { indexed, totalFiles ->
+            if (!isCurrentRun(generation)) return@indexAllWorkspaceSources
             val percentage = if (totalFiles > 0) (indexed * PERCENTAGE_MULTIPLIER / totalFiles) else 0
             progressReporter.updateProgress("Indexed $indexed/$totalFiles files", percentage)
             val now = System.currentTimeMillis()
@@ -138,6 +228,10 @@ internal class WorkspaceIndexer(
                 onStatusUpdate(Health.Ok, false, "Indexing $indexed/$totalFiles files", indexed, totalFiles, null, null)
                 lastStatusUpdate = now
             }
+        }
+        currentCoroutineContext().ensureActive()
+        if (!isCurrentRun(generation)) {
+            throw CancellationException("Workspace indexing run was superseded")
         }
         progressReporter.complete("✅ Indexed $total files")
         logger.info { "Workspace indexing complete: $total files" }
@@ -206,6 +300,7 @@ internal class WorkspaceIndexer(
     }
 
     private fun handleIndexingFailure(
+        generation: Long,
         throwable: Throwable,
         progressReporter: ProgressReporter,
         onStatusUpdate: StatusUpdateCallback,
@@ -214,6 +309,11 @@ internal class WorkspaceIndexer(
             // End the client's work-done progress first, or its indicator stays open; then stay cancelled (#1311)
             progressReporter.cancel()
             throw throwable
+        }
+        if (!isCurrentRun(generation)) {
+            progressReporter.cancel()
+            rethrowIfCancellationOrError(throwable)
+            return
         }
         // Compile cannot follow a failed index, whether the failure is handled below or an Error escapes
         startupPhases.skip(listOf(StartupPhase.WORKSPACE_COMPILE))

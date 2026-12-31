@@ -126,8 +126,6 @@ class PluginDiscoveryService(
     internal fun parsePluginsTxt(path: Path): List<InstalledPlugin> = try {
         Files.readAllLines(path)
             .asSequence()
-            .map { it.trim() }
-            .filter { it.isNotBlank() && !it.startsWith("#") }
             .mapNotNull { parsePluginSpec(it) }
             .toList()
             .also { plugins -> logger.info { "Parsed ${plugins.size} plugins from $path" } }
@@ -144,13 +142,8 @@ class PluginDiscoveryService(
      * - "plugin-name:version"
      * - "plugin-name:version:url" (extra fields ignored)
      */
-    private fun parsePluginSpec(spec: String): InstalledPlugin? {
-        val parts = spec.split(":")
-        val shortName = parts.getOrNull(0)?.trim()?.takeIf { it.isNotBlank() }
-            ?: return null
-        val version = parts.getOrNull(1)?.trim()?.takeIf { it.isNotBlank() }
-
-        return InstalledPlugin(shortName = shortName, version = version)
+    private fun parsePluginSpec(spec: String): InstalledPlugin? = PluginsTxtLineParser.parseLine(spec)?.let { entry ->
+        InstalledPlugin(shortName = entry.name, version = entry.version)
     }
 
     companion object {

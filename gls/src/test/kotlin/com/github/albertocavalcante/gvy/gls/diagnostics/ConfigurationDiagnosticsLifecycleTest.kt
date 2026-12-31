@@ -36,6 +36,8 @@ import org.junit.jupiter.api.io.TempDir
 import java.net.URI
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
@@ -216,6 +218,130 @@ class ConfigurationDiagnosticsLifecycleTest {
         oldJob.join()
         assertTrue(publications.none { it.uri == config.toUri().toString() && it.diagnostics.isNotEmpty() })
         scope.cancel()
+    }
+
+    @Test
+    fun `closed configuration disk hashing does not hold the document lifecycle lock`(@TempDir root: Path): Unit =
+        runTest {
+            val config = root.resolve(".codenarc")
+            val text = "ruleset { ruleset('rulesets/empty.xml') }"
+            Files.writeString(config, text)
+            val source = root.resolve("Source.groovy").toUri()
+            val other = root.resolve("Other.groovy").toUri()
+            val documents = DocumentProvider().apply { put(source, "class Source {}", DocumentVersion.of(1)) }
+            val compilation = mockk<GroovyCompilationService>()
+            val providers = mockk<DiagnosticsService>()
+            val result = mockk<CompilationResult>()
+            every { result.diagnostics } returns emptyList()
+            every { result.parseCompleted } returns true
+            every { result.outcome } returns null
+            every { result.sourceMembershipKnown } returns null
+            every { result.sourceVisibilityKnown } returns null
+            coEvery { compilation.compileAsync(any(), any(), any()) } returns CompletableDeferred(result)
+            coEvery { providers.collectDiagnostics(any(), any(), any()) } returns
+                DiagnosticsCollectionResult(
+                    listOf(configNotice(config.toUri(), contentHash(text))),
+                    listOf("codenarc"),
+                    emptyList(),
+                )
+            val publications = mutableListOf<PublishDiagnosticsParams>()
+            val client = mockk<LanguageClient>()
+            every { client.publishDiagnostics(capture(publications)) } just Runs
+            val finalHashStarted = CountDownLatch(1)
+            val releaseFinalHash = CountDownLatch(1)
+            val hashLock = Any()
+            var hashCalls = 0
+            val scope = CoroutineScope(SupervisorJob())
+            val orchestrator = DiagnosticsOrchestrator(
+                scope,
+                compilation,
+                providers,
+                documents,
+                ServerConfiguration(),
+                { client },
+                configurationDiskHash = { uri ->
+                    val call = synchronized(hashLock) { ++hashCalls }
+                    if (call == 2) {
+                        finalHashStarted.countDown()
+                        assertTrue(releaseFinalHash.await(10, TimeUnit.SECONDS), "test should release disk hash")
+                    }
+                    diskConfigurationHash(uri)
+                },
+            )
+            try {
+                orchestrator.trigger(source, "class Source {}")
+                assertTrue(finalHashStarted.await(10, TimeUnit.SECONDS), "final disk hash should start")
+                // Mutating DocumentProvider acquires lifecycleLock; this would deadlock if disk hashing held it.
+                documents.put(other, "class Other {}", DocumentVersion.of(1))
+                assertEquals("class Other {}", documents.get(other))
+                releaseFinalHash.countDown()
+                orchestrator.awaitDiagnostics(source)
+                assertEquals(1, publications.last { it.uri == config.toUri().toString() }.diagnostics.size)
+            } finally {
+                releaseFinalHash.countDown()
+                scope.cancel()
+            }
+        }
+
+    @Test
+    fun `opening a closed configuration during off-lock disk hashing drops the stale notice`(
+        @TempDir root: Path,
+    ): Unit = runTest {
+        val config = root.resolve(".codenarc")
+        val text = "ruleset { ruleset('rulesets/empty.xml') }"
+        Files.writeString(config, text)
+        val source = root.resolve("Source.groovy").toUri()
+        val documents = DocumentProvider().apply { put(source, "class Source {}", DocumentVersion.of(1)) }
+        val compilation = mockk<GroovyCompilationService>()
+        val providers = mockk<DiagnosticsService>()
+        val result = mockk<CompilationResult>()
+        every { result.diagnostics } returns emptyList()
+        every { result.parseCompleted } returns true
+        every { result.outcome } returns null
+        every { result.sourceMembershipKnown } returns null
+        every { result.sourceVisibilityKnown } returns null
+        coEvery { compilation.compileAsync(any(), any(), any()) } returns CompletableDeferred(result)
+        coEvery { providers.collectDiagnostics(any(), any(), any()) } returns
+            DiagnosticsCollectionResult(
+                listOf(configNotice(config.toUri(), contentHash(text))),
+                listOf("codenarc"),
+                emptyList(),
+            )
+        val publications = mutableListOf<PublishDiagnosticsParams>()
+        val client = mockk<LanguageClient>()
+        every { client.publishDiagnostics(capture(publications)) } just Runs
+        val finalHashStarted = CountDownLatch(1)
+        val releaseFinalHash = CountDownLatch(1)
+        val hashLock = Any()
+        var hashCalls = 0
+        val scope = CoroutineScope(SupervisorJob())
+        val orchestrator = DiagnosticsOrchestrator(
+            scope,
+            compilation,
+            providers,
+            documents,
+            ServerConfiguration(),
+            { client },
+            configurationDiskHash = { uri ->
+                val call = synchronized(hashLock) { ++hashCalls }
+                if (call == 2) {
+                    finalHashStarted.countDown()
+                    assertTrue(releaseFinalHash.await(10, TimeUnit.SECONDS), "test should release disk hash")
+                }
+                diskConfigurationHash(uri)
+            },
+        )
+        try {
+            orchestrator.trigger(source, "class Source {}")
+            assertTrue(finalHashStarted.await(10, TimeUnit.SECONDS), "final disk hash should start")
+            documents.put(config.toUri(), "// unsaved edit\n$text", DocumentVersion.of(1))
+            releaseFinalHash.countDown()
+            orchestrator.awaitDiagnostics(source)
+            assertTrue(publications.none { it.uri == config.toUri().toString() && it.diagnostics.isNotEmpty() })
+        } finally {
+            releaseFinalHash.countDown()
+            scope.cancel()
+        }
     }
 
     private fun configNotice(config: URI, hash: String): Diagnostic {

@@ -5,6 +5,7 @@
 
 package com.github.albertocavalcante.gvy.jenkins.config
 
+import com.github.albertocavalcante.gvy.jenkins.plugins.PluginsTxtLineParser
 import io.github.oshai.kotlinlogging.KotlinLogging
 import java.nio.file.Files
 import java.nio.file.Path
@@ -103,8 +104,6 @@ class JenkinsPluginConfiguration {
 
         return try {
             Files.readAllLines(path)
-                .map { it.substringBefore('#').trim() }
-                .filter { it.isNotBlank() }
                 .mapNotNull { line -> parsePluginLine(line) }
         } catch (e: Exception) {
             logger.error(e) { "Failed to parse plugins file: $path" }
@@ -120,14 +119,8 @@ class JenkinsPluginConfiguration {
      * - plugin-name (no version)
      * - plugin-name:version:url (extended format, URL ignored)
      */
-    private fun parsePluginLine(line: String): PluginEntry? {
-        val parts = line.split(":")
-
-        return when {
-            parts.isEmpty() -> null
-            parts.size == 1 -> PluginEntry(parts[0].trim(), null)
-            else -> PluginEntry(parts[0].trim(), parts[1].trim())
-        }
+    private fun parsePluginLine(line: String): PluginEntry? = PluginsTxtLineParser.parseLine(line)?.let { entry ->
+        PluginEntry(entry.name, entry.version)
     }
 
     /**

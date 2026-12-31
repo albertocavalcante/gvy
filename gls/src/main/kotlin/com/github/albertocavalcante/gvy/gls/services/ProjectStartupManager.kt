@@ -263,6 +263,7 @@ class ProjectStartupManager(
     fun reimport() {
         val start = resolutionStart.value ?: return
         val manager = dependencyManager ?: return
+        workspaceIndexer.cancel()
         manager.reset()
         val liveConfig = compilationService.serverConfiguration
         val context = CompletionCallbackContext(
@@ -640,6 +641,7 @@ class ProjectStartupManager(
         awaitTerminalStatus(timeoutSeconds * MILLIS_PER_SECOND, { dependencyManager?.publication })
 
     fun shutdown() {
+        workspaceIndexer.cancel()
         dependencyManager?.cancel()
         strategyRegistry.shutdown()
     }

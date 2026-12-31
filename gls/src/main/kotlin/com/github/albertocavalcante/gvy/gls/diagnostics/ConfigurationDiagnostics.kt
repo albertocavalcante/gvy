@@ -29,6 +29,7 @@ internal fun configurationCandidates(
     documentProvider: DocumentProvider,
     sourceUri: URI,
     diagnostics: List<Diagnostic>,
+    diskHash: (URI) -> String? = ::diskConfigurationHash,
 ): List<ConfigurationCandidate> = diagnostics.mapNotNull { diagnostic ->
     val data = diagnostic.data as? Map<*, *> ?: return@mapNotNull null
     val uriText = data["configurationUri"] as? String ?: return@mapNotNull null
@@ -43,7 +44,7 @@ internal fun configurationCandidates(
     if (location == null && sourceUri != uri) return@mapNotNull null
     if (location != null && location.uri != uriText) return@mapNotNull null
     val snapshot = documentProvider.getSnapshot(uri)
-    val observedHash = snapshot?.contentHash ?: diskConfigurationHash(uri)
+    val observedHash = snapshot?.contentHash ?: diskHash(uri)
     if (observedHash != hash) return@mapNotNull null
     val notice = Diagnostic(
         location?.range ?: diagnostic.range,
@@ -57,13 +58,36 @@ internal fun configurationCandidates(
     ConfigurationCandidate(uri, hash, snapshot, notice)
 }
 
+/**
+ * Re-hashes closed configuration candidates from disk before acquiring the document lifecycle lock.
+ *
+ * Open candidates already carry an in-memory [DocumentSnapshot.contentHash]; if a closed file is opened
+ * concurrently, the snapshot identity check inside the lock rejects the stale closed-file candidate.
+ */
+internal fun hashClosedConfigurationCandidates(
+    candidates: List<ConfigurationCandidate>,
+    diskHash: (URI) -> String? = ::diskConfigurationHash,
+): Map<URI, String?> {
+    val closedUris = candidates.asSequence().filter { it.snapshot == null }.map { it.uri }.distinct()
+    return buildMap {
+        for (uri in closedUris) {
+            put(uri, diskHash(uri))
+        }
+    }
+}
+
 /** Caller holds the document lifecycle lock so open configuration snapshots cannot change. */
 internal fun currentConfigurationCandidates(
     documentProvider: DocumentProvider,
     candidates: List<ConfigurationCandidate>,
+    closedDiskHashes: Map<URI, String?>,
 ): List<ConfigurationCandidate> = candidates.filter { candidate ->
     val current = documentProvider.getSnapshot(candidate.uri)
-    current === candidate.snapshot && (current?.contentHash ?: diskConfigurationHash(candidate.uri)) == candidate.hash
+    when {
+        current !== candidate.snapshot -> false
+        current != null -> current.contentHash == candidate.hash
+        else -> closedDiskHashes[candidate.uri] == candidate.hash
+    }
 }
 
 internal fun filterConfigurationDiagnostics(
