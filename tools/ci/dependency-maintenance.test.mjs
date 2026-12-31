@@ -8,20 +8,48 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { inventory, evaluate, fingerprint, checkCoverPaths, overdueMarkdown, OVERDUE_ESCALATION_DAYS, LEDGER_PATH } from './dependency-maintenance.mjs';
+import {
+  inventory,
+  evaluate,
+  fingerprint,
+  checkCoverPaths,
+  overdueMarkdown,
+  loadLedger,
+  formatLatestHistory,
+  OVERDUE_ESCALATION_DAYS,
+  LEDGER_DIR,
+  MANUAL_SOURCES_PATH,
+  LEGACY_LEDGER_PATH,
+  recordPath,
+} from './dependency-maintenance.mjs';
 
 const today = new Date('2026-11-11T22:00:00Z');
 const source = { id: 'MODULE.bazel:archive_override:rules_kotlin', sha256: 'a'.repeat(64) };
+const historyEntry = (overrides = {}) => ({
+  date: '2026-11-11',
+  kind: 'initial',
+  summary: ['Release metadata inspected; integration has not run.'],
+  ...overrides,
+});
 const record = () => ({
   id: 'kotlin-fork', issue: 'https://github.com/albertocavalcante/gvy/issues/1618',
   responsibleScope: 'Bazel maintainers', reason: 'Official compiler prebuilt was unavailable.',
   upstreamStatus: 'Released; integration pending.', upstreamTrigger: 'Official 2.3.0 is available.',
   lastVerified: '2026-11-11', reviewDue: '2026-11-18',
-  verification: 'Release metadata inspected; integration has not run.',
   evidence: ['https://github.com/bazel-contrib/rules_kotlin/releases/tag/v2.3.0'],
   removalCriteria: 'Official graph and tests pass without fork.', nextAction: 'Run candidate integration.',
   sources: [{ ...source }],
+  history: [historyEntry()],
 });
+
+function writeLedgerDir(root, records, manualSources = []) {
+  const dir = join(root, LEDGER_DIR);
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(root, MANUAL_SOURCES_PATH), `${JSON.stringify(manualSources, null, 2)}\n`);
+  for (const entry of records) {
+    writeFileSync(join(root, recordPath(entry.id)), `${JSON.stringify(entry, null, 2)}\n`);
+  }
+}
 
 test('valid exact accounting is independent of logs and warm caches', () => {
   assert.equal(evaluate([source], [record()], today).ok, true);
@@ -34,9 +62,9 @@ test('missing, changed, stale and duplicate sources fail', () => {
   assert.match(evaluate([source], [record(), { ...record(), id: 'second' }], today).errors.join('\n'), /Duplicate source/);
 });
 
-test('all accountability fields, issue URLs and evidence are required', () => {
+test('all accountability fields, issue URLs, evidence and structured history are required', () => {
   for (const field of ['responsibleScope', 'reason', 'upstreamStatus', 'upstreamTrigger', 'lastVerified',
-    'reviewDue', 'verification', 'removalCriteria', 'nextAction', 'issue', 'id', 'sources', 'evidence']) {
+    'reviewDue', 'history', 'removalCriteria', 'nextAction', 'issue', 'id', 'sources', 'evidence']) {
     const entry = record();
     delete entry[field];
     assert.equal(evaluate([source], [entry], today).ok, false, field);
@@ -44,6 +72,25 @@ test('all accountability fields, issue URLs and evidence are required', () => {
   for (const issue of ['https://github.com/other/repo/issues/1', 'https://github.com/albertocavalcante/gvy/pull/1']) {
     assert.equal(evaluate([source], [{ ...record(), issue }], today).ok, false);
   }
+  for (const badHistory of [
+    [],
+    [historyEntry({ kind: 'unknown' })],
+    [historyEntry({ date: '2026-11-12' })], // future date relative to today
+    [historyEntry({ date: '2026-02-30' })],
+    [historyEntry({ pr: '1234' })],
+    [historyEntry({ summary: [] })],
+    [historyEntry({ summary: ['   '] })],
+    [historyEntry({ extra: true })],
+    [historyEntry({ date: '2026-11-10' }), historyEntry({ date: '2026-11-11' })], // oldest-first rejected
+  ]) {
+    assert.equal(evaluate([source], [{ ...record(), history: badHistory }], today).ok, false, JSON.stringify(badHistory));
+  }
+  // Valid newest-first multi-entry history with optional pr passes.
+  const validHistory = [
+    historyEntry({ date: '2026-11-11', pr: '#1642', kind: 'review', summary: ['Checked upstream.'] }),
+    historyEntry({ date: '2026-11-10', kind: 'initial', summary: ['Baseline recorded.'] }),
+  ];
+  assert.equal(evaluate([source], [{ ...record(), history: validHistory }], today).ok, true);
 });
 
 test('expired, invalid, future verification and distant review dates fail without build output', () => {
@@ -80,49 +127,110 @@ test('override fingerprints ignore comments/formatting but catch URLs, targets a
   assert.notEqual(scan('archive_override(module_name="a", urls=["https://example.test/b"])').sha256, original.sha256);
 });
 
-test('non-GMM Maven reproducibility settings are independent of unrelated dependency versions', () => {
+test('Maven reproducibility settings including GMM are independent of unrelated artifact versions', () => {
   const scan = artifacts => inventory(new Map([['MODULE.bazel', `maven.install(artifacts=["${artifacts}"], fail_on_missing_checksum=False, additional_coursier_options=["--enable-modules"])`]]));
   const items = scan('group:a:1');
-  assert.deepEqual(scan('group:a:2').filter(source => !source.id.endsWith(':gmm')), items.filter(source => !source.id.endsWith(':gmm')));
+  assert.deepEqual(scan('group:a:2'), items);
   assert.deepEqual(items.map(item => item.id), [
     'MODULE.bazel:maven.install:maven:gmm', 'MODULE.bazel:maven.install:maven:missing-checksums',
     'MODULE.bazel:maven.install:maven:sources-disabled', 'MODULE.bazel:maven.install:maven:unlocked',
   ]);
 });
 
-test('manual workaround anchors require an existing exact source and detect edits', () => {
+test('manual workaround anchors require an existing exact source and support full-file, anchor-line and marker scopes', () => {
   const manualSources = [{ path: 'fmt/Formatter.kt', anchor: 'class Workaround', id: 'formatter' }];
   const files = new Map([['fmt/Formatter.kt', 'class Workaround {}']]);
   assert.deepEqual(inventory(files, manualSources), [{ id: 'manual:formatter', sha256: fingerprint('class Workaround {}') }]);
   assert.throws(() => inventory(new Map(), manualSources), /Missing manual source/);
   assert.throws(() => inventory(new Map([['fmt/Formatter.kt', 'class Fixed {}']]), manualSources), /Missing manual anchor/);
   assert.throws(() => inventory(files, [{ ...manualSources[0], anchor: '' }]), /manual anchor/);
+  assert.throws(() => inventory(files, [{ ...manualSources[0], scope: 'bogus' }]), /Invalid manual source scope/);
+
+  // anchor-line scope ignores edits elsewhere in the file, but detects edits on the anchored line.
+  const actionPin = [{ id: 'pin', path: '.github/workflows/wf.yml', anchor: 'uses: owner/act@', scope: 'anchor-line' }];
+  const wf1 = 'jobs:\n  run:\n    steps:\n      - uses: actions/checkout@v1\n      - uses: owner/act@aaa # v1.0.0\n';
+  const wf2 = 'jobs:\n  run:\n    steps:\n      - uses: actions/checkout@v2\n      - uses: owner/act@aaa # v1.0.0\n';
+  const wf3 = 'jobs:\n  run:\n    steps:\n      - uses: actions/checkout@v2\n      - uses: owner/act@bbb # v1.0.1\n';
+  assert.deepEqual(inventory(new Map([['.github/workflows/wf.yml', wf1]]), actionPin),
+    inventory(new Map([['.github/workflows/wf.yml', wf2]]), actionPin));
+  assert.notEqual(inventory(new Map([['.github/workflows/wf.yml', wf1]]), actionPin)[0].sha256,
+    inventory(new Map([['.github/workflows/wf.yml', wf3]]), actionPin)[0].sha256);
+
+  // markers scope hashes only the marked block and fails closed when missing, unbalanced, empty or anchor-less.
+  const marked = [{ id: 'nightly-tag', path: '.github/workflows/nightly.yml', anchor: 'tag="nightly-', scope: 'markers' }];
+  const n1 = 'pnpm: 12.27.0\n# dependency-maintenance:start nightly-tag\ntag="nightly-1"\n# dependency-maintenance:end nightly-tag\n';
+  const n2 = 'pnpm: 12.29.0\n# dependency-maintenance:start nightly-tag\ntag="nightly-1"\n# dependency-maintenance:end nightly-tag\n';
+  const n3 = 'pnpm: 12.29.0\n# dependency-maintenance:start nightly-tag\ntag="nightly-2"\n# dependency-maintenance:end nightly-tag\n';
+  assert.deepEqual(inventory(new Map([['.github/workflows/nightly.yml', n1]]), marked),
+    inventory(new Map([['.github/workflows/nightly.yml', n2]]), marked));
+  assert.notEqual(inventory(new Map([['.github/workflows/nightly.yml', n1]]), marked)[0].sha256,
+    inventory(new Map([['.github/workflows/nightly.yml', n3]]), marked)[0].sha256);
+  for (const broken of [
+    'tag="nightly-1"\n',
+    '# dependency-maintenance:start nightly-tag\ntag="nightly-1"\n',
+    '# dependency-maintenance:end nightly-tag\n',
+    '# dependency-maintenance:start nightly-tag\n# dependency-maintenance:end nightly-tag\n',
+    'tag="nightly-1"\n# dependency-maintenance:start nightly-tag\nother=1\n# dependency-maintenance:end nightly-tag\n',
+  ]) {
+    assert.throws(() => inventory(new Map([['.github/workflows/nightly.yml', broken]]), marked));
+  }
 });
 
-test('CLI fails closed for unknown flags and malformed ledger, and prints all owned debt', t => {
+test('loadLedger validates per-record filenames, manual-sources.json and rejects stray files', t => {
+  const root = mkdtempSync(join(tmpdir(), 'gvy-ledger-dir-test-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  writeLedgerDir(root, [record()], []);
+  const loaded = loadLedger(root);
+  assert.equal(loaded.records.length, 1);
+  assert.equal(loaded.records[0].id, 'kotlin-fork');
+  // Mismatched filename fails closed.
+  writeFileSync(join(root, LEDGER_DIR, 'wrong-name.json'), JSON.stringify(record()));
+  assert.throws(() => loadLedger(root), /must match record id/);
+  rmSync(join(root, LEDGER_DIR, 'wrong-name.json'));
+  // Stray non-JSON file fails closed.
+  writeFileSync(join(root, LEDGER_DIR, 'README.txt'), 'stray');
+  assert.throws(() => loadLedger(root), /Unexpected entry/);
+  rmSync(join(root, LEDGER_DIR, 'README.txt'));
+  // Missing manual-sources.json fails closed.
+  rmSync(join(root, MANUAL_SOURCES_PATH));
+  assert.throws(() => loadLedger(root), /Missing tools\/ci\/dependency-maintenance\/manual-sources\.json/);
+});
+
+test('CLI fails closed for unknown flags and malformed ledger, and renders only the latest history entry', t => {
   const root = mkdtempSync(join(tmpdir(), 'gvy-dependency-test-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const script = fileURLToPath(new URL('./dependency-maintenance.mjs', import.meta.url));
   spawnSync('git', ['init', '-q', root]);
-  mkdirSync(join(root, 'tools/ci'), { recursive: true });
   writeFileSync(join(root, 'MODULE.bazel'), 'archive_override(module_name="rules_kotlin", urls=["https://example.test/a"])');
   const discovered = inventory(new Map([['MODULE.bazel', 'archive_override(module_name="rules_kotlin", urls=["https://example.test/a"])']]));
-  const entry = { ...record(), lastVerified: new Date().toISOString().slice(0, 10), reviewDue: new Date().toISOString().slice(0, 10), sources: discovered };
-  const ledger = join(root, 'tools/ci/dependency-maintenance.json');
-  writeFileSync(ledger, JSON.stringify({ records: [entry], manualSources: [] }));
+  const todayStr = new Date().toISOString().slice(0, 10);
+  const entry = {
+    ...record(),
+    lastVerified: todayStr,
+    reviewDue: todayStr,
+    sources: discovered,
+    history: [
+      historyEntry({ date: todayStr, kind: 'review', summary: ['Latest review summary line.'] }),
+      historyEntry({ date: '2026-11-11', kind: 'initial', summary: ['Older archived note should stay out of summary.'] }),
+    ],
+  };
+  writeLedgerDir(root, [entry], []);
   const summary = join(root, 'github-step-summary.md');
   const run = (...args) => spawnSync(process.execPath, [script, '--root', root, ...args], {
     encoding: 'utf8', env: { ...process.env, GITHUB_EVENT_NAME: 'push', GITHUB_EVENT_PATH: '', GITHUB_STEP_SUMMARY: summary },
   });
-  assert.equal(run().status, 0);
-  assert.match(readFileSync(summary, 'utf8'), /Temporary dependency maintenance/);
-  assert.match(run().stdout, /Released; integration pending/);
-  assert.match(run().stdout, /1618/);
+  const ok = run();
+  assert.equal(ok.status, 0, ok.stdout + ok.stderr);
+  const rendered = readFileSync(summary, 'utf8');
+  assert.match(rendered, /Temporary dependency maintenance/);
+  assert.match(rendered, /Latest review summary line\./);
+  assert.doesNotMatch(rendered, /Older archived note should stay out of summary/);
+  assert.match(ok.stdout, /Released; integration pending/);
+  assert.match(ok.stdout, /1618/);
   assert.equal(run('--ignore-overdue').status, 1);
-  writeFileSync(ledger, '{bad');
+  writeFileSync(join(root, recordPath(entry.id)), '{bad');
   assert.equal(run().status, 1);
 });
-
 
 test('renamed Maven extensions and spaced member calls remain in the inventory', () => {
   const items = inventory(new Map([['MODULE.bazel', 'deps . override(coordinates="a:b", target="//tools:b")\ndeps . install(artifacts=["a:b:1"])']]));
@@ -175,17 +283,28 @@ test('present unknown checksum policy remains debt; only literal True clears it'
   assert.equal(hashes.size, 5, 'actual unknown policy tokens require distinct reviewed fingerprints');
 });
 
-test('GMM graph evidence expires when install artifacts or versions change with the same options', () => {
-  const scan = artifacts => inventory(new Map([['MODULE.bazel',
-    `maven.install(artifacts=[${artifacts}], additional_coursier_options=["--enable-modules", "--variant", "org.gradle.usage=runtime"])`]]))
-    .find(source => source.id.endsWith(':gmm'));
-  const before = scan('"com.fasterxml.jackson.core:jackson-databind:2.20.1"');
-  for (const artifacts of [
-    '"com.fasterxml.jackson.core:jackson-databind:2.21.2"',
-    '"com.fasterxml.jackson.core:jackson-databind:2.20.1", "com.fasterxml.jackson.datatype:jackson-datatype-jdk8:2.20.1"',
+test('GMM fingerprint ignores unrelated artifact/repository edits and catches resolver/option changes', () => {
+  const scan = body => inventory(new Map([['MODULE.bazel', `maven.install(${body})`]]))
+    .find(item => item.id.endsWith(':gmm'));
+  const baseOptions = 'additional_coursier_options=["--enable-modules", "--variant", "org.gradle.usage=runtime"], duplicate_version_warning="error"';
+  const before = scan(`artifacts=["com.fasterxml.jackson.core:jackson-databind:2.20.1"], ${baseOptions}`);
+  // Unrelated artifact bumps, additions, exclusions and repository mirror edits do NOT invalidate :gmm.
+  for (const unchanged of [
+    `artifacts=["com.fasterxml.jackson.core:jackson-databind:2.21.2"], ${baseOptions}`,
+    `artifacts=["com.fasterxml.jackson.core:jackson-databind:2.20.1", "com.fasterxml.jackson.datatype:jackson-datatype-jdk8:2.20.1"], excluded_artifacts=["org.codehaus.groovy:groovy"], repositories=["https://repo1.maven.org/maven2"], ${baseOptions}`,
   ]) {
-    const after = scan(artifacts);
-    assert.notEqual(before.sha256, after.sha256, artifacts);
+    const after = scan(unchanged);
+    assert.equal(after.sha256, before.sha256, unchanged);
+    assert.equal(evaluate([after], [{ ...record(), sources: [before] }], today).ok, true);
+  }
+  // Changing additional_coursier_options or resolver/conflict attributes DOES invalidate :gmm.
+  for (const changed of [
+    `artifacts=["com.fasterxml.jackson.core:jackson-databind:2.20.1"], additional_coursier_options=["--enable-modules", "--variant", "org.gradle.usage=compile"], duplicate_version_warning="error"`,
+    `artifacts=["com.fasterxml.jackson.core:jackson-databind:2.20.1"], additional_coursier_options=["--enable-modules", "--variant", "org.gradle.usage=runtime"], duplicate_version_warning="warn"`,
+    `artifacts=["com.fasterxml.jackson.core:jackson-databind:2.20.1"], ${baseOptions}, resolver="coursier"`,
+  ]) {
+    const after = scan(changed);
+    assert.notEqual(after.sha256, before.sha256, changed);
     assert.match(evaluate([after], [{ ...record(), sources: [before] }], today).errors.join('\n'), /Changed source needs verification/);
   }
 });
@@ -217,6 +336,7 @@ const manualSources = [{ id: 'fmt-workaround', path: 'fmt/Formatter.kt', anchor:
 const overdueNow = new Date('2026-12-20T09:00:00Z'); // the fixture record below is due 2026-12-18
 const overdueRecord = (extra = {}) => ({
   ...record(), id: 'fork', lastVerified: '2026-12-11', reviewDue: '2026-12-18',
+  history: [historyEntry({ date: '2026-12-11', kind: 'review', summary: ['Checked upstream.'] })],
   sources: [source, { id: 'manual:fmt-workaround', sha256: 'c'.repeat(64) }], ...extra,
 });
 const discoveredSources = [source, { id: 'manual:fmt-workaround', sha256: 'c'.repeat(64) }];
@@ -244,23 +364,34 @@ test('overdue review fails a pull request touching a covered file, including a m
   }
 });
 
-test('a renewal-only pull request passes; editing other fields of an overdue record fails', () => {
+test('a renewal-only pull request passes; advancing dates without history or editing other fields fails', () => {
   const before = overdueRecord();
-  const renewed = { ...before, lastVerified: '2026-12-20', reviewDue: '2026-12-27', verification: 'Rechecked; unchanged.' };
-  assert.equal(pr([LEDGER_PATH], [before], [renewed]).ok, true);
-  // A second record stays overdue while the ledger changes only to renew the first: still a pass, with a warning.
+  const forkPath = recordPath(before.id);
+  const renewed = {
+    ...before,
+    lastVerified: '2026-12-20',
+    reviewDue: '2026-12-27',
+    history: [historyEntry({ date: '2026-12-20', kind: 'review', summary: ['Rechecked; unchanged.'] }), ...before.history],
+  };
+  assert.equal(pr([forkPath], [before], [renewed]).ok, true);
+  // Advancing lastVerified/reviewDue without adding a history entry fails.
+  const withoutHistory = { ...before, lastVerified: '2026-12-20', reviewDue: '2026-12-27' };
+  const missingHistory = pr([forkPath], [before], [withoutHistory]);
+  assert.equal(missingHistory.ok, false);
+  assert.match(missingHistory.errors.join('\n'), /without adding a history entry/);
+  // A second record stays overdue while only the first record file changes: still a pass, with a warning.
   const manualSource = discoveredSources[1];
   const first = { ...before, sources: [source] };
   const second = { ...overdueRecord({ id: 'other' }), sources: [manualSource] };
   const mixed = evaluate(discoveredSources, [{ ...renewed, sources: [source] }, second], overdueNow,
-    { changedFiles: [LEDGER_PATH], baseRecords: [first, second], baseManualSources: manualSources, manualSources });
+    { changedFiles: [forkPath], baseRecords: [first, second], baseManualSources: manualSources, manualSources });
   assert.equal(mixed.ok, true, mixed.errors.join('\n'));
   assert.equal(mixed.warnings.length, 1);
   const edited = { ...before, nextAction: 'Something else.' };
-  const result = pr([LEDGER_PATH], [before], [edited]);
+  const result = pr([forkPath], [before], [edited]);
   assert.equal(result.ok, false);
   assert.match(result.errors.join('\n'), /edits the record beyond renewal/);
-  assert.match(pr([LEDGER_PATH], [], [before]).errors.join('\n'), /adds or renames the record/);
+  assert.match(pr([forkPath], [], [before]).errors.join('\n'), /adds or renames the record/);
 });
 
 test('more than the escalation limit overdue fails every pull request', () => {
@@ -278,7 +409,7 @@ test('pull-request scoping fails closed on unreadable changes, bad dates and unk
     assert.equal(result.ok, false);
     assert.match(result.errors.join('\n'), /changed files are unavailable/);
   }
-  assert.match(pr([LEDGER_PATH], undefined).errors.join('\n'), /base ledger is unavailable/);
+  assert.match(pr([recordPath('fork')], undefined).errors.join('\n'), /base ledger is unavailable/);
   for (const dates of [{ reviewDue: 'soon' }, { reviewDue: '2026-02-30' }, { reviewDue: undefined }]) {
     assert.equal(pr(['docs/readme.md'], undefined, [overdueRecord(dates)]).ok, false, JSON.stringify(dates));
   }
@@ -299,14 +430,19 @@ test('review expiry CLI: pull-request scoping, scheduled report and malformed in
     return result.stdout.trim();
   };
   git('init', '-q', '-b', 'main');
-  mkdirSync(join(root, 'tools/ci'), { recursive: true });
   const module = 'archive_override(module_name="rules_kotlin", urls=["https://example.test/a"])';
   writeFileSync(join(root, 'MODULE.bazel'), module);
   writeFileSync(join(root, 'README.md'), 'one');
-  const entry = { ...record(), lastVerified: '2026-12-11', reviewDue: '2026-12-18', sources: inventory(new Map([['MODULE.bazel', module]])) };
-  const ledger = join(root, LEDGER_PATH);
-  writeFileSync(ledger, JSON.stringify({ records: [entry], manualSources: [] }));
-  git('add', 'MODULE.bazel', 'README.md', LEDGER_PATH);
+  const entry = {
+    ...record(),
+    lastVerified: '2026-12-11',
+    reviewDue: '2026-12-18',
+    history: [historyEntry({ date: '2026-12-11', kind: 'review', summary: ['Checked upstream.'] })],
+    sources: inventory(new Map([['MODULE.bazel', module]])),
+  };
+  writeLedgerDir(root, [entry], []);
+  const entryFile = recordPath(entry.id);
+  git('add', 'MODULE.bazel', 'README.md', LEDGER_DIR);
   git('commit', '-q', '-m', 'base');
   const base = git('rev-parse', 'HEAD');
   const summary = join(root, 'summary.md');
@@ -330,8 +466,13 @@ test('review expiry CLI: pull-request scoping, scheduled report and malformed in
   assert.match(readFileSync(summary, 'utf8'), /\[!WARNING\]/);
 
   git('checkout', '-q', '-b', 'renewal', base);
-  writeFileSync(ledger, JSON.stringify({ records: [{ ...entry, lastVerified: '2026-12-20', reviewDue: '2026-12-27', verification: 'Rechecked.' }], manualSources: [] }));
-  const renewal = commit('renew', LEDGER_PATH);
+  writeLedgerDir(root, [{
+    ...entry,
+    lastVerified: '2026-12-20',
+    reviewDue: '2026-12-27',
+    history: [historyEntry({ date: '2026-12-20', kind: 'review', summary: ['Rechecked.'] }), ...entry.history],
+  }], []);
+  const renewal = commit('renew', entryFile);
   assert.equal(run(payload(renewal)).status, 0);
 
   git('checkout', '-q', '-b', 'touching', base);
@@ -351,15 +492,19 @@ test('review expiry CLI: pull-request scoping, scheduled report and malformed in
   assert.deepEqual(JSON.parse(readFileSync(join(scheduled, 'overdue.json'), 'utf8')).overdue.map(item => item.id), ['kotlin-fork']);
   assert.match(readFileSync(join(scheduled, 'overdue.md'), 'utf8'), /\| kotlin-fork \|/);
 
-  writeFileSync(ledger, '{bad');
+  writeFileSync(join(root, entryFile), '{bad');
   assert.equal(run(payload(unrelated)).status, 1);
   assert.equal(run({ name: 'schedule' }).status, 1);
 });
 
 test('a still-overdue record changing only renewal fields passes with a warning', () => {
   const before = overdueRecord();
-  const partial = { ...before, lastVerified: '2026-12-15', verification: 'Rechecked; the review date is not moved yet.' };
-  const result = pr([LEDGER_PATH], [before], [partial]);
+  const partial = {
+    ...before,
+    lastVerified: '2026-12-15',
+    history: [historyEntry({ date: '2026-12-15', kind: 'review', summary: ['Rechecked; the review date is not moved yet.'] }), ...before.history],
+  };
+  const result = pr([recordPath(before.id)], [before], [partial]);
   assert.equal(result.ok, true, result.errors.join('\n'));
   assert.equal(result.warnings.length, 1);
 });
@@ -383,14 +528,16 @@ test('coverPaths must be existing plain repository files', () => {
   assert.match(checkCoverPaths([], [{ id: 'gone', path: 'nowhere.kt' }], tracked).join('\n'), /does not exist: nowhere\.kt/);
 });
 
-test('editing the path or anchor of a covered manual source touches the record', () => {
+test('editing the path, anchor or scope of a covered manual source touches the record', () => {
   const edited = [{ ...manualSources[0], anchor: 'class Renamed' }];
-  const context = { changedFiles: [LEDGER_PATH], baseRecords: [overdueRecord()], baseManualSources: manualSources, manualSources: edited };
+  const context = { changedFiles: [MANUAL_SOURCES_PATH], baseRecords: [overdueRecord()], baseManualSources: manualSources, manualSources: edited };
   const result = evaluate(discoveredSources, [overdueRecord()], overdueNow, context);
   assert.equal(result.ok, false);
   assert.match(result.errors.join('\n'), /edits manual source fmt-workaround/);
   const moved = evaluate(discoveredSources, [overdueRecord()], overdueNow, { ...context, manualSources: [{ ...manualSources[0], path: 'fmt/Other.kt' }] });
   assert.match(moved.errors.join('\n'), /edits manual source fmt-workaround/);
+  const scoped = evaluate(discoveredSources, [overdueRecord()], overdueNow, { ...context, manualSources: [{ ...manualSources[0], scope: 'anchor-line' }] });
+  assert.match(scoped.errors.join('\n'), /edits manual source fmt-workaround/);
 });
 
 test('an incomplete evaluation is reported so an empty overdue list is never read as all current', () => {
@@ -414,7 +561,7 @@ test('warnOverdue reports overdue reviews without failing outside pull requests,
   assert.equal(touching.ok, false);
 });
 
-test('review expiry CLI: merge-commit checkout, base ledger, escalation boundary and report', t => {
+test('review expiry CLI: merge-commit checkout, base ledger, transition fallback, escalation boundary and report', t => {
   const root = mkdtempSync(join(tmpdir(), 'gvy-expiry-merge-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const script = fileURLToPath(new URL('./dependency-maintenance.mjs', import.meta.url));
@@ -425,9 +572,14 @@ test('review expiry CLI: merge-commit checkout, base ledger, escalation boundary
   };
   const sources = text => inventory(new Map([['MODULE.bazel', text]]));
   const module = 'archive_override(module_name="rules_kotlin", urls=["https://example.test/a"])';
-  const entry = { ...record(), lastVerified: '2026-12-11', reviewDue: '2026-12-18', sources: sources(module) };
-  const ledgerOf = records => JSON.stringify({ records, manualSources: [] }, null, 2);
-  const ledger = join(root, LEDGER_PATH);
+  const entry = {
+    ...record(),
+    lastVerified: '2026-12-11',
+    reviewDue: '2026-12-18',
+    history: [historyEntry({ date: '2026-12-11', kind: 'review', summary: ['Checked upstream.'] })],
+    sources: sources(module),
+  };
+  const entryFile = recordPath(entry.id);
   const summary = join(root, 'summary.md');
   const eventFile = join(root, 'event.json');
   const run = (event, ...args) => {
@@ -446,25 +598,55 @@ test('review expiry CLI: merge-commit checkout, base ledger, escalation boundary
   writeFileSync(join(root, 'README.md'), 'one');
   const noLedgerBase = commit('no ledger', 'MODULE.bazel', 'README.md');
   git('checkout', '-q', '-b', 'adds-ledger');
-  writeFileSync(ledger, ledgerOf([entry]));
-  const addsLedger = commit('add ledger', LEDGER_PATH);
+  writeLedgerDir(root, [entry], []);
+  const addsLedger = commit('add ledger', LEDGER_DIR);
   const missing = run({ pull_request: { base: { sha: noLedgerBase }, head: { sha: addsLedger } } });
   assert.equal(missing.status, 1);
   assert.match(missing.stderr, /Cannot read the base ledger/);
 
-  // Base keeps moving after the branch point: it renews the record and edits an unrelated file.
+  // Legacy single-file base ledger migrates cleanly to per-record directory on a PR.
+  git('checkout', '-q', '-b', 'legacy-base', noLedgerBase);
+  const legacyEntry = { ...entry, verification: 'Checked upstream.' };
+  delete legacyEntry.history;
+  mkdirSync(join(root, 'tools/ci'), { recursive: true });
+  writeFileSync(join(root, LEGACY_LEDGER_PATH), JSON.stringify({ records: [legacyEntry], manualSources: [] }, null, 2));
+  const legacyCommit = commit('legacy ledger', LEGACY_LEDGER_PATH);
+  git('checkout', '-q', '-b', 'migrate-to-dir', legacyCommit);
+  git('rm', '-q', LEGACY_LEDGER_PATH);
+  writeLedgerDir(root, [entry], []);
+  git('add', LEDGER_DIR);
+  git('commit', '-q', '-m', 'split ledger');
+  const migratedCommit = git('rev-parse', 'HEAD');
+  const migrationRun = run({ pull_request: { base: { sha: legacyCommit }, head: { sha: migratedCommit } } });
+  assert.equal(migrationRun.status, 0, migrationRun.stdout + migrationRun.stderr);
+
+  // Base keeps moving after the branch point: it edits an unrelated field while feature renews the record.
   git('checkout', '-q', 'main');
   git('merge', '-q', '--ff-only', 'adds-ledger');
   git('checkout', '-q', '-b', 'feature');
   writeFileSync(join(root, 'README.md'), 'feature');
-  // The feature branch also renews part of the record, so the ledger is in the pull request's diff.
-  writeFileSync(ledger, ledgerOf([{ ...entry, lastVerified: '2026-12-15', verification: 'Rechecked on the feature branch.' }]));
-  const feature = commit('feature', 'README.md', LEDGER_PATH);
+  writeLedgerDir(root, [{
+    ...entry,
+    lastVerified: '2026-12-15',
+    history: [historyEntry({ date: '2026-12-15', kind: 'review', summary: ['Rechecked on the feature branch.'] }), ...entry.history],
+  }], []);
+  const feature = commit('feature', 'README.md', entryFile);
   git('checkout', '-q', 'main');
-  writeFileSync(ledger, ledgerOf([{ ...entry, nextAction: 'Changed on the base after the branch point.' }]));
-  const movedBase = commit('base moves', LEDGER_PATH);
+  writeLedgerDir(root, [{ ...entry, nextAction: 'Changed on the base after the branch point.' }], []);
+  const movedBase = commit('base moves', entryFile);
   git('checkout', '-q', '--detach', movedBase);
-  git('merge', '-q', '--no-ff', '-m', 'merge', feature);
+  // Simulate GitHub merge commit with base nextAction + feature renewal.
+  writeLedgerDir(root, [{
+    ...entry,
+    nextAction: 'Changed on the base after the branch point.',
+    lastVerified: '2026-12-15',
+    history: [historyEntry({ date: '2026-12-15', kind: 'review', summary: ['Rechecked on the feature branch.'] }), ...entry.history],
+  }], []);
+  writeFileSync(join(root, 'README.md'), 'feature');
+  git('add', 'README.md', entryFile);
+  const tree = git('write-tree');
+  const mergeSha = git('commit-tree', tree, '-p', movedBase, '-p', feature, '-m', 'merge');
+  git('checkout', '-q', '--detach', mergeSha);
   const payload = { pull_request: { base: { sha: movedBase }, head: { sha: feature } } };
   // The checked-out ledger carries the base's later nextAction edit. Against the merge base of the payload SHAs that
   // edit would look like the pull request's own non-renewal change; against the first parent only the renewal differs.
@@ -489,15 +671,25 @@ test('review expiry CLI: merge-commit checkout, base ledger, escalation boundary
   const parsed = JSON.parse(readFileSync(join(report, 'overdue.json'), 'utf8'));
   assert.equal(parsed.complete, true);
   assert.equal(parsed.overdue.length, 1);
-  writeFileSync(ledger, ledgerOf([{ ...entry, reviewDue: 'soon' }]));
+  writeLedgerDir(root, [{ ...entry, reviewDue: 'soon' }], []);
   assert.equal(run({ name: 'schedule' }, '--report-dir', report).status, 1);
   const broken = JSON.parse(readFileSync(join(report, 'overdue.json'), 'utf8'));
   assert.deepEqual([broken.ok, broken.complete, broken.overdue.length], [false, false, 0]);
   assert.match(broken.errors.join('\n'), /invalid verification\/review date/);
 
   // Missing cover paths fail the check.
-  writeFileSync(ledger, ledgerOf([{ ...entry, coverPaths: ['gradle/missing.toml'] }]));
+  writeLedgerDir(root, [{ ...entry, coverPaths: ['gradle/missing.toml'] }], []);
   const cover = run({ name: 'push' }, '--warn-overdue');
   assert.equal(cover.status, 1);
   assert.match(cover.stdout, /does not exist: gradle\/missing\.toml/);
+});
+
+test('formatLatestHistory renders only the newest entry', () => {
+  const formatted = formatLatestHistory({
+    history: [
+      historyEntry({ date: '2026-12-31', pr: '#3349', kind: 'fingerprint-refresh', summary: ['Line one.', 'Line two.'] }),
+      historyEntry({ date: '2026-12-28', kind: 'review', summary: ['Older line.'] }),
+    ],
+  });
+  assert.equal(formatted, '2026-12-31 (#3349) [fingerprint-refresh]: Line one. Line two.');
 });

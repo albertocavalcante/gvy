@@ -453,9 +453,9 @@ console.log('BUILD SUCCESSFUL in 1s');
 });
 
 test('JetBrains-only debt stays exact, owned and current, and never repeats a shared identity', async () => {
-  const { evaluate } = await import('./bazel-diagnostics.mjs');
-  const entries = JSON.parse(readFileSync(new URL('./gradle-jetbrains-diagnostics.json', import.meta.url), 'utf8'));
-  const shared = JSON.parse(readFileSync(new URL('./gradle-diagnostics.json', import.meta.url), 'utf8'));
+  const { evaluate, expandDiagnosticExceptions } = await import('./bazel-diagnostics.mjs');
+  const entries = expandDiagnosticExceptions(JSON.parse(readFileSync(new URL('./gradle-jetbrains-diagnostics.json', import.meta.url), 'utf8')));
+  const shared = expandDiagnosticExceptions(JSON.parse(readFileSync(new URL('./gradle-diagnostics.json', import.meta.url), 'utf8')));
   assert.ok(Array.isArray(entries));
   // evaluate rejects a diagnostic listed in both ledgers, as the jetbrains producer loads both.
   assert.equal(evaluate([], [...shared, ...entries], new Date()).ok, true);

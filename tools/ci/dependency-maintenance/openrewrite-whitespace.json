@@ -1,0 +1,185 @@
+{
+  "id": "openrewrite-whitespace",
+  "issue": "https://github.com/albertocavalcante/gvy/issues/1598",
+  "responsibleScope": "gvy formatter maintainers",
+  "lastVerified": "2026-12-28",
+  "reviewDue": "2027-01-04",
+  "reason": "PostFormatWhitespaceCollapser and DeclarationSpacing compensate extra AutoFormat layout spacing; DeclarationSpacing also needs a local method-parameter adaptation with the 8.79 LST/visitor interaction.",
+  "upstreamStatus": "First-party printed-source regex corruption was removed by PR #1593. Released 8.79.0 fixes as-casts but retains distinct declaration layout defects. The gvy candidate also removed spaces in def f(String s, x, y) through its local declaration visitor; raw-upstream attribution for that separator case is not established. 2026-11-25: no change to rewrite-java/format or rewrite-groovy/format since v8.110.1; v8.116.1 is the latest release and was not run against the declaration cases. 2026-12-11 recheck: no upstream release or change satisfying the trigger was found (details in verification). 2026-12-20 recheck: GitHub reached v8.138.0 (2026-12-19), but Maven Central still caps rewrite-groovy at 8.90.4; integration remains pending.",
+  "upstreamTrigger": "Evaluate the adopted released OpenRewrite version per declaration, parameter, comma and comment context; 8.79.0 is known to retain some declaration defects in #1598.",
+  "evidence": [
+    "https://github.com/albertocavalcante/gvy/issues/1598",
+    "https://github.com/albertocavalcante/gvy/pull/1593",
+    "https://github.com/albertocavalcante/gvy/commit/0be66bca4",
+    "https://github.com/albertocavalcante/gvy/pull/1737",
+    "https://github.com/openrewrite/rewrite/releases/tag/v8.105.0",
+    "https://github.com/albertocavalcante/gvy/actions/runs/44237396945",
+    "https://github.com/openrewrite/rewrite/releases/tag/v8.110.1",
+    "https://github.com/openrewrite/rewrite/releases/tag/v8.116.1",
+    "https://github.com/albertocavalcante/gvy/actions/runs/45505110673",
+    "https://github.com/openrewrite/rewrite/releases/tag/v8.132.0",
+    "https://repo1.maven.org/maven2/org/openrewrite/rewrite-groovy/maven-metadata.xml",
+    "https://github.com/albertocavalcante/gvy/actions/runs/48720640925",
+    "https://github.com/openrewrite/rewrite/releases/tag/v8.138.0",
+    "https://github.com/albertocavalcante/gvy/actions/runs/50577881480"
+  ],
+  "nextAction": "Compare raw adopted upstream and guarded gvy output for declarations, typed/untyped parameters, comma continuations, comments and multiline forms. Retire only compensation proven obsolete; retain literal/comment bytes, idempotency and guard coverage.",
+  "removalCriteria": "Preserve literal/comment bytes, formatting availability and idempotency; remove only compensation whose raw-output tests pass without it. Keep the token guard and regressions.",
+  "coverPaths": [
+    "gradle/libs.versions.toml",
+    "MODULE.bazel"
+  ],
+  "sources": [
+    {
+      "id": "manual:openrewrite-whitespace",
+      "sha256": "4269821b0beba98d9648fdef2c0cd8efb294f0444cba3cbfe25297acff9810ed"
+    },
+    {
+      "id": "manual:openrewrite-declarations",
+      "sha256": "4269821b0beba98d9648fdef2c0cd8efb294f0444cba3cbfe25297acff9810ed"
+    }
+  ],
+  "history": [
+    {
+      "date": "2026-12-28",
+      "kind": "review",
+      "summary": [
+        "2026-12-28 review (read-only GitHub API, published metadata and upstream source checks; no",
+        "candidate or replacement was executed, no resolution was compared, nothing was built locally,",
+        "and no tracker comment was posted). Maven Central metadata for org.openrewrite:rewrite-groovy,",
+        "rewrite-core and rewrite-java still ends at 8.90.4 (last updated 2026-08-24), while GitHub",
+        "releases reach v8.145.0 (2026-12-27); the 8.145.0 rewrite-groovy POM returns 404 on Maven",
+        "Central. gvy pins 8.84.1. Commits since 2026-12-19 under rewrite-groovy/src (#10639, #10715) and",
+        "rewrite-java's format package (#10638) were read by title only. Observed, not run for this",
+        "review: the Build and Test jobs of main CI run 52268961218 (f3ad4e4e0, 2026-12-28) passed with",
+        "this workaround in place. The declaration, parameter and comment cases were not compared against",
+        "any raw upstream release. Candidate integration remains pending; removal criteria are not met;",
+        "the workaround stays."
+      ]
+    },
+    {
+      "date": "2026-12-20",
+      "kind": "review",
+      "summary": [
+        "2026-12-20 review (GitHub API / Maven Central metadata inspection only; no candidate or",
+        "replacement was executed, and gvy source fingerprints are unchanged): openrewrite/rewrite GitHub",
+        "tags advanced from v8.132.0 to v8.138.0 (2026-12-19), with one commit under rewrite-groovy/",
+        "since 2026-12-11 (de55d109c on 2026-12-15, #10535 parentheseless call args) and one in",
+        "TabsAndIndentsVisitor.java (2fe7c7678 on 2026-12-18, #10576 /// doc comment margin). However,",
+        "Maven Central metadata for both org.openrewrite:rewrite-groovy and rewrite-core still lists",
+        "8.90.4 as latest/release (newer tags remain unpublished on Maven Central), so gvy stays on",
+        "8.84.1. Main CI run 50577881480 (2026-12-20 on a9356029d) passed formatter/JVM tests with this",
+        "workaround in place. No tracker comment since 2026-12-11. Candidate integration remains pending;",
+        "removal criteria are not met; the workaround stays."
+      ]
+    },
+    {
+      "date": "2026-12-11",
+      "kind": "review",
+      "summary": [
+        "2026-12-11 review (GitHub API / Maven Central metadata inspection only; no candidate or",
+        "replacement was executed, and gvy source fingerprints are unchanged): openrewrite/rewrite latest",
+        "release is v8.132.0 (2026-12-11), but Maven Central rewrite-groovy and rewrite-core still list",
+        "8.90.4 as latest (metadata lastUpdated 2026-08-24), so releases above 8.90.4 cannot be adopted",
+        "by gvy through Maven Central yet; gvy adopts 8.79.0. Latest release v8.132.0 was not run against",
+        "the declaration/comma/comment cases. rewrite-groovy format directory commit 2ba913c39",
+        "(2026-12-10, stop using deprecated SpacesVisitor constructor) is by title a refactor; patch not",
+        "read. Removal criteria are not met; the dependency/workaround stays."
+      ]
+    },
+    {
+      "date": "2026-12-03",
+      "kind": "review",
+      "summary": [
+        "2026-12-03 weekly review (reading only; full verification still owed). Checked 2026-12-03:",
+        "pinned rewrite-groovy is still 8.84.1 (gradle/libs.versions.toml); latest openrewrite/rewrite",
+        "GitHub release is v8.123.0 (2026-12-02); v8.117.0 to v8.123.0 are new since the 2026-11-25",
+        "review (79 commits after v8.116.1). Maven Central maven-metadata.xml of",
+        "org.openrewrite:rewrite-groovy (2026-12-03) still lists releases only up to 8.90.4 (lastUpdated",
+        "2026-08-24) and the 8.110.1, 8.116.1 and 8.123.0 POMs return HTTP 404 there, so the channel",
+        "through which gvy could resolve a newer release is still not established. Since 2026-11-25 the",
+        "commits on main touching rewrite-groovy/src/main are #10219 (2026-12-01; literal value agrees",
+        "with its primitive type; in GroovyParserVisitor its hunks only add a BigInteger import and",
+        "BigInteger handling in visitConstantExpression) and #10192 (2026-11-30; OmitParenthesesStyle",
+        "defaults and tests); touching rewrite-java format: #10246 (2026-12-02, ShiftFormat); touching",
+        "rewrite-java style: #10216, #10217, #10225, #10230, #10231 and #10232 (Autodetect). Full main CI",
+        "run 46074141328 on 96ded5ba8 (2026-11-27, the current main) passed Build and Test (ubuntu-24.04",
+        "JDK 17, macos-15 JDK 17 and 21) and Validation Check with the helpers in place, including",
+        "#2240's HiddenSpaceTextRestorer; main has had no push CI since the gate expired on 2026-12-02.",
+        "This record's source fingerprint is unchanged by this review. No dependency-only candidate",
+        "experiment was run (no local build). No commit touching rewrite-groovy format or the",
+        "rewrite-java format visitors relevant to declaration spacing (only ShiftFormat, #10246) since",
+        "2026-11-25. Per-declaration raw-versus-guarded comparison was not executed, so no compensation",
+        "is proven obsolete or necessary."
+      ]
+    },
+    {
+      "date": "2026-11-25",
+      "kind": "review",
+      "summary": [
+        "2026-11-25 weekly review (reading only; full verification still owed). Checked 2026-11-25:",
+        "pinned rewrite-groovy is 8.84.1 (gradle/libs.versions.toml, MODULE.bazel); latest",
+        "openrewrite/rewrite GitHub release is v8.116.1 (2026-11-24); v8.111.0 to v8.116.1 are new since",
+        "the 2026-11-18 review. Maven Central (directory index and maven-metadata.xml of",
+        "org.openrewrite:rewrite-groovy, 2026-11-25) lists releases only up to 8.90.4 (2026-08-24) and",
+        "the 8.97.0, 8.110.0, 8.110.1 and 8.116.1 POMs return HTTP 404 there, so the channel through",
+        "which gvy could resolve a newer release is not established. Since v8.110.1 (2026-11-17T15:24Z)",
+        "the commits touching rewrite-groovy/src/main are #9879 (labels kept as whitespace), #10082 and",
+        "#10032 (Scope trait), #9866 (trait members); touching rewrite-java format: #10118 (Python);",
+        "touching rewrite-java style: #10136, #10137 (autodetect), #10076 (imports). Full main CI run",
+        "45505110673 on f7778c969 (2026-11-24) passed Build and Test (ubuntu-24.04 JDK 17, macos-15 JDK",
+        "17 and 21) and Validation Check with the helpers in place, including #2240's",
+        "HiddenSpaceTextRestorer. This record's source fingerprint is unchanged by this review. No",
+        "dependency-only candidate experiment was run (no local build). The AutoFormat/format sources",
+        "relevant to declaration spacing had no commit since v8.110.1; rewrite-groovy/format, apart from",
+        "the 2026-11-13 ToBeRemoved cleanup (#8598), last changed on 2026-09-10 (#8812 single-line",
+        "closures, #8805, #8736 tuple unpacking, #8550), all after the adopted 8.84.1 and none tested",
+        "against the declaration, parameter, comma or comment cases. Per-declaration raw-versus-guarded",
+        "comparison was not executed, so no compensation is proven obsolete or necessary."
+      ]
+    },
+    {
+      "date": "2026-11-18",
+      "kind": "review",
+      "summary": [
+        "2026-11-18 weekly review (reading only; full verification still owed). Checked 2026-11-18:",
+        "pinned rewrite-groovy is 8.84.1 (gradle/libs.versions.toml, MODULE.bazel); latest stable",
+        "openrewrite/rewrite is v8.110.1 (2026-11-17). Fingerprints are unchanged by this review. Main CI",
+        "run 44237396945 on 7887a09dd (Build and Test jobs, Validation Check) passed with the helpers in",
+        "place, but it predates #2240 (07233df86), which added HiddenSpaceTextRestorer to the formatter",
+        "and refreshed these fingerprints; main CI for 07233df86 had not finished when this review was",
+        "written, so the formatter pipeline as it stands now is covered only by #2240's own PR CI. No",
+        "dependency-only 8.110.1 replacement experiment was run (no local build), so full verification is",
+        "still owed. Per-declaration raw-versus-guarded output comparison for 8.110.1 was not executed,",
+        "so no compensation is proven obsolete or necessary by this review."
+      ]
+    },
+    {
+      "date": "2026-11-12",
+      "pr": "#1737",
+      "kind": "fingerprint-refresh",
+      "summary": [
+        "2026-11-12 PR #1737 rechecked the integrated formatter after operation-local parser/error",
+        "handling and suppressed-cleanup preservation: all four manual anchors remain; literal,",
+        "declaration and whitespace helper bodies are unchanged, and shebang extraction/restoration",
+        "remains covered. Full formatter plus 30 GLS controls found 229 tests: 224 passed, five inherited",
+        "formatter limitations skipped; both module Detekt scans and normal hooks passed. This",
+        "revalidates the changed source integration, not newer upstream workaround removal. Release",
+        "metadata now lists v8.105.0 (published 2026-11-11); no dependency-only 8.105.0 replacement",
+        "experiment was run. Existing review dates and unresolved retirement criteria remain unchanged."
+      ]
+    },
+    {
+      "date": "2026-11-11",
+      "kind": "initial",
+      "summary": [
+        "2026-11-11 exact integrated formatter source reviewed: printed-source regex absent; LST",
+        "declaration/comment/comma handling retained; subsequent inline method-parameter separators",
+        "normalized by the adapter. Integration receipts record 142 formatter tests (5 pre-existing",
+        "skips), 17 CLI/LSP tests, 158 recipe tests (4 pre-existing skips) green plus selected native",
+        "replay; these are integration results, not per-case raw-upstream proof. See #1598 for the",
+        "untouched-test red receipt and precise attribution."
+      ]
+    }
+  ]
+}

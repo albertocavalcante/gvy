@@ -1,83 +1,56 @@
-[
-  {
-    "diagnostic": "[task :instrumentCode] The Task.getAnt() method has been deprecated. This is scheduled to be removed in Gradle 10. Consult the upgrading guide for further information: https://docs.gradle.org/<gradle-version>/userguide/upgrading_version_9.html#deprecated_ant_builder [origin org.jetbrains.intellij.platform.gradle.tasks.InstrumentCodeTask.instrumentCode-IoAF18A(InstrumentCodeTask.kt:107)]",
-    "owner": "gvy JetBrains plugin and CI maintainers",
-    "issue": "https://github.com/albertocavalcante/gvy/issues/1603",
-    "reason": "IntelliJ Platform Gradle Plugin 2.20.1 InstrumentCodeTask calls Task.getAnt(), which Gradle 9.9 deprecated (scheduled for removal in Gradle 10).",
-    "nextAction": "Track an IntelliJ Platform Gradle Plugin release that removes Task.getAnt() usage in InstrumentCodeTask, validate the JetBrains plugin build and verifier against it, and remove these entries.",
-    "acceptance": "JetBrains plugin validation passes on Gradle 9.9.4+ without Task.getAnt() deprecations; remove all eight entries.",
-    "expires": "2027-01-05"
-  },
-  {
-    "diagnostic": "[task :instrumentCode] The Task.getAnt() method has been deprecated. This is scheduled to be removed in Gradle 10. Consult the upgrading guide for further information: https://docs.gradle.org/<gradle-version>/userguide/upgrading_version_9.html#deprecated_ant_builder [origin org.jetbrains.intellij.platform.gradle.tasks.InstrumentCodeTask.prepareAntClassLoader(InstrumentCodeTask.kt:188)]",
-    "owner": "gvy JetBrains plugin and CI maintainers",
-    "issue": "https://github.com/albertocavalcante/gvy/issues/1603",
-    "reason": "IntelliJ Platform Gradle Plugin 2.20.1 InstrumentCodeTask calls Task.getAnt(), which Gradle 9.9 deprecated (scheduled for removal in Gradle 10).",
-    "nextAction": "Track an IntelliJ Platform Gradle Plugin release that removes Task.getAnt() usage in InstrumentCodeTask, validate the JetBrains plugin build and verifier against it, and remove these entries.",
-    "acceptance": "JetBrains plugin validation passes on Gradle 9.9.4+ without Task.getAnt() deprecations; remove all eight entries.",
-    "expires": "2027-01-05"
-  },
-  {
-    "diagnostic": "[task :instrumentCode] The Task.getAnt() method has been deprecated. This is scheduled to be removed in Gradle 10. Consult the upgrading guide for further information: https://docs.gradle.org/<gradle-version>/userguide/upgrading_version_9.html#deprecated_ant_builder [origin org.jetbrains.intellij.platform.gradle.tasks.InstrumentCodeTask.prepareAntClassLoader(InstrumentCodeTask.kt:192)]",
-    "owner": "gvy JetBrains plugin and CI maintainers",
-    "issue": "https://github.com/albertocavalcante/gvy/issues/1603",
-    "reason": "IntelliJ Platform Gradle Plugin 2.20.1 InstrumentCodeTask calls Task.getAnt(), which Gradle 9.9 deprecated (scheduled for removal in Gradle 10).",
-    "nextAction": "Track an IntelliJ Platform Gradle Plugin release that removes Task.getAnt() usage in InstrumentCodeTask, validate the JetBrains plugin build and verifier against it, and remove these entries.",
-    "acceptance": "JetBrains plugin validation passes on Gradle 9.9.4+ without Task.getAnt() deprecations; remove all eight entries.",
-    "expires": "2027-01-05"
-  },
-  {
-    "diagnostic": "[task :instrumentCode] The Task.getAnt() method has been deprecated. This is scheduled to be removed in Gradle 10. Consult the upgrading guide for further information: https://docs.gradle.org/<gradle-version>/userguide/upgrading_version_9.html#deprecated_ant_builder [origin org.jetbrains.intellij.platform.gradle.tasks.InstrumentCodeTask.prepareAntClassLoader(InstrumentCodeTask.kt:193)]",
-    "owner": "gvy JetBrains plugin and CI maintainers",
-    "issue": "https://github.com/albertocavalcante/gvy/issues/1603",
-    "reason": "IntelliJ Platform Gradle Plugin 2.20.1 InstrumentCodeTask calls Task.getAnt(), which Gradle 9.9 deprecated (scheduled for removal in Gradle 10).",
-    "nextAction": "Track an IntelliJ Platform Gradle Plugin release that removes Task.getAnt() usage in InstrumentCodeTask, validate the JetBrains plugin build and verifier against it, and remove these entries.",
-    "acceptance": "JetBrains plugin validation passes on Gradle 9.9.4+ without Task.getAnt() deprecations; remove all eight entries.",
-    "expires": "2027-01-05"
-  },
-  {
-    "diagnostic": "[task :instrumentCode] The Task.getAnt() method has been deprecated. This is scheduled to be removed in Gradle 10. Consult the upgrading guide for further information: https://docs.gradle.org/<gradle-version>/userguide/upgrading_version_9.html#deprecated_ant_builder [origin org.jetbrains.intellij.platform.gradle.tasks.InstrumentCodeTask.prepareAntClassLoader(InstrumentCodeTask.kt:199)]",
-    "owner": "gvy JetBrains plugin and CI maintainers",
-    "issue": "https://github.com/albertocavalcante/gvy/issues/1603",
-    "reason": "IntelliJ Platform Gradle Plugin 2.20.1 InstrumentCodeTask calls Task.getAnt(), which Gradle 9.9 deprecated (scheduled for removal in Gradle 10).",
-    "nextAction": "Track an IntelliJ Platform Gradle Plugin release that removes Task.getAnt() usage in InstrumentCodeTask, validate the JetBrains plugin build and verifier against it, and remove these entries.",
-    "acceptance": "JetBrains plugin validation passes on Gradle 9.9.4+ without Task.getAnt() deprecations; remove all eight entries.",
-    "expires": "2027-01-05"
-  },
-  {
-    "diagnostic": "[task :instrumentCode] The Task.getAnt() method has been deprecated. This is scheduled to be removed in Gradle 10. Consult the upgrading guide for further information: https://docs.gradle.org/<gradle-version>/userguide/upgrading_version_9.html#deprecated_ant_builder [origin org.jetbrains.intellij.platform.gradle.tasks.InstrumentCodeTask.prepareNotNullInstrumenting(InstrumentCodeTask.kt:208)]",
-    "owner": "gvy JetBrains plugin and CI maintainers",
-    "issue": "https://github.com/albertocavalcante/gvy/issues/1603",
-    "reason": "IntelliJ Platform Gradle Plugin 2.20.1 InstrumentCodeTask calls Task.getAnt(), which Gradle 9.9 deprecated (scheduled for removal in Gradle 10).",
-    "nextAction": "Track an IntelliJ Platform Gradle Plugin release that removes Task.getAnt() usage in InstrumentCodeTask, validate the JetBrains plugin build and verifier against it, and remove these entries.",
-    "acceptance": "JetBrains plugin validation passes on Gradle 9.9.4+ without Task.getAnt() deprecations; remove all eight entries.",
-    "expires": "2027-01-05"
-  },
-  {
-    "diagnostic": "[task :instrumentTestCode] The Task.getAnt() method has been deprecated. This is scheduled to be removed in Gradle 10. Consult the upgrading guide for further information: https://docs.gradle.org/<gradle-version>/userguide/upgrading_version_9.html#deprecated_ant_builder [origin org.jetbrains.intellij.platform.gradle.tasks.InstrumentCodeTask$instrumentCode$3.doCall$original(InstrumentCodeTask.kt:253)]",
-    "owner": "gvy JetBrains plugin and CI maintainers",
-    "issue": "https://github.com/albertocavalcante/gvy/issues/1603",
-    "reason": "IntelliJ Platform Gradle Plugin 2.20.1 InstrumentCodeTask calls Task.getAnt(), which Gradle 9.9 deprecated (scheduled for removal in Gradle 10).",
-    "nextAction": "Track an IntelliJ Platform Gradle Plugin release that removes Task.getAnt() usage in InstrumentCodeTask, validate the JetBrains plugin build and verifier against it, and remove these entries.",
-    "acceptance": "JetBrains plugin validation passes on Gradle 9.9.4+ without Task.getAnt() deprecations; remove all eight entries.",
-    "expires": "2027-01-05"
-  },
-  {
-    "diagnostic": "[task :instrumentTestCode] The Task.getAnt() method has been deprecated. This is scheduled to be removed in Gradle 10. Consult the upgrading guide for further information: https://docs.gradle.org/<gradle-version>/userguide/upgrading_version_9.html#deprecated_ant_builder [origin org.jetbrains.intellij.platform.gradle.tasks.InstrumentCodeTask.instrumentCode(InstrumentCodeTask.kt:240)]",
-    "owner": "gvy JetBrains plugin and CI maintainers",
-    "issue": "https://github.com/albertocavalcante/gvy/issues/1603",
-    "reason": "IntelliJ Platform Gradle Plugin 2.20.1 InstrumentCodeTask calls Task.getAnt(), which Gradle 9.9 deprecated (scheduled for removal in Gradle 10).",
-    "nextAction": "Track an IntelliJ Platform Gradle Plugin release that removes Task.getAnt() usage in InstrumentCodeTask, validate the JetBrains plugin build and verifier against it, and remove these entries.",
-    "acceptance": "JetBrains plugin validation passes on Gradle 9.9.4+ without Task.getAnt() deprecations; remove all eight entries.",
-    "expires": "2027-01-05"
-  },
-  {
-    "diagnostic": "[task :compileTestKotlin] w: [DEPRECATED_LANGUAGE_VERSION] Language version 2.2 is deprecated and its support will be removed in a future version of Kotlin. Update the version to 2.3.",
-    "owner": "gvy JetBrains plugin and CI maintainers",
-    "issue": "https://github.com/albertocavalcante/gvy/issues/2920",
-    "reason": "editors/jetbrains pins KotlinVersion.KOTLIN_2_2 for IntelliJ Platform 2025.3-2026.2 binary compatibility while building with Kotlin 2.5.0, which emits DEPRECATED_LANGUAGE_VERSION during :compileTestKotlin.",
-    "nextAction": "Raise editors/jetbrains languageVersion/apiVersion to Kotlin 2.3+ once the minimum supported IntelliJ Platform sinceBuild bundles Kotlin 2.3 runtime compatibility, then remove this entry.",
-    "acceptance": "JetBrains plugin validation passes without DEPRECATED_LANGUAGE_VERSION diagnostics after raising sinceBuild and Kotlin languageVersion/apiVersion to 2.3+; remove this entry.",
-    "expires": "2027-01-05"
-  }
-]
+{
+  "schemaVersion": 2,
+  "groups": [
+    {
+      "id": "intellij-platform-instrument-code-get-ant",
+      "owner": "gvy JetBrains plugin and CI maintainers",
+      "issue": "https://github.com/albertocavalcante/gvy/issues/1603",
+      "expires": "2027-01-05",
+      "reason": [
+        "IntelliJ Platform Gradle Plugin 2.20.1 InstrumentCodeTask calls Task.getAnt(), which Gradle 9.9",
+        "deprecated (scheduled for removal in Gradle 10)."
+      ],
+      "nextAction": [
+        "Track an IntelliJ Platform Gradle Plugin release that removes Task.getAnt() usage in",
+        "InstrumentCodeTask, validate the JetBrains plugin build and verifier against it, and remove",
+        "these entries."
+      ],
+      "acceptance": [
+        "JetBrains plugin validation passes on Gradle 9.9.4+ without Task.getAnt() deprecations; remove",
+        "all eight entries."
+      ],
+      "diagnostics": [
+        "[task :instrumentCode] The Task.getAnt() method has been deprecated. This is scheduled to be removed in Gradle 10. Consult the upgrading guide for further information: https://docs.gradle.org/<gradle-version>/userguide/upgrading_version_9.html#deprecated_ant_builder [origin org.jetbrains.intellij.platform.gradle.tasks.InstrumentCodeTask.instrumentCode-IoAF18A(InstrumentCodeTask.kt:107)]",
+        "[task :instrumentCode] The Task.getAnt() method has been deprecated. This is scheduled to be removed in Gradle 10. Consult the upgrading guide for further information: https://docs.gradle.org/<gradle-version>/userguide/upgrading_version_9.html#deprecated_ant_builder [origin org.jetbrains.intellij.platform.gradle.tasks.InstrumentCodeTask.prepareAntClassLoader(InstrumentCodeTask.kt:188)]",
+        "[task :instrumentCode] The Task.getAnt() method has been deprecated. This is scheduled to be removed in Gradle 10. Consult the upgrading guide for further information: https://docs.gradle.org/<gradle-version>/userguide/upgrading_version_9.html#deprecated_ant_builder [origin org.jetbrains.intellij.platform.gradle.tasks.InstrumentCodeTask.prepareAntClassLoader(InstrumentCodeTask.kt:192)]",
+        "[task :instrumentCode] The Task.getAnt() method has been deprecated. This is scheduled to be removed in Gradle 10. Consult the upgrading guide for further information: https://docs.gradle.org/<gradle-version>/userguide/upgrading_version_9.html#deprecated_ant_builder [origin org.jetbrains.intellij.platform.gradle.tasks.InstrumentCodeTask.prepareAntClassLoader(InstrumentCodeTask.kt:193)]",
+        "[task :instrumentCode] The Task.getAnt() method has been deprecated. This is scheduled to be removed in Gradle 10. Consult the upgrading guide for further information: https://docs.gradle.org/<gradle-version>/userguide/upgrading_version_9.html#deprecated_ant_builder [origin org.jetbrains.intellij.platform.gradle.tasks.InstrumentCodeTask.prepareAntClassLoader(InstrumentCodeTask.kt:199)]",
+        "[task :instrumentCode] The Task.getAnt() method has been deprecated. This is scheduled to be removed in Gradle 10. Consult the upgrading guide for further information: https://docs.gradle.org/<gradle-version>/userguide/upgrading_version_9.html#deprecated_ant_builder [origin org.jetbrains.intellij.platform.gradle.tasks.InstrumentCodeTask.prepareNotNullInstrumenting(InstrumentCodeTask.kt:208)]",
+        "[task :instrumentTestCode] The Task.getAnt() method has been deprecated. This is scheduled to be removed in Gradle 10. Consult the upgrading guide for further information: https://docs.gradle.org/<gradle-version>/userguide/upgrading_version_9.html#deprecated_ant_builder [origin org.jetbrains.intellij.platform.gradle.tasks.InstrumentCodeTask$instrumentCode$3.doCall$original(InstrumentCodeTask.kt:253)]",
+        "[task :instrumentTestCode] The Task.getAnt() method has been deprecated. This is scheduled to be removed in Gradle 10. Consult the upgrading guide for further information: https://docs.gradle.org/<gradle-version>/userguide/upgrading_version_9.html#deprecated_ant_builder [origin org.jetbrains.intellij.platform.gradle.tasks.InstrumentCodeTask.instrumentCode(InstrumentCodeTask.kt:240)]"
+      ]
+    },
+    {
+      "id": "jetbrains-kotlin-2-2-deprecated-language-version",
+      "owner": "gvy JetBrains plugin and CI maintainers",
+      "issue": "https://github.com/albertocavalcante/gvy/issues/2920",
+      "expires": "2027-01-05",
+      "reason": [
+        "editors/jetbrains pins KotlinVersion.KOTLIN_2_2 for IntelliJ Platform 2025.3-2026.2 binary",
+        "compatibility while building with Kotlin 2.5.0, which emits DEPRECATED_LANGUAGE_VERSION during",
+        ":compileTestKotlin."
+      ],
+      "nextAction": [
+        "Raise editors/jetbrains languageVersion/apiVersion to Kotlin 2.3+ once the minimum supported",
+        "IntelliJ Platform sinceBuild bundles Kotlin 2.3 runtime compatibility, then remove this entry."
+      ],
+      "acceptance": [
+        "JetBrains plugin validation passes without DEPRECATED_LANGUAGE_VERSION diagnostics after raising",
+        "sinceBuild and Kotlin languageVersion/apiVersion to 2.3+; remove this entry."
+      ],
+      "diagnostics": [
+        "[task :compileTestKotlin] w: [DEPRECATED_LANGUAGE_VERSION] Language version 2.2 is deprecated and its support will be removed in a future version of Kotlin. Update the version to 2.3."
+      ]
+    }
+  ]
+}

@@ -1,155 +1,171 @@
-[
-  {
-    "diagnostic": "[project :] The Configuration.setVisible(boolean) method has been deprecated. This is scheduled to be removed in Gradle 11. Consult the upgrading guide for further information: https://docs.gradle.org/<gradle-version>/userguide/upgrading_version_9.html#deprecate-visible-property [origin io.gitlab.arturbosch.detekt.DetektPlugin.configurePluginDependencies(DetektPlugin.kt:99)]",
-    "owner": "gvy build and CI maintainers",
-    "issue": "https://github.com/albertocavalcante/gvy/issues/1603",
-    "reason": "Detekt 1.23.8 mutates obsolete configuration visibility on Gradle 9.8.2; the property has no resolution effect and becomes unavailable in Gradle 11. Current stable 1.23.8 source proves these calls; no claim is made that the newer 2.0 alpha is affected.",
-    "nextAction": "Build maintainers must evaluate Detekt 2.0 alpha compatibility and verify plugin/rule configuration before removing these inspected 1.23.8 call-site exceptions.",
-    "acceptance": "Detekt dependency resolution and lint reports pass without visibility API warnings; remove these exact exceptions.",
-    "expires": "2027-01-05"
-  },
-  {
-    "diagnostic": "[project :] The Configuration.setVisible(boolean) method has been deprecated. This is scheduled to be removed in Gradle 11. Consult the upgrading guide for further information: https://docs.gradle.org/<gradle-version>/userguide/upgrading_version_9.html#deprecate-visible-property [origin io.gitlab.arturbosch.detekt.DetektPlugin.configurePluginDependencies$lambda$14(DetektPlugin.kt:107)]",
-    "owner": "gvy build and CI maintainers",
-    "issue": "https://github.com/albertocavalcante/gvy/issues/1603",
-    "reason": "Detekt 1.23.8 mutates obsolete configuration visibility on Gradle 9.8.2; the property has no resolution effect and becomes unavailable in Gradle 11. Current stable 1.23.8 source proves these calls; no claim is made that the newer 2.0 alpha is affected.",
-    "nextAction": "Build maintainers must evaluate Detekt 2.0 alpha compatibility and verify plugin/rule configuration before removing these inspected 1.23.8 call-site exceptions.",
-    "acceptance": "Detekt dependency resolution and lint reports pass without visibility API warnings; remove these exact exceptions.",
-    "expires": "2027-01-05"
-  },
-  {
-    "diagnostic": "[emitter kover] The Configuration.setVisible(boolean) method has been deprecated. This is scheduled to be removed in Gradle 11. Consult the upgrading guide for further information: https://docs.gradle.org/<gradle-version>/userguide/upgrading_version_9.html#deprecate-visible-property [origin kotlinx.kover.gradle.plugin.appliers.PrepareKoverKt$prepare$2.execute(PrepareKover.kt:51)]",
-    "owner": "gvy build and CI maintainers",
-    "issue": "https://github.com/albertocavalcante/gvy/issues/1603",
-    "reason": "Kover 0.9.11 uses obsolete configuration visibility in the traced Gradle 9.8.2 setup. The property has no resolution effect and will be removed in Gradle 11. Upstream commit 421851fdfc8e skips these calls on Gradle 9 and later; 0.9.11, the latest release at renewal, does not contain it.",
-    "nextAction": "Coverage maintainers must test the first Kover release that contains upstream commit 421851fdfc8e with gvy coverage aggregation before adopting it.",
-    "acceptance": "Coverage reports and verification retain their current inputs/results without any of these visibility call-site warnings; remove all inspected exact exceptions.",
-    "expires": "2027-01-05"
-  },
-  {
-    "diagnostic": "[emitter kover] The Configuration.setVisible(boolean) method has been deprecated. This is scheduled to be removed in Gradle 11. Consult the upgrading guide for further information: https://docs.gradle.org/<gradle-version>/userguide/upgrading_version_9.html#deprecate-visible-property [origin kotlinx.kover.gradle.plugin.commons.ConfigurationsKt.asBucket(Configurations.kt:112)]",
-    "owner": "gvy build and CI maintainers",
-    "issue": "https://github.com/albertocavalcante/gvy/issues/1603",
-    "reason": "Kover 0.9.11 uses obsolete configuration visibility in the traced Gradle 9.8.2 setup. The property has no resolution effect and will be removed in Gradle 11. Upstream commit 421851fdfc8e skips these calls on Gradle 9 and later; 0.9.11, the latest release at renewal, does not contain it.",
-    "nextAction": "Coverage maintainers must test the first Kover release that contains upstream commit 421851fdfc8e with gvy coverage aggregation before adopting it.",
-    "acceptance": "Coverage reports and verification retain their current inputs/results without any of these visibility call-site warnings; remove all inspected exact exceptions.",
-    "expires": "2027-01-05"
-  },
-  {
-    "diagnostic": "[emitter kover] The Configuration.setVisible(boolean) method has been deprecated. This is scheduled to be removed in Gradle 11. Consult the upgrading guide for further information: https://docs.gradle.org/<gradle-version>/userguide/upgrading_version_9.html#deprecate-visible-property [origin kotlinx.kover.gradle.plugin.commons.ConfigurationsKt.asProducer(Configurations.kt:126)]",
-    "owner": "gvy build and CI maintainers",
-    "issue": "https://github.com/albertocavalcante/gvy/issues/1603",
-    "reason": "Kover 0.9.11 uses obsolete configuration visibility in the traced Gradle 9.8.2 setup. The property has no resolution effect and will be removed in Gradle 11. Upstream commit 421851fdfc8e skips these calls on Gradle 9 and later; 0.9.11, the latest release at renewal, does not contain it.",
-    "nextAction": "Coverage maintainers must test the first Kover release that contains upstream commit 421851fdfc8e with gvy coverage aggregation before adopting it.",
-    "acceptance": "Coverage reports and verification retain their current inputs/results without any of these visibility call-site warnings; remove all inspected exact exceptions.",
-    "expires": "2027-01-05"
-  },
-  {
-    "diagnostic": "[emitter kover] The Configuration.setVisible(boolean) method has been deprecated. This is scheduled to be removed in Gradle 11. Consult the upgrading guide for further information: https://docs.gradle.org/<gradle-version>/userguide/upgrading_version_9.html#deprecate-visible-property [origin kotlinx.kover.gradle.plugin.commons.ConfigurationsKt.asTransitiveDependencies(Configurations.kt:95)]",
-    "owner": "gvy build and CI maintainers",
-    "issue": "https://github.com/albertocavalcante/gvy/issues/1603",
-    "reason": "Kover 0.9.11 uses obsolete configuration visibility in the traced Gradle 9.8.2 setup. The property has no resolution effect and will be removed in Gradle 11. Upstream commit 421851fdfc8e skips these calls on Gradle 9 and later; 0.9.11, the latest release at renewal, does not contain it.",
-    "nextAction": "Coverage maintainers must test the first Kover release that contains upstream commit 421851fdfc8e with gvy coverage aggregation before adopting it.",
-    "acceptance": "Coverage reports and verification retain their current inputs/results without any of these visibility call-site warnings; remove all inspected exact exceptions.",
-    "expires": "2027-01-05"
-  },
-  {
-    "diagnostic": "[emitter kover] The Task.getAnt() method has been deprecated. This is scheduled to be removed in Gradle 10. Consult the upgrading guide for further information: https://docs.gradle.org/<gradle-version>/userguide/upgrading_version_9.html#deprecated_ant_builder [origin kotlinx.kover.gradle.plugin.tasks.reports.AbstractKoverReportTask.context(AbstractKoverReportTask.kt:79)]",
-    "owner": "gvy build and CI maintainers",
-    "issue": "https://github.com/albertocavalcante/gvy/issues/1603",
-    "reason": "Kover 0.9.11 calls Task.getAnt() inside AbstractKoverReportTask.context when executing report/verification tasks under Gradle 9.9.4; Gradle 10 removes Task.getAnt().",
-    "nextAction": "Coverage maintainers must evaluate a Kover release that drops Task.getAnt() in AbstractKoverReportTask with gvy coverage reports and desktop verification before removing this exception.",
-    "acceptance": "Kover report and verification tasks pass without this Task.getAnt() deprecation warning; remove this exact exception.",
-    "expires": "2027-01-05"
-  },
-  {
-    "diagnostic": "[project :] The ReportingExtension.file(String) method has been deprecated. This is scheduled to be removed in Gradle 10. Please use the getBaseDirectory().file(String) or getBaseDirectory().dir(String) method instead. Consult the upgrading guide for further information: https://docs.gradle.org/<gradle-version>/userguide/upgrading_version_9.html#reporting_extension_file [origin io.gitlab.arturbosch.detekt.DetektPlugin.apply(DetektPlugin.kt:28)]",
-    "owner": "gvy build and CI maintainers",
-    "issue": "https://github.com/albertocavalcante/gvy/issues/1603",
-    "reason": "Detekt 1.23.8 calls the deprecated report-directory API during application on Gradle 9.8.2; it will fail on Gradle 10. The latest stable release checked remains 1.23.8; the 2.0 alpha migration is not yet validated in gvy.",
-    "nextAction": "Build maintainers must evaluate the released Detekt 2.0 alpha migration or prepare a narrow upstream API patch for human review, preserving rule configuration and report paths.",
-    "acceptance": "Detekt runs all existing lint checks and emits the same report formats without this API warning; remove the exact exception.",
-    "expires": "2027-01-05"
-  },
-  {
-    "diagnostic": "[emitter kover lazy configuration] The Configuration.setVisible(boolean) method has been deprecated. This is scheduled to be removed in Gradle 11. Consult the upgrading guide for further information: https://docs.gradle.org/<gradle-version>/userguide/upgrading_version_9.html#deprecate-visible-property [origin kotlinx.kover.gradle.plugin.appliers.artifacts.AbstractVariantArtifacts$2.execute(AbstractVariantArtifacts.kt:52)]",
-    "owner": "gvy build and CI maintainers",
-    "issue": "https://github.com/albertocavalcante/gvy/issues/1603",
-    "reason": "Kover 0.9.11 uses obsolete configuration visibility in the traced Gradle 9.8.2 setup. The property has no resolution effect and will be removed in Gradle 11. Upstream commit 421851fdfc8e skips these calls on Gradle 9 and later; 0.9.11, the latest release at renewal, does not contain it.",
-    "nextAction": "Coverage maintainers must test the first Kover release that contains upstream commit 421851fdfc8e with gvy coverage aggregation before adopting it.",
-    "acceptance": "Coverage reports and verification retain their current inputs/results without any of these visibility call-site warnings; remove all inspected exact exceptions.",
-    "expires": "2027-01-05"
-  },
-  {
-    "diagnostic": "[emitter kover lazy configuration] The Configuration.setVisible(boolean) method has been deprecated. This is scheduled to be removed in Gradle 11. Consult the upgrading guide for further information: https://docs.gradle.org/<gradle-version>/userguide/upgrading_version_9.html#deprecate-visible-property [origin kotlinx.kover.gradle.plugin.commons.ConfigurationsKt.asConsumer(Configurations.kt:141)]",
-    "owner": "gvy build and CI maintainers",
-    "issue": "https://github.com/albertocavalcante/gvy/issues/1603",
-    "reason": "Kover 0.9.11 uses obsolete configuration visibility in the traced Gradle 9.8.2 setup. The property has no resolution effect and will be removed in Gradle 11. Upstream commit 421851fdfc8e skips these calls on Gradle 9 and later; 0.9.11, the latest release at renewal, does not contain it.",
-    "nextAction": "Coverage maintainers must test the first Kover release that contains upstream commit 421851fdfc8e with gvy coverage aggregation before adopting it.",
-    "acceptance": "Coverage reports and verification retain their current inputs/results without any of these visibility call-site warnings; remove all inspected exact exceptions.",
-    "expires": "2027-01-05"
-  },
-  {
-    "diagnostic": "[project :viz:desktop] The Configuration.setVisible(boolean) method has been deprecated. This is scheduled to be removed in Gradle 11. Consult the upgrading guide for further information: https://docs.gradle.org/<gradle-version>/userguide/upgrading_version_9.html#deprecate-visible-property [origin org.jetbrains.compose.reload.gradle.ComposeHotReloadRuntime._get_composeHotReloadRuntimeConfiguration_$lambda$0(runtimeConfiguration.kt:37)]",
-    "owner": "gvy build and CI maintainers",
-    "issue": "https://github.com/albertocavalcante/gvy/issues/1603",
-    "reason": "Compose 1.10.0 resolves Hot Reload 1.0.0, whose traced runtime configuration sets obsolete visibility on Gradle 9.8.2; removal in Gradle 11 blocks that API. Released Hot Reload 1.3.0 no longer sets it; gvy has not validated adopting it.",
-    "nextAction": "Desktop/build maintainers must evaluate Hot Reload 1.3.0 with a compatible Compose version and verify desktop packaging and reload configurations.",
-    "acceptance": "Desktop configuration, JVM application packaging and reload integration pass without this exact visibility warning; remove the exception.",
-    "expires": "2027-01-05"
-  },
-  {
-    "diagnostic": "[project :viz:desktop] Using type 'org.jetbrains.compose.reload.gradle.HotReloadUsageType' as a value type for attribute 'org.jetbrains.compose.reload.usageType' has been deprecated. This will fail with an error in Gradle 10. Attribute values must be of type String, Boolean, a subtype of Number, or implement org.gradle.api.Named. Using an unsupported type may cause failures during dependency resolution, publishing, or configuration cache serialization. Consult the upgrading guide for further information: https://docs.gradle.org/<gradle-version>/userguide/upgrading_version_9.html#unsupported_attribute_value_type [origin org.jetbrains.compose.reload.gradle.HotReloadUsageType.<clinit>(HotReloadUsage.kt:17)]",
-    "owner": "gvy build and CI maintainers",
-    "issue": "https://github.com/albertocavalcante/gvy/issues/1603",
-    "reason": "Hot Reload 1.0.0 declares a plain enum Gradle attribute, rejected in Gradle 10. Released Hot Reload 1.3.0 implements Named for this type; gvy has not validated adopting it.",
-    "nextAction": "Desktop/build maintainers must evaluate Hot Reload 1.3.0, checking Compose version requirements and desktop packaging before adoption.",
-    "acceptance": "The adopted Hot Reload plugin uses a supported attribute type and desktop build/reload checks pass without this exact diagnostic; remove the exception.",
-    "expires": "2027-01-05"
-  },
-  {
-    "diagnostic": "[task :indexer:scip:compileKotlin] w: indexer/scip/build/generated/source/wire/scip/Descriptor.kt:226 Duplicate branch condition in 'when'.",
-    "owner": "gvy protobuf/build maintainers",
-    "issue": "https://github.com/albertocavalcante/gvy/issues/1599",
-    "reason": "Catalog-pinned Wire 6.4.5 emits redundant alias branches and non-null assertions in generated SCIP Kotlin, blocking the Gradle diagnostic gate. Editing generated sources would be overwritten. Bazel pins the same Wire 6.4.5 generator and runtime; a fixed replacement has not been validated across both builds (reported via KGP 2.5.0 Gradle Problems API without column numbers).",
-    "nextAction": "Validate a fixed Wire generator/runtime combination across Gradle and Bazel with fresh regeneration and SCIP alias/serialization compatibility tests before adoption.",
-    "acceptance": "Freshly generated SCIP sources compile warning-free and wire compatibility tests pass in both Gradle and Bazel; remove these exact exceptions.",
-    "expires": "2027-01-05"
-  },
-  {
-    "diagnostic": "[task :indexer:scip:compileKotlin] w: indexer/scip/build/generated/source/wire/scip/Occurrence.kt:349 Unnecessary non-null assertion (!!) on a non-null receiver of type 'MutableList<Int>'.",
-    "owner": "gvy protobuf/build maintainers",
-    "issue": "https://github.com/albertocavalcante/gvy/issues/1599",
-    "reason": "Catalog-pinned Wire 6.4.5 emits redundant alias branches and non-null assertions in generated SCIP Kotlin, blocking the Gradle diagnostic gate. Editing generated sources would be overwritten. Bazel pins the same Wire 6.4.5 generator and runtime; a fixed replacement has not been validated across both builds (reported via KGP 2.5.0 Gradle Problems API without column numbers).",
-    "nextAction": "Validate a fixed Wire generator/runtime combination across Gradle and Bazel with fresh regeneration and SCIP alias/serialization compatibility tests before adoption.",
-    "acceptance": "Freshly generated SCIP sources compile warning-free and wire compatibility tests pass in both Gradle and Bazel; remove these exact exceptions.",
-    "expires": "2027-01-05"
-  },
-  {
-    "diagnostic": "[task :indexer:scip:compileKotlin] w: indexer/scip/build/generated/source/wire/scip/Occurrence.kt:368 Unnecessary non-null assertion (!!) on a non-null receiver of type 'MutableList<Int>'.",
-    "owner": "gvy protobuf/build maintainers",
-    "issue": "https://github.com/albertocavalcante/gvy/issues/1599",
-    "reason": "Catalog-pinned Wire 6.4.5 emits redundant alias branches and non-null assertions in generated SCIP Kotlin, blocking the Gradle diagnostic gate. Editing generated sources would be overwritten. Bazel pins the same Wire 6.4.5 generator and runtime; a fixed replacement has not been validated across both builds (reported via KGP 2.5.0 Gradle Problems API without column numbers).",
-    "nextAction": "Validate a fixed Wire generator/runtime combination across Gradle and Bazel with fresh regeneration and SCIP alias/serialization compatibility tests before adoption.",
-    "acceptance": "Freshly generated SCIP sources compile warning-free and wire compatibility tests pass in both Gradle and Bazel; remove these exact exceptions.",
-    "expires": "2027-01-05"
-  },
-  {
-    "diagnostic": "[task :indexer:scip:compileKotlin] w: indexer/scip/build/generated/source/wire/scip/SyntaxKind.kt:194 Duplicate branch condition in 'when'.",
-    "owner": "gvy protobuf/build maintainers",
-    "issue": "https://github.com/albertocavalcante/gvy/issues/1599",
-    "reason": "Catalog-pinned Wire 6.4.5 emits redundant alias branches and non-null assertions in generated SCIP Kotlin, blocking the Gradle diagnostic gate. Editing generated sources would be overwritten. Bazel pins the same Wire 6.4.5 generator and runtime; a fixed replacement has not been validated across both builds (reported via KGP 2.5.0 Gradle Problems API without column numbers).",
-    "nextAction": "Validate a fixed Wire generator/runtime combination across Gradle and Bazel with fresh regeneration and SCIP alias/serialization compatibility tests before adoption.",
-    "acceptance": "Freshly generated SCIP sources compile warning-free and wire compatibility tests pass in both Gradle and Bazel; remove these exact exceptions.",
-    "expires": "2027-01-05"
-  },
-  {
-    "diagnostic": "[task :indexer:scip:compileKotlin] w: indexer/scip/build/generated/source/wire/scip/SyntaxKind.kt:205 Duplicate branch condition in 'when'.",
-    "owner": "gvy protobuf/build maintainers",
-    "issue": "https://github.com/albertocavalcante/gvy/issues/1599",
-    "reason": "Catalog-pinned Wire 6.4.5 emits redundant alias branches and non-null assertions in generated SCIP Kotlin, blocking the Gradle diagnostic gate. Editing generated sources would be overwritten. Bazel pins the same Wire 6.4.5 generator and runtime; a fixed replacement has not been validated across both builds (reported via KGP 2.5.0 Gradle Problems API without column numbers).",
-    "nextAction": "Validate a fixed Wire generator/runtime combination across Gradle and Bazel with fresh regeneration and SCIP alias/serialization compatibility tests before adoption.",
-    "acceptance": "Freshly generated SCIP sources compile warning-free and wire compatibility tests pass in both Gradle and Bazel; remove these exact exceptions.",
-    "expires": "2027-01-05"
-  }
-]
+{
+  "schemaVersion": 2,
+  "groups": [
+    {
+      "id": "detekt-configuration-set-visible",
+      "owner": "gvy build and CI maintainers",
+      "issue": "https://github.com/albertocavalcante/gvy/issues/1603",
+      "expires": "2027-01-05",
+      "reason": [
+        "Detekt 1.23.8 mutates obsolete configuration visibility on Gradle 9.8.2; the property has no",
+        "resolution effect and becomes unavailable in Gradle 11. Current stable 1.23.8 source proves",
+        "these calls; no claim is made that the newer 2.0 alpha is affected."
+      ],
+      "nextAction": [
+        "Build maintainers must evaluate Detekt 2.0 alpha compatibility and verify plugin/rule",
+        "configuration before removing these inspected 1.23.8 call-site exceptions."
+      ],
+      "acceptance": [
+        "Detekt dependency resolution and lint reports pass without visibility API warnings; remove these",
+        "exact exceptions."
+      ],
+      "diagnostics": [
+        "[project :] The Configuration.setVisible(boolean) method has been deprecated. This is scheduled to be removed in Gradle 11. Consult the upgrading guide for further information: https://docs.gradle.org/<gradle-version>/userguide/upgrading_version_9.html#deprecate-visible-property [origin io.gitlab.arturbosch.detekt.DetektPlugin.configurePluginDependencies(DetektPlugin.kt:99)]",
+        "[project :] The Configuration.setVisible(boolean) method has been deprecated. This is scheduled to be removed in Gradle 11. Consult the upgrading guide for further information: https://docs.gradle.org/<gradle-version>/userguide/upgrading_version_9.html#deprecate-visible-property [origin io.gitlab.arturbosch.detekt.DetektPlugin.configurePluginDependencies$lambda$14(DetektPlugin.kt:107)]"
+      ]
+    },
+    {
+      "id": "kover-configuration-set-visible",
+      "owner": "gvy build and CI maintainers",
+      "issue": "https://github.com/albertocavalcante/gvy/issues/1603",
+      "expires": "2027-01-05",
+      "reason": [
+        "Kover 0.9.11 uses obsolete configuration visibility in the traced Gradle 9.8.2 setup. The",
+        "property has no resolution effect and will be removed in Gradle 11. Upstream commit 421851fdfc8e",
+        "skips these calls on Gradle 9 and later; 0.9.11, the latest release at renewal, does not contain",
+        "it."
+      ],
+      "nextAction": [
+        "Coverage maintainers must test the first Kover release that contains upstream commit",
+        "421851fdfc8e with gvy coverage aggregation before adopting it."
+      ],
+      "acceptance": [
+        "Coverage reports and verification retain their current inputs/results without any of these",
+        "visibility call-site warnings; remove all inspected exact exceptions."
+      ],
+      "diagnostics": [
+        "[emitter kover] The Configuration.setVisible(boolean) method has been deprecated. This is scheduled to be removed in Gradle 11. Consult the upgrading guide for further information: https://docs.gradle.org/<gradle-version>/userguide/upgrading_version_9.html#deprecate-visible-property [origin kotlinx.kover.gradle.plugin.appliers.PrepareKoverKt$prepare$2.execute(PrepareKover.kt:51)]",
+        "[emitter kover] The Configuration.setVisible(boolean) method has been deprecated. This is scheduled to be removed in Gradle 11. Consult the upgrading guide for further information: https://docs.gradle.org/<gradle-version>/userguide/upgrading_version_9.html#deprecate-visible-property [origin kotlinx.kover.gradle.plugin.commons.ConfigurationsKt.asBucket(Configurations.kt:112)]",
+        "[emitter kover] The Configuration.setVisible(boolean) method has been deprecated. This is scheduled to be removed in Gradle 11. Consult the upgrading guide for further information: https://docs.gradle.org/<gradle-version>/userguide/upgrading_version_9.html#deprecate-visible-property [origin kotlinx.kover.gradle.plugin.commons.ConfigurationsKt.asProducer(Configurations.kt:126)]",
+        "[emitter kover] The Configuration.setVisible(boolean) method has been deprecated. This is scheduled to be removed in Gradle 11. Consult the upgrading guide for further information: https://docs.gradle.org/<gradle-version>/userguide/upgrading_version_9.html#deprecate-visible-property [origin kotlinx.kover.gradle.plugin.commons.ConfigurationsKt.asTransitiveDependencies(Configurations.kt:95)]",
+        "[emitter kover lazy configuration] The Configuration.setVisible(boolean) method has been deprecated. This is scheduled to be removed in Gradle 11. Consult the upgrading guide for further information: https://docs.gradle.org/<gradle-version>/userguide/upgrading_version_9.html#deprecate-visible-property [origin kotlinx.kover.gradle.plugin.appliers.artifacts.AbstractVariantArtifacts$2.execute(AbstractVariantArtifacts.kt:52)]",
+        "[emitter kover lazy configuration] The Configuration.setVisible(boolean) method has been deprecated. This is scheduled to be removed in Gradle 11. Consult the upgrading guide for further information: https://docs.gradle.org/<gradle-version>/userguide/upgrading_version_9.html#deprecate-visible-property [origin kotlinx.kover.gradle.plugin.commons.ConfigurationsKt.asConsumer(Configurations.kt:141)]"
+      ]
+    },
+    {
+      "id": "kover-task-get-ant",
+      "owner": "gvy build and CI maintainers",
+      "issue": "https://github.com/albertocavalcante/gvy/issues/1603",
+      "expires": "2027-01-05",
+      "reason": [
+        "Kover 0.9.11 calls Task.getAnt() inside AbstractKoverReportTask.context when executing",
+        "report/verification tasks under Gradle 9.9.4; Gradle 10 removes Task.getAnt()."
+      ],
+      "nextAction": [
+        "Coverage maintainers must evaluate a Kover release that drops Task.getAnt() in",
+        "AbstractKoverReportTask with gvy coverage reports and desktop verification before removing this",
+        "exception."
+      ],
+      "acceptance": [
+        "Kover report and verification tasks pass without this Task.getAnt() deprecation warning; remove",
+        "this exact exception."
+      ],
+      "diagnostics": [
+        "[emitter kover] The Task.getAnt() method has been deprecated. This is scheduled to be removed in Gradle 10. Consult the upgrading guide for further information: https://docs.gradle.org/<gradle-version>/userguide/upgrading_version_9.html#deprecated_ant_builder [origin kotlinx.kover.gradle.plugin.tasks.reports.AbstractKoverReportTask.context(AbstractKoverReportTask.kt:79)]"
+      ]
+    },
+    {
+      "id": "detekt-reporting-extension-file",
+      "owner": "gvy build and CI maintainers",
+      "issue": "https://github.com/albertocavalcante/gvy/issues/1603",
+      "expires": "2027-01-05",
+      "reason": [
+        "Detekt 1.23.8 calls the deprecated report-directory API during application on Gradle 9.8.2; it",
+        "will fail on Gradle 10. The latest stable release checked remains 1.23.8; the 2.0 alpha",
+        "migration is not yet validated in gvy."
+      ],
+      "nextAction": [
+        "Build maintainers must evaluate the released Detekt 2.0 alpha migration or prepare a narrow",
+        "upstream API patch for human review, preserving rule configuration and report paths."
+      ],
+      "acceptance": [
+        "Detekt runs all existing lint checks and emits the same report formats without this API warning;",
+        "remove the exact exception."
+      ],
+      "diagnostics": [
+        "[project :] The ReportingExtension.file(String) method has been deprecated. This is scheduled to be removed in Gradle 10. Please use the getBaseDirectory().file(String) or getBaseDirectory().dir(String) method instead. Consult the upgrading guide for further information: https://docs.gradle.org/<gradle-version>/userguide/upgrading_version_9.html#reporting_extension_file [origin io.gitlab.arturbosch.detekt.DetektPlugin.apply(DetektPlugin.kt:28)]"
+      ]
+    },
+    {
+      "id": "compose-hot-reload-set-visible",
+      "owner": "gvy build and CI maintainers",
+      "issue": "https://github.com/albertocavalcante/gvy/issues/1603",
+      "expires": "2027-01-05",
+      "reason": [
+        "Compose 1.10.0 resolves Hot Reload 1.0.0, whose traced runtime configuration sets obsolete",
+        "visibility on Gradle 9.8.2; removal in Gradle 11 blocks that API. Released Hot Reload 1.3.0 no",
+        "longer sets it; gvy has not validated adopting it."
+      ],
+      "nextAction": [
+        "Desktop/build maintainers must evaluate Hot Reload 1.3.0 with a compatible Compose version and",
+        "verify desktop packaging and reload configurations."
+      ],
+      "acceptance": [
+        "Desktop configuration, JVM application packaging and reload integration pass without this exact",
+        "visibility warning; remove the exception."
+      ],
+      "diagnostics": [
+        "[project :viz:desktop] The Configuration.setVisible(boolean) method has been deprecated. This is scheduled to be removed in Gradle 11. Consult the upgrading guide for further information: https://docs.gradle.org/<gradle-version>/userguide/upgrading_version_9.html#deprecate-visible-property [origin org.jetbrains.compose.reload.gradle.ComposeHotReloadRuntime._get_composeHotReloadRuntimeConfiguration_$lambda$0(runtimeConfiguration.kt:37)]"
+      ]
+    },
+    {
+      "id": "compose-hot-reload-usage-type-attribute",
+      "owner": "gvy build and CI maintainers",
+      "issue": "https://github.com/albertocavalcante/gvy/issues/1603",
+      "expires": "2027-01-05",
+      "reason": [
+        "Hot Reload 1.0.0 declares a plain enum Gradle attribute, rejected in Gradle 10. Released Hot",
+        "Reload 1.3.0 implements Named for this type; gvy has not validated adopting it."
+      ],
+      "nextAction": [
+        "Desktop/build maintainers must evaluate Hot Reload 1.3.0, checking Compose version requirements",
+        "and desktop packaging before adoption."
+      ],
+      "acceptance": [
+        "The adopted Hot Reload plugin uses a supported attribute type and desktop build/reload checks",
+        "pass without this exact diagnostic; remove the exception."
+      ],
+      "diagnostics": [
+        "[project :viz:desktop] Using type 'org.jetbrains.compose.reload.gradle.HotReloadUsageType' as a value type for attribute 'org.jetbrains.compose.reload.usageType' has been deprecated. This will fail with an error in Gradle 10. Attribute values must be of type String, Boolean, a subtype of Number, or implement org.gradle.api.Named. Using an unsupported type may cause failures during dependency resolution, publishing, or configuration cache serialization. Consult the upgrading guide for further information: https://docs.gradle.org/<gradle-version>/userguide/upgrading_version_9.html#unsupported_attribute_value_type [origin org.jetbrains.compose.reload.gradle.HotReloadUsageType.<clinit>(HotReloadUsage.kt:17)]"
+      ]
+    },
+    {
+      "id": "wire-scip-generated-kotlin",
+      "owner": "gvy protobuf/build maintainers",
+      "issue": "https://github.com/albertocavalcante/gvy/issues/1599",
+      "expires": "2027-01-05",
+      "reason": [
+        "Catalog-pinned Wire 6.4.5 emits redundant alias branches and non-null assertions in generated",
+        "SCIP Kotlin, blocking the Gradle diagnostic gate. Editing generated sources would be",
+        "overwritten. Bazel pins the same Wire 6.4.5 generator and runtime; a fixed replacement has not",
+        "been validated across both builds (reported via KGP 2.5.0 Gradle Problems API without column",
+        "numbers)."
+      ],
+      "nextAction": [
+        "Validate a fixed Wire generator/runtime combination across Gradle and Bazel with fresh",
+        "regeneration and SCIP alias/serialization compatibility tests before adoption."
+      ],
+      "acceptance": [
+        "Freshly generated SCIP sources compile warning-free and wire compatibility tests pass in both",
+        "Gradle and Bazel; remove these exact exceptions."
+      ],
+      "diagnostics": [
+        "[task :indexer:scip:compileKotlin] w: indexer/scip/build/generated/source/wire/scip/Descriptor.kt:226 Duplicate branch condition in 'when'.",
+        "[task :indexer:scip:compileKotlin] w: indexer/scip/build/generated/source/wire/scip/Occurrence.kt:349 Unnecessary non-null assertion (!!) on a non-null receiver of type 'MutableList<Int>'.",
+        "[task :indexer:scip:compileKotlin] w: indexer/scip/build/generated/source/wire/scip/Occurrence.kt:368 Unnecessary non-null assertion (!!) on a non-null receiver of type 'MutableList<Int>'.",
+        "[task :indexer:scip:compileKotlin] w: indexer/scip/build/generated/source/wire/scip/SyntaxKind.kt:194 Duplicate branch condition in 'when'.",
+        "[task :indexer:scip:compileKotlin] w: indexer/scip/build/generated/source/wire/scip/SyntaxKind.kt:205 Duplicate branch condition in 'when'."
+      ]
+    }
+  ]
+}

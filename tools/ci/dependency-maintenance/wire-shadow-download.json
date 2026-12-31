@@ -1,0 +1,187 @@
+{
+  "id": "wire-shadow-download",
+  "issue": "https://github.com/albertocavalcante/gvy/issues/1029",
+  "responsibleScope": "gvy Bazel dependency maintainers",
+  "lastVerified": "2026-12-28",
+  "reviewDue": "2027-01-04",
+  "reason": "Historical GMM variant selection could not resolve Wire compiler runnable shadow jar (5.4.0 at the time); custom http_file selects jar-with-dependencies.",
+  "upstreamStatus": "Exact current artifact/classifier limitation not reproduced with stable Coursier. 2026-12-11 recheck: no upstream release or change satisfying the trigger was found (details in verification). 2026-12-20 recheck: Wire 6.x reaches 6.4.7 (8.0.0-alpha04 prerelease); rules_jvm_external 7.3 still pins Coursier 2.1.24; Maven-resolved Wire compiler remains untested.",
+  "upstreamTrigger": "Stable resolver selects a runnable Wire shadow artifact with checked integrity.",
+  "evidence": [
+    "https://github.com/bazel-contrib/rules_jvm_external/releases/tag/7.2",
+    "https://github.com/bazel-contrib/rules_jvm_external/blob/7.2/private/versions.bzl",
+    "https://github.com/coursier/coursier/releases/tag/v2.1.26",
+    "https://github.com/albertocavalcante/gvy/issues/1029",
+    "https://github.com/albertocavalcante/gvy/pull/1642",
+    "https://github.com/albertocavalcante/gvy/actions/runs/44238397290",
+    "https://github.com/coursier/coursier/releases/tag/v2.1.27",
+    "https://github.com/albertocavalcante/gvy/actions/runs/45505110673",
+    "https://github.com/bazel-contrib/rules_jvm_external/releases",
+    "https://github.com/bazel-contrib/rules_jvm_external/pull/1646",
+    "https://github.com/coursier/coursier/commits/master",
+    "https://repo1.maven.org/maven2/com/squareup/wire/wire-compiler/maven-metadata.xml",
+    "https://github.com/albertocavalcante/gvy/actions/runs/48720640925",
+    "https://github.com/bazel-contrib/rules_jvm_external/releases/tag/7.3",
+    "https://github.com/bazel-contrib/rules_jvm_external/blob/7.3/private/versions.bzl",
+    "https://github.com/albertocavalcante/gvy/actions/runs/50581503831",
+    "https://github.com/albertocavalcante/gvy/actions/runs/50577881480"
+  ],
+  "nextAction": "Resolve explicit shadow classifier in the candidate and generate telemetry protobuf sources without this extension.",
+  "removalCriteria": "Correct runnable artifact, matching generated APIs and clean representative builds on Linux/macOS; remove extension and duplicate hash/version.",
+  "coverPaths": [
+    "gradle/libs.versions.toml",
+    "MODULE.bazel"
+  ],
+  "sources": [
+    {
+      "id": "tools/build_defs/wire_compiler.bzl:direct-download",
+      "sha256": "d734cd0a0e6fd7d98e1b49213e89a14400a4f4e5fc487e3cee893bea1132eb5a"
+    }
+  ],
+  "history": [
+    {
+      "date": "2026-12-28",
+      "kind": "review",
+      "summary": [
+        "2026-12-28 review (read-only GitHub API, published metadata and upstream source checks; no",
+        "candidate or replacement was executed, no resolution was compared, nothing was built locally,",
+        "and no tracker comment was posted). Maven Central wire-compiler 6.x ends at 6.4.7, which gvy",
+        "uses (latest overall is 8.0.0-alpha04, a prerelease). The 6.4.7 jar-with-dependencies returns",
+        "HTTP 200, and its Gradle module metadata offers it as shadowRuntimeElements next to a thin",
+        "external runtime jar. bazel-contrib/rules_jvm_external latest release is 7.3 (2026-12-15) and",
+        "main is 15e5f2df6 (2026-12-16); private/versions.bzl at 7.3 pins Coursier v2.1.24. Coursier",
+        "latest stable is v2.1.27 (2026-11-18). Observed, not run for this review: the Bazel build job of",
+        "main CI run 52268961218 (f3ad4e4e0, 2026-12-28) passed with this workaround in place. No",
+        "resolver was run to see which variant it selects. Candidate integration remains pending; removal",
+        "criteria are not met; the workaround stays."
+      ]
+    },
+    {
+      "date": "2026-12-20",
+      "pr": "#2576",
+      "kind": "fingerprint-refresh",
+      "summary": [
+        "On 2026-12-20 (#2576) the Wire compiler shadow jar moved from 6.4.5 to 6.4.7 alongside",
+        "wire-runtime-jvm (aligning Bazel with Gradle #2904). The new jar-with-dependencies SHA-256",
+        "ec302c2aba6c696efbb196c25acc1942fac9fa6c4b6effe36b6eca9834da6620 was computed from the Maven",
+        "Central download and its SHA-1 matches the published .sha1",
+        "(db783df461c288ef0cdbd9c8ec64037009e274e6); shadow-classifier behaviour with a stable resolver",
+        "remains untested."
+      ]
+    },
+    {
+      "date": "2026-12-20",
+      "kind": "review",
+      "summary": [
+        "2026-12-20 review (GitHub API / Maven Central metadata and upstream source inspection only; no",
+        "candidate or replacement was executed, and gvy source fingerprints are unchanged): NEW upstream",
+        "release: bazel-contrib/rules_jvm_external released 7.3 on 2026-12-15 (requires Bazel",
+        "7.7.3/8.9.0/9 and Java 11+; introduces lock-file format v4 from #1646; master is 15e5f2df6 on",
+        "2026-12-16). Direct source inspection at tag 7.3 confirms private/versions.bzl still pins",
+        "_COURSIER_CLI_VERSION = \"v2.1.24\" (unchanged since 2025-02-06). Coursier latest stable is still",
+        "v2.1.27 (2026-11-18); master is af1c7dd40 (2026-12-17; recent commits",
+        "#4118/#4131/#4133/#4134/#4135 are cache/connection/speed/build changes, unreleased). Main CI run",
+        "50577881480 and scheduled CI (Bazel) run 50581503831 (both 2026-12-20 on a9356029d) passed with",
+        "this workaround in place. Maven Central com.squareup.wire:wire-compiler and wire-runtime-jvm",
+        "list 8.0.0-alpha04 (2026-12-16, prerelease) as latest, and the 6.x line now reaches 6.4.7 (vs",
+        "gvy pinned 6.4.5; Renovate PR #2576 tracks 6.4.7). No tracker comment on #1029 since 2026-12-11.",
+        "No Maven-resolved Wire compiler experiment was executed against rules_jvm_external 7.3 or",
+        "Coursier 2.1.27; candidate integration remains pending; removal criteria are not met."
+      ]
+    },
+    {
+      "date": "2026-12-11",
+      "kind": "review",
+      "summary": [
+        "2026-12-11 review (GitHub API / Maven Central metadata inspection only; no candidate or",
+        "replacement was executed, and gvy source fingerprints were unchanged before the Wire 6.4.5",
+        "refresh described at the end of this record): rules_jvm_external still has no release after 7.2",
+        "(2026-10-12); master fa1aa4d96 (2026-12-10, lock-file format v4, #1646) still pins Coursier",
+        "v2.1.24 (private/versions.bzl last changed 2025-02-06). Coursier latest stable is still v2.1.27",
+        "(2026-11-18); its master (9d6c3b211, 2026-12-10) has unreleased Gradle-metadata commits (#4074",
+        "boolean module attribute values, #4079 SameVersion alignment, #4087 defaultConfiguration) that",
+        "are in no release and were not run. No tracker comment since 2026-11-25. Wire Maven Central",
+        "latest is 8.0.0-alpha03 (2026-12-03); gvy uses 5.4.0. The shadow-classifier behaviour with a",
+        "stable resolver was not tested. Removal criteria are not met; the dependency/workaround stays."
+      ]
+    },
+    {
+      "date": "2026-12-03",
+      "kind": "review",
+      "summary": [
+        "2026-12-03 weekly review (reading and CI observation only; full verification still owed).",
+        "Checked 2026-12-03: rules_jvm_external still has no release after 7.2 (2026-10-12); master is",
+        "now 79b0e56bb (2026-11-27, build: register apple_support's C++ toolchain first, #1652; 12",
+        "commits ahead of 7.2) and still pins Coursier v2.1.24 in private/versions.bzl. The only commit",
+        "since the 2026-11-25 review's master (1ba9a81c9) is 79b0e56bb, which does not touch the patched",
+        "upstream files. Coursier still has no release after v2.1.27 (2026-11-18); master commits since",
+        "that release (36, titles inspected, patches not read) are dependency bumps, CI, docs and",
+        "release-process changes plus removal of Scala Native launcher generation (#4080), and none is",
+        "titled for Gradle module, variant, cycle or classifier resolution. Full main CI run 46074141328",
+        "on 96ded5ba8 (2026-11-27, the current main) passed, including Bazel validation / Build",
+        "(linux-amd64) and Lint (Buildifier), with this workaround in place; scheduled CI (Bazel) run",
+        "47037438554 on 96ded5ba8 (2026-12-03) also passed Build (linux-amd64) and Lint (Buildifier).",
+        "Main has had no push CI since the temporary-dependency gate expired on 2026-12-02, so no newer",
+        "push run exists. This record's source fingerprint is unchanged by this review. No candidate",
+        "(rules_jvm_external 7.2, Coursier 2.1.26 or 2.1.27) was executed without the workaround.",
+        "Candidate integration remains pending."
+      ]
+    },
+    {
+      "date": "2026-11-25",
+      "kind": "review",
+      "summary": [
+        "2026-11-25 weekly review (reading and CI observation only; full verification still owed).",
+        "Checked 2026-11-25: rules_jvm_external still has no release after 7.2 (2026-10-12); master",
+        "(1ba9a81c9, 2026-11-13) still pins Coursier v2.1.24 in private/versions.bzl. NEW since the",
+        "2026-11-18 review: Coursier v2.1.27 (stable, published 2026-11-18T09:35Z, after that review's",
+        "check). Its notes are mostly security hardening; searched for",
+        "Gradle/module/variant/classifier/cycle terms, the only Gradle-module behaviour change is a fix",
+        "to org.gradle.jvm.version variant matching (#4025), which the notes say can change which variant",
+        "gets picked. Full main CI run 45505110673 on f7778c969 (2026-11-24; ancestor of the current main",
+        "6cd1522c7, whose own CI stopped at check-paths on this gate) passed, including Bazel validation",
+        "/ Build (linux-amd64) and Lint (Buildifier), with this workaround in place; scheduled CI (Bazel)",
+        "run 45327501659 on 23eed5d61 (2026-11-24) also built successfully. This record's source",
+        "fingerprint is unchanged by this review. No candidate (rules_jvm_external 7.2, Coursier 2.1.26",
+        "or 2.1.27) was executed without the workaround. Only the shared resolver state above was checked",
+        "for this record; explicit shadow-classifier resolution of Wire 5.4.0 in a stable candidate is",
+        "still owed. The direct jar-with-dependencies download built the telemetry protobuf sources in",
+        "the CI runs above."
+      ]
+    },
+    {
+      "date": "2026-11-18",
+      "kind": "review",
+      "summary": [
+        "2026-11-18 weekly review (reading only; full verification still owed). Checked 2026-11-18 by",
+        "reading and CI observation: no stable rules_jvm_external release newer than 7.2 (2026-10-12,",
+        "bundles Coursier v2.1.24) and no stable Coursier release newer than v2.1.26 (2026-09-30) exists;",
+        "the gvy pin is rules_jvm_external 6.10 with this patch set; this record's source fingerprint is",
+        "unchanged. CI (Bazel) run 44238397290 on main 7887a09dd built successfully with the workaround",
+        "in place. The direct jar-with-dependencies download built the telemetry protobuf sources in that",
+        "main CI. No candidate (7.2 or Coursier 2.1.26) was executed without the workaround, so full",
+        "verification is still owed: explicit shadow classifier resolution in a stable candidate."
+      ]
+    },
+    {
+      "date": "2026-11-11",
+      "kind": "initial",
+      "summary": [
+        "Integrated source uses official rules_kotlin 2.3.0 and rules_jvm_external 6.10 with Coursier",
+        "2.1.25-M23. PR #1642/fab8d96b verified official archive integrity, native locked",
+        "build/coverage/server and isolated Jackson runtimes, plus current-head CI. The 8.79.0",
+        "integration additionally passed selected native error-mode tests and both Jackson 2.21.2 runtime",
+        "roots. Upstream 7.2/stable Coursier 2.1.26 release/source inspection is separate: their",
+        "replacement-resolution cases have not been run, so retaining a workaround does not establish",
+        "that those candidates fail. On 2026-12-11 the Wire compiler shadow jar moved from 5.4.0 to 6.4.5",
+        "together with the Gradle catalog and the Bazel runtime (Renovate PR #2323; runtime fix",
+        "GHSA-7xpr-hc2w-34m9 in 6.3.0). The new jar-with-dependencies SHA-256",
+        "14434a5a7bece9c6eedc64e27fedc82c5fc2bb6a9060db9db073dcc57e7f890e was computed from the Maven",
+        "Central download and its SHA-1 matches the published .sha1",
+        "(78e891458452b79c08f4237e2a95768c1a920aaf); the shadow-classifier behaviour with a stable",
+        "resolver was still not tested, and the Bazel generation/compile result is verified only by the",
+        "PR CI."
+      ]
+    }
+  ]
+}

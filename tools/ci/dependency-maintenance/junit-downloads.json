@@ -1,0 +1,213 @@
+{
+  "id": "junit-downloads",
+  "issue": "https://github.com/albertocavalcante/gvy/issues/1621",
+  "responsibleScope": "gvy Bazel dependency maintainers",
+  "lastVerified": "2026-12-28",
+  "reviewDue": "2027-01-04",
+  "reason": "Historical GMM generated Jupiter/Platform dependency cycles; nine direct JUnit 6.1.3 jars (including junit-platform-reporting) and handwritten targets bypass those graphs.",
+  "upstreamStatus": "Matching upstream report/fix status for these exact cycles was not established by this audit. Stable resolver integration is pending, not known to fail; no gvy upstream submission was made. 2026-12-11 recheck: no upstream release or change satisfying the trigger was found (details in verification). 2026-12-20 recheck: JUnit releases unchanged (r5.14.5/r6.1.3/r6.2.0-M1); rules_jvm_external 7.3 (2026-12-15) still pins Coursier 2.1.24; cycle removal remains untested.",
+  "upstreamTrigger": "Released resolver candidate resolves the JUnit graph without historical cycle edges.",
+  "evidence": [
+    "https://github.com/bazel-contrib/rules_jvm_external/releases/tag/7.2",
+    "https://github.com/bazel-contrib/rules_jvm_external/blob/7.2/private/versions.bzl",
+    "https://github.com/coursier/coursier/releases/tag/v2.1.26",
+    "https://github.com/albertocavalcante/gvy/issues/1029",
+    "https://github.com/albertocavalcante/gvy/issues/1621",
+    "https://github.com/albertocavalcante/gvy/pull/1642",
+    "https://github.com/albertocavalcante/gvy/actions/runs/44238397290",
+    "https://github.com/coursier/coursier/releases/tag/v2.1.27",
+    "https://github.com/albertocavalcante/gvy/actions/runs/45505110673",
+    "https://github.com/bazel-contrib/rules_jvm_external/releases",
+    "https://github.com/bazel-contrib/rules_jvm_external/pull/1646",
+    "https://github.com/coursier/coursier/commits/master",
+    "https://repo1.maven.org/maven2/org/junit/jupiter/junit-jupiter/maven-metadata.xml",
+    "https://github.com/albertocavalcante/gvy/actions/runs/48720640925",
+    "https://github.com/bazel-contrib/rules_jvm_external/releases/tag/7.3",
+    "https://github.com/bazel-contrib/rules_jvm_external/blob/7.3/private/versions.bzl",
+    "https://github.com/albertocavalcante/gvy/actions/runs/50581503831",
+    "https://github.com/albertocavalcante/gvy/actions/runs/50577881480",
+    "https://repo1.maven.org/maven2/org/junit/jupiter/junit-jupiter-api/maven-metadata.xml"
+  ],
+  "nextAction": "Compare published 6.1.3 module/POM dependencies with resolver output; run discovery/engine execution without eight overrides.",
+  "removalCriteria": "Acyclic correct Linux/macOS graph, required runtime jars and representative tests pass; remove eight overrides/custom extension/duplicate versions and retain graph regression.",
+  "coverPaths": [
+    "gradle/libs.versions.toml"
+  ],
+  "sources": [
+    {
+      "id": "MODULE.bazel:maven.override:org.junit.jupiter:junit-jupiter",
+      "sha256": "3b9fc8fe9ac72ae5bd2c74d0d8bea574c52423f38f3642c25b10c652e85ca738"
+    },
+    {
+      "id": "MODULE.bazel:maven.override:org.junit.jupiter:junit-jupiter-api",
+      "sha256": "071c4c268282cae3cf2f77ee2c9c2ad541aabf6642cc5d8fa5a21a3850d191f6"
+    },
+    {
+      "id": "MODULE.bazel:maven.override:org.junit.jupiter:junit-jupiter-engine",
+      "sha256": "a3f0c6728aa1326eb2ba68c65726f7b7f5fc889cf1467e4e59c89683c4a5565d"
+    },
+    {
+      "id": "MODULE.bazel:maven.override:org.junit.jupiter:junit-jupiter-params",
+      "sha256": "59f5ed3c0d0d6baa0ed9670c93d9567924cc2379f3cf7e8530aff4edb7182abb"
+    },
+    {
+      "id": "MODULE.bazel:maven.override:org.junit.platform:junit-platform-commons",
+      "sha256": "1c9ee4c960a88d91b42885297414ed2680dea01394bffd8626db712ffb39c85e"
+    },
+    {
+      "id": "MODULE.bazel:maven.override:org.junit.platform:junit-platform-console",
+      "sha256": "4213261fe2f9592723d8d511eca92e2c8b57b0fa1ca19a9daf0565def2152565"
+    },
+    {
+      "id": "MODULE.bazel:maven.override:org.junit.platform:junit-platform-engine",
+      "sha256": "05f53edaf0fa062778b022237e6045fa6d8726d384f678aff956e5cfdc1ff22d"
+    },
+    {
+      "id": "MODULE.bazel:maven.override:org.junit.platform:junit-platform-launcher",
+      "sha256": "5edb0c75bd66b459f2b47766fe1ac717d86c9a288f414d8c72ae30cc3c0c66b2"
+    },
+    {
+      "id": "tools/build_defs/junit.bzl:direct-download",
+      "sha256": "31801b8254e0b751c8a4ddb6084a0ab11ade1d65ca398543e11213a94c6f59a1"
+    }
+  ],
+  "history": [
+    {
+      "date": "2026-12-31",
+      "kind": "fingerprint-refresh",
+      "summary": [
+        "2026-12-31 (JUnit 6.1.3 alignment superseding #3345): refreshed",
+        "tools/build_defs/junit.bzl:direct-download fingerprint after updating all nine direct-downloaded",
+        "JUnit jars (Jupiter + Platform + junit-platform-reporting) and SHA-256 checksums from 6.0.2 to",
+        "6.1.3 to match MODULE.bazel and gradle/libs.versions.toml; published 6.1.3 POMs add no new",
+        "module dependencies (junit-platform-reporting runtime open-test-reporting-tooling-spi moved",
+        "0.2.4->0.2.5). Eight maven.override targets and the workaround structure are unchanged; cycle",
+        "removal without overrides remains untested, and lastVerified/reviewDue come from the 2026-12-28",
+        "review below."
+      ]
+    },
+    {
+      "date": "2026-12-28",
+      "kind": "review",
+      "summary": [
+        "2026-12-28 review (read-only GitHub API, published metadata and upstream source checks; no",
+        "candidate or replacement was executed, no resolution was compared, nothing was built locally,",
+        "and no tracker comment was posted). junit-team/junit-framework latest stable releases are r6.1.3",
+        "and r5.14.5, with r6.2.0-M1 as a prerelease; gvy's direct downloads stay on 6.0.2.",
+        "bazel-contrib/rules_jvm_external latest release is 7.3 (2026-12-15) and main is 15e5f2df6",
+        "(2026-12-16); private/versions.bzl at 7.3 pins Coursier v2.1.24. Coursier latest stable is",
+        "v2.1.27 (2026-11-18). Observed, not run for this review: the Bazel build job of main CI run",
+        "52268961218 (f3ad4e4e0, 2026-12-28) passed with this workaround in place. The graph was not",
+        "resolved and no tests were run without the overrides. Candidate integration remains pending;",
+        "removal criteria are not met; the workaround stays."
+      ]
+    },
+    {
+      "date": "2026-12-20",
+      "kind": "review",
+      "summary": [
+        "2026-12-20 review (GitHub API / Maven Central metadata and upstream source inspection only; no",
+        "candidate or replacement was executed, and gvy source fingerprints are unchanged): NEW upstream",
+        "release: bazel-contrib/rules_jvm_external released 7.3 on 2026-12-15 (requires Bazel",
+        "7.7.3/8.9.0/9 and Java 11+; introduces lock-file format v4 from #1646; master is 15e5f2df6 on",
+        "2026-12-16). Direct source inspection at tag 7.3 confirms private/versions.bzl still pins",
+        "_COURSIER_CLI_VERSION = \"v2.1.24\" (unchanged since 2025-02-06). Coursier latest stable is still",
+        "v2.1.27 (2026-11-18); master is af1c7dd40 (2026-12-17; recent commits",
+        "#4118/#4131/#4133/#4134/#4135 are cache/connection/speed/build changes, unreleased). Main CI run",
+        "50577881480 and scheduled CI (Bazel) run 50581503831 (both 2026-12-20 on a9356029d) passed with",
+        "this workaround in place. junit-team/junit-framework latest releases remain r5.14.5",
+        "(2026-11-27), r6.1.3 (2026-08-07), and prerelease r6.2.0-M1 (2026-11-15; Maven Central",
+        "junit-jupiter-api latest 6.2.0-M1; master f94bf3e85 on 2026-12-19). No tracker comment on #1621",
+        "since 2026-12-11. No stable-resolver cycle experiment was executed; candidate integration",
+        "remains pending; removal criteria are not met."
+      ]
+    },
+    {
+      "date": "2026-12-11",
+      "kind": "review",
+      "summary": [
+        "2026-12-11 review (GitHub API / Maven Central metadata inspection only; no candidate or",
+        "replacement was executed, and gvy source fingerprints are unchanged): rules_jvm_external still",
+        "has no release after 7.2 (2026-10-12); master fa1aa4d96 (2026-12-10, lock-file format v4, #1646)",
+        "still pins Coursier v2.1.24 (private/versions.bzl last changed 2025-02-06). Coursier latest",
+        "stable is still v2.1.27 (2026-11-18); its master (9d6c3b211, 2026-12-10) has unreleased",
+        "Gradle-metadata commits (#4074 boolean module attribute values, #4079 SameVersion alignment,",
+        "#4087 defaultConfiguration) that are in no release and were not run. No tracker comment since",
+        "2026-11-25. JUnit Maven Central latest is 6.2.0-M1 (milestone); latest stable GitHub release",
+        "r6.1.3 (2026-08-07), gvy uses 6.0.2. Cycle edges were not re-checked against published",
+        "POM/module metadata. Removal criteria are not met; the dependency/workaround stays."
+      ]
+    },
+    {
+      "date": "2026-12-03",
+      "kind": "review",
+      "summary": [
+        "2026-12-03 weekly review (reading and CI observation only; full verification still owed).",
+        "Checked 2026-12-03: rules_jvm_external still has no release after 7.2 (2026-10-12); master is",
+        "now 79b0e56bb (2026-11-27, build: register apple_support's C++ toolchain first, #1652; 12",
+        "commits ahead of 7.2) and still pins Coursier v2.1.24 in private/versions.bzl. The only commit",
+        "since the 2026-11-25 review's master (1ba9a81c9) is 79b0e56bb, which does not touch the patched",
+        "upstream files. Coursier still has no release after v2.1.27 (2026-11-18); master commits since",
+        "that release (36, titles inspected, patches not read) are dependency bumps, CI, docs and",
+        "release-process changes plus removal of Scala Native launcher generation (#4080), and none is",
+        "titled for Gradle module, variant, cycle or classifier resolution. Full main CI run 46074141328",
+        "on 96ded5ba8 (2026-11-27, the current main) passed, including Bazel validation / Build",
+        "(linux-amd64) and Lint (Buildifier), with this workaround in place; scheduled CI (Bazel) run",
+        "47037438554 on 96ded5ba8 (2026-12-03) also passed Build (linux-amd64) and Lint (Buildifier).",
+        "Main has had no push CI since the temporary-dependency gate expired on 2026-12-02, so no newer",
+        "push run exists. This record's source fingerprint is unchanged by this review. No candidate",
+        "(rules_jvm_external 7.2, Coursier 2.1.26 or 2.1.27) was executed without the workaround.",
+        "Candidate integration remains pending."
+      ]
+    },
+    {
+      "date": "2026-11-25",
+      "kind": "review",
+      "summary": [
+        "2026-11-25 weekly review (reading and CI observation only; full verification still owed).",
+        "Checked 2026-11-25: rules_jvm_external still has no release after 7.2 (2026-10-12); master",
+        "(1ba9a81c9, 2026-11-13) still pins Coursier v2.1.24 in private/versions.bzl. NEW since the",
+        "2026-11-18 review: Coursier v2.1.27 (stable, published 2026-11-18T09:35Z, after that review's",
+        "check). Its notes are mostly security hardening; searched for",
+        "Gradle/module/variant/classifier/cycle terms, the only Gradle-module behaviour change is a fix",
+        "to org.gradle.jvm.version variant matching (#4025), which the notes say can change which variant",
+        "gets picked. Full main CI run 45505110673 on f7778c969 (2026-11-24; ancestor of the current main",
+        "6cd1522c7, whose own CI stopped at check-paths on this gate) passed, including Bazel validation",
+        "/ Build (linux-amd64) and Lint (Buildifier), with this workaround in place; scheduled CI (Bazel)",
+        "run 45327501659 on 23eed5d61 (2026-11-24) also built successfully. This record's source",
+        "fingerprint is unchanged by this review. No candidate (rules_jvm_external 7.2, Coursier 2.1.26",
+        "or 2.1.27) was executed without the workaround. Only the shared resolver state above was checked",
+        "for this record; the published JUnit 6.0.2 module/POM versus resolver output comparison without",
+        "the overrides is still owed. The direct JUnit 6.0.2 jars (nine, including",
+        "junit-platform-reporting) built and ran in the CI runs above."
+      ]
+    },
+    {
+      "date": "2026-11-18",
+      "kind": "review",
+      "summary": [
+        "2026-11-18 weekly review (reading only; full verification still owed). Checked 2026-11-18 by",
+        "reading and CI observation: no stable rules_jvm_external release newer than 7.2 (2026-10-12,",
+        "bundles Coursier v2.1.24) and no stable Coursier release newer than v2.1.26 (2026-09-30) exists;",
+        "the gvy pin is rules_jvm_external 6.10 with this patch set; this record's source fingerprint is",
+        "unchanged. CI (Bazel) run 44238397290 on main 7887a09dd built successfully with the workaround",
+        "in place. The direct JUnit 6.0.2 jars built and ran in that main CI. No candidate (7.2 or",
+        "Coursier 2.1.26) was executed without the workaround, so full verification is still owed:",
+        "published 6.0.2 module/POM versus resolver output without the eight overrides."
+      ]
+    },
+    {
+      "date": "2026-11-11",
+      "kind": "initial",
+      "summary": [
+        "Integrated source uses official rules_kotlin 2.3.0 and rules_jvm_external 6.10 with Coursier",
+        "2.1.25-M23. PR #1642/fab8d96b verified official archive integrity, native locked",
+        "build/coverage/server and isolated Jackson runtimes, plus current-head CI. The 8.79.0",
+        "integration additionally passed selected native error-mode tests and both Jackson 2.21.2 runtime",
+        "roots. Upstream 7.2/stable Coursier 2.1.26 release/source inspection is separate: their",
+        "replacement-resolution cases have not been run, so retaining a workaround does not establish",
+        "that those candidates fail."
+      ]
+    }
+  ]
+}

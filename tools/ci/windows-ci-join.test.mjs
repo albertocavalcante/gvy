@@ -5,11 +5,11 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { checkGradleDiagnostics, collectDiagnostics, loadNativeDiagnosticPolicy, validateNativeDiagnosticPolicy } from './check-gradle-diagnostics.mjs';
-import { evaluate } from './bazel-diagnostics.mjs';
+import { evaluate, expandDiagnosticExceptions } from './bazel-diagnostics.mjs';
 
 const now = new Date('2026-11-12T00:00:00Z');
 const fixture = name => readFileSync(new URL(`./fixtures/${name}`, import.meta.url), 'utf8');
-const entries = () => JSON.parse(readFileSync(new URL('./gradle-diagnostics.json', import.meta.url)));
+const entries = () => expandDiagnosticExceptions(JSON.parse(readFileSync(new URL('./gradle-diagnostics.json', import.meta.url), 'utf8')));
 const check = (log, exceptions, extra = {}) => checkGradleDiagnostics({ log, exceptions, now,
   rootDir: 'D:/a/gvy/gvy', gradleVersion: '9.8.2', commandExitCode: 0, captureExitCode: 0, ...extra });
 // Adapt immutable Gradle 9.8.2 historical fixture to Gradle 9.9.4's updated KGP wording and codec line shift.

@@ -360,7 +360,7 @@ path = [
   "third_party/jvm/deps.lock",
   "tools/ci/bazel-diagnostics.json",
   "tools/ci/check-gradle-diagnostics.schema.json",
-  "tools/ci/dependency-maintenance.json",
+  "tools/ci/dependency-maintenance/*.json",
   "tools/ci/ci-facts.schema.json",
   "tools/ci/fixtures/ci-facts/console-48996726123.txt",
   "tools/ci/fixtures/ci-facts/console-49587093877.txt",
