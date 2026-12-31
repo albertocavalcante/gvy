@@ -4,9 +4,16 @@ import { spawnSync } from 'node:child_process';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+export interface SocketInspectionResult {
+  pid: number;
+  checkedAt: string;
+  command: string[];
+  internetSockets: number;
+}
+
 // Inspect the running process, not a port parsed from configuration or a boot log.
 // Reject all Internet sockets, including UDP and outbound TCP, at each checkpoint.
-export function inspectSockets(pid) {
+export function inspectSockets(pid: number): SocketInspectionResult {
   if (!Number.isSafeInteger(pid) || pid <= 0) throw Error('invalid socket inspection PID');
   process.kill(pid, 0);
   const args = ['-nP', '-a', '-p', String(pid), '-i'];
@@ -21,5 +28,5 @@ export function inspectSockets(pid) {
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try { console.log(JSON.stringify(inspectSockets(Number(process.argv[2])))); }
-  catch (error) { console.error(error.message); process.exitCode = 1; }
+  catch (error: unknown) { console.error(error instanceof Error ? error.message : String(error)); process.exitCode = 1; }
 }

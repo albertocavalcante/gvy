@@ -2,23 +2,53 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from 'node:assert/strict';
 import { createServer } from 'node:net';
-import { inspectSockets } from './inspect-sockets.mjs';
-import { fetchArtifact } from './fetch.mjs';
+import { inspectSockets } from './inspect-sockets.mts';
+import { fetchArtifact } from './fetch.mts';
 import { spawnSync } from 'node:child_process';
 import { test } from 'node:test';
 import { mkdir, mkdtemp, realpath, readFile, writeFile, rm, readdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { manifest, verifyArtifact, withHome, runProcess, verifyGraph, validateLock, parseLock, captureInput, stageInput, digest } from './oracle.mjs';
+import {
+  captureInput,
+  digest,
+  isNodeError,
+  manifest,
+  parseLock,
+  runProcess,
+  stageInput,
+  validateLock,
+  verifyArtifact,
+  verifyGraph,
+  withHome,
+} from './oracle.mts';
+import type { RetainableError } from './oracle.mts';
 
+interface ProcessIdentity {
+  pid: number;
+  pgid: number;
+  start: string;
+}
 
-async function assertProcessDrained({ pid, pgid, start }, report) {
-  const observation = { observedAt: new Date().toISOString(), pid, expectedPgid: pgid, expectedStart: start };
+interface ProcessReceiptData {
+  pid: number;
+  pgid: number;
+  groupDrained: boolean;
+  ok: boolean;
+}
+
+interface RetainableNodeError extends NodeJS.ErrnoException, RetainableError {}
+
+type DiagnosticReport = (observation: Record<string, unknown>) => void;
+
+async function assertProcessDrained({ pid, pgid, start }: ProcessIdentity, report: DiagnosticReport): Promise<void> {
+  const observation: Record<string, unknown> = { observedAt: new Date().toISOString(), pid, expectedPgid: pgid, expectedStart: start };
   let survived = false;
   try { process.kill(pid, 0); survived = true; observation.signal0 = 'present'; }
-  catch (error) {
-    observation.signal0 = error.code;
-    if (error.code !== 'ESRCH') { report(observation); throw error; }
+  catch (error: unknown) {
+    const code = isNodeError(error) ? error.code : undefined;
+    observation.signal0 = code;
+    if (code !== 'ESRCH') { report(observation); throw error; }
   }
   let identityMatches = false;
   if (survived) {
@@ -41,36 +71,37 @@ async function assertProcessDrained({ pid, pgid, start }, report) {
       const deadline = Date.now() + 2000;
       while (true) {
         try { process.kill(pid, 0); }
-        catch (error) { if (error.code === 'ESRCH') break; throw error; }
+        catch (error: unknown) { if (isNodeError(error) && error.code === 'ESRCH') break; throw error; }
         if (Date.now() >= deadline) throw Error('test descendant did not drain: ' + pid);
-        await new Promise(resolve => setTimeout(resolve, 20));
+        await new Promise<void>(resolve => setTimeout(resolve, 20));
       }
     }
   }
 }
 
-function groupRejection(error, expectedMessage, home) {
+function groupRejection(error: unknown, expectedMessage: string, home: string): 'retained' | 'drained' {
   assert.ok(error instanceof Error);
-  if (error.code === 'EPERM') {
-    assert.equal(error.syscall, 'kill');
-    assert.equal(error.retainHome, true);
-    assert.equal(error.message, 'kill EPERM; retained owned home: ' + home);
+  const nodeError = error as RetainableNodeError;
+  if (nodeError.code === 'EPERM') {
+    assert.equal(nodeError.syscall, 'kill');
+    assert.equal(nodeError.retainHome, true);
+    assert.equal(nodeError.message, 'kill EPERM; retained owned home: ' + home);
     return 'retained';
   }
-  assert.equal(error.code, undefined);
-  assert.equal(error.message, expectedMessage);
-  assert.notEqual(error.retainHome, true);
+  assert.equal(nodeError.code, undefined);
+  assert.equal(nodeError.message, expectedMessage);
+  assert.notEqual(nodeError.retainHome, true);
   return 'drained';
 }
 
-async function awaitGroupAbsent(pgid, report) {
+async function awaitGroupAbsent(pgid: number, report: DiagnosticReport): Promise<boolean> {
   assert.ok(Number.isSafeInteger(pgid) && pgid > 1);
   const deadline = Date.now() + 2000;
-  let state;
+  let state: string | undefined;
   while (true) {
     try { process.kill(-pgid, 0); state = 'present'; }
-    catch (error) {
-      state = error.code;
+    catch (error: unknown) {
+      state = isNodeError(error) ? error.code : undefined;
       if (state === 'ESRCH') { report({ pgid, groupObservation: state }); return true; }
       if (state !== 'EPERM') { report({ pgid, groupObservation: state }); throw error; }
     }
@@ -78,7 +109,7 @@ async function awaitGroupAbsent(pgid, report) {
       report({ pgid, groupObservation: state, cleanup: 'retained because group absence is unverified' });
       return false;
     }
-    await new Promise(resolve => setTimeout(resolve, 20));
+    await new Promise<void>(resolve => setTimeout(resolve, 20));
   }
 }
 
@@ -121,7 +152,7 @@ test('interruption during home preparation removes owned data', async () => {
     await assert.rejects(withHome(dir, async home => {
       await writeFile(join(home, 'preparing'), 'x');
       process.kill(process.pid, 'SIGTERM');
-      await new Promise(resolve => setTimeout(resolve, 20));
+      await new Promise<void>(resolve => setTimeout(resolve, 20));
     }), /interrupted/);
     assert.deepEqual(await readdir(dir), []);
   } finally { await rm(dir, { recursive: true, force: true }); }
@@ -154,10 +185,10 @@ test('lock validation rejects paths and insecure download identities', () => {
 
 test('unverifiable process-group errors retain the owned home and publish no result', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'gvy-oracle-test-'));
-  let home;
+  let home: string | undefined;
   let published = false;
   // Exercise withHome's existing error boundary; no syscall mocking or process is needed.
-  const failure = Object.assign(Error('kill EPERM'), { code: 'EPERM', syscall: 'kill', retainHome: true });
+  const failure: RetainableNodeError = Object.assign(Error('kill EPERM'), { code: 'EPERM', syscall: 'kill', retainHome: true });
   try {
     await assert.rejects(withHome(dir, async ownedHome => {
       home = ownedHome;
@@ -166,39 +197,41 @@ test('unverifiable process-group errors retain the owned home and publish no res
     }).then(async result => {
       published = true;
       await writeFile(join(dir, 'result.json'), JSON.stringify({ result }));
-    }), error => {
+    }), (error: unknown) => {
       assert.equal(error, failure);
+      assert.ok(home);
       assert.equal(groupRejection(error, 'oracle leader exited with live descendants', home), 'retained');
       return true;
     });
+    assert.ok(home);
     assert.equal(published, false);
     assert.deepEqual(await readdir(dir), [home.slice(dir.length + 1)]);
     assert.equal(await readFile(join(home, 'marker'), 'utf8'), 'recovery data');
-    assert.throws(() => groupRejection(Error('unrelated failure'), 'oracle leader exited with live descendants', home));
+    assert.throws(() => groupRejection(Error('unrelated failure'), 'oracle leader exited with live descendants', home!));
     assert.throws(() => groupRejection(Object.assign(Error('kill EPERM'), {
       code: 'EPERM', syscall: 'kill',
-    }), 'oracle leader exited with live descendants', home));
+    }), 'oracle leader exited with live descendants', home!));
     assert.throws(() => groupRejection(Object.assign(Error('kill EPERM; retained owned home: /other'), {
       code: 'EPERM', syscall: 'kill', retainHome: true,
-    }), 'oracle leader exited with live descendants', home));
+    }), 'oracle leader exited with live descendants', home!));
     assert.throws(() => groupRejection(Object.assign(Error('kill EACCES'), {
       code: 'EACCES', syscall: 'kill', retainHome: true,
-    }), 'oracle leader exited with live descendants', home));
+    }), 'oracle leader exited with live descendants', home!));
   } finally {
     // This deterministic contract control never starts a process.
     await rm(dir, { recursive: true, force: true });
   }
 });
 
-for (const exitMode of ['term', 'success']) {
+for (const exitMode of ['term', 'success'] as const) {
   test('owned descendants drain before cleanup when leader exits on ' + exitMode, async t => {
     const dir = await mkdtemp(join(tmpdir(), 'gvy-oracle-test-'));
-    const report = observation => t.diagnostic(JSON.stringify(observation));
-    let home;
-    let receipt;
+    const report: DiagnosticReport = observation => t.diagnostic(JSON.stringify(observation));
+    let home: string | undefined;
+    let receipt: ProcessReceiptData | undefined;
     let cleanupAllowed = false;
     let published = false;
-    let outcome;
+    let outcome: 'retained' | 'drained' | undefined;
     try {
       await assert.rejects(withHome(dir, async ownedHome => {
         home = ownedHome;
@@ -212,42 +245,47 @@ for (const exitMode of ['term', 'success']) {
           'process.on("SIGTERM", () => process.exit(0));' +
           (exitMode === 'success' ? 'child.on("message", () => process.exit(0));' : '') +
           'setTimeout(() => process.exit(0), 15000);setInterval(() => {}, 1000);';
-        let processFailure;
+        let processFailure: unknown;
         try {
           await runProcess(process.execPath, ['-e', leader], { timeout: 1000, log: join(home, 'process.log') });
-        } catch (error) {
+        } catch (error: unknown) {
           processFailure = error;
           throw error;
         } finally {
           try {
-            const identity = JSON.parse(await readFile(pidFile, 'utf8'));
-            receipt = JSON.parse(await readFile(join(home, 'process.log.process.json'), 'utf8'));
+            const identity = JSON.parse(await readFile(pidFile, 'utf8')) as ProcessIdentity;
+            receipt = JSON.parse(await readFile(join(home, 'process.log.process.json'), 'utf8')) as ProcessReceiptData;
             report({ home, descendant: identity, leaderPid: receipt.pid, pgid: receipt.pgid,
               groupDrained: receipt.groupDrained, processOk: receipt.ok,
-              processFailure: processFailure && { message: processFailure.message, code: processFailure.code } });
+              processFailure: isNodeError(processFailure) ? { message: processFailure.message, code: processFailure.code } : undefined });
             assert.equal(identity.pgid, receipt.pgid);
             await assertProcessDrained(identity, report);
             assert.ok((await readdir(home)).includes('descendant.pid'));
             cleanupAllowed = receipt.groupDrained;
-          } catch (error) {
+          } catch (error: unknown) {
             // A diagnostic or drain assertion must not make withHome erase recovery data.
-            error.retainHome = true;
-            error.cause ??= processFailure;
+            const retained: RetainableError = error instanceof Error ? error : Error(String(error));
+            retained.retainHome = true;
+            retained.cause ??= processFailure;
             cleanupAllowed = false;
-            throw error;
+            throw retained;
           }
         }
       }).then(async result => {
         published = true;
         await writeFile(join(dir, 'result.json'), JSON.stringify({ result }));
-      }), error => {
+      }), (error: unknown) => {
+        assert.ok(home);
         outcome = groupRejection(error, exitMode === 'term' ?
           'oracle process timed out' : 'oracle leader exited with live descendants', home);
-        report({ outcome, errorCode: error.code, retainedHome: error.retainHome === true, home });
+        const nodeError = error as RetainableNodeError;
+        report({ outcome, errorCode: nodeError.code, retainedHome: nodeError.retainHome === true, home });
         return true;
       });
       assert.equal(published, false);
+      assert.ok(receipt);
       if (outcome === 'retained') {
+        assert.ok(home);
         assert.equal(receipt.groupDrained, false);
         assert.deepEqual(await readdir(dir), [home.slice(dir.length + 1)]);
         assert.ok((await readdir(home)).includes('descendant.pid'));
@@ -295,7 +333,8 @@ test('child working directories stay inside the owned home', async () => {
       await runProcess(process.execPath, ['-e',
         'require("node:fs").writeFileSync("cwd.json", JSON.stringify({cwd:process.cwd()}))'],
       { cwd: home, timeout: 1000 });
-      assert.equal(JSON.parse(await readFile(join(home, 'cwd.json'), 'utf8')).cwd, await realpath(home));
+      const parsed = JSON.parse(await readFile(join(home, 'cwd.json'), 'utf8')) as { cwd: string };
+      assert.equal(parsed.cwd, await realpath(home));
     });
     assert.deepEqual(await readdir(dir), []);
   } finally { await rm(dir, { recursive: true, force: true }); }
@@ -304,10 +343,10 @@ test('child working directories stay inside the owned home', async () => {
 test('OS socket inspection rejects a real listener and succeeds after closure', async () => {
   const server = createServer();
   try {
-    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
     assert.throws(() => inspectSockets(process.pid), /has Internet sockets/);
   } finally {
-    await new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+    await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
   }
   assert.equal(inspectSockets(process.pid).internetSockets, 0);
   assert.throws(() => inspectSockets(-1), /invalid/);
@@ -318,7 +357,7 @@ test('download entry rejects invalid artifact metadata before cache or network',
   const bytes = Buffer.from('public locked artifact');
   const valid = { id: 'sample', version: '1.0', file: 'sample-1.0.hpi',
     url: 'https://updates.jenkins.io/download/plugins/sample/1.0/sample.hpi', sha256: digest(bytes) };
-  const invalid = [
+  const invalid: ReadonlyArray<[string, Record<string, unknown>]> = [
     ['host', { url: 'https://example.invalid/sample.hpi' }],
     ['scheme', { url: valid.url.replace('https:', 'http:') }],
     ['userinfo', { url: valid.url.replace('https://', 'https://secret@') }],
@@ -389,7 +428,7 @@ test('invalid download metadata cannot bypass validation through a valid cache h
   const artifact = { id: 'sample', version: '1.0', file: 'sample-1.0.hpi',
     url: 'https://updates.jenkins.io/download/plugins/sample/1.0/sample.hpi', sha256: digest(bytes) };
   let calls = 0;
-  const download = async () => { calls++; throw Error('cache must not download'); };
+  const download = async (): Promise<Response> => { calls++; throw Error('cache must not download'); };
   try {
     await writeFile(join(cache, artifact.file), bytes);
     await fetchArtifact(artifact, cache, download);

@@ -42,7 +42,7 @@ Bazel generates the root `version.properties` resource from explicit stable and 
 `gls-lib` and the deploy JAR share this runtime resource; source identity changes do not require recompiling server
 bytecode. The base version comes from the release-managed declaration in `build.gradle.kts`.
 
-Known-source qualification requires Git and Node.js 20.19 or newer on the **host PATH**, in addition to Bazel's declared
+Known-source qualification requires Git and Node.js 22.18 or newer on the **host PATH**, in addition to Bazel's declared
 Node toolchain. The host collector reads Git outside the action sandbox; the properties writer uses the declared
 toolchain and only its declared inputs. If host Node or Git is unavailable, or the checkout cannot be classified safely,
 the resource explicitly records unknown provenance. Ordinary builds remain supported, while strict packaged-launch

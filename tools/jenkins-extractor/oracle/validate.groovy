@@ -71,7 +71,7 @@ Thread.start('gvy-declarative-oracle') {
                 assert downloadable.getDue() > System.currentTimeMillis() + 240_000L
             }
             def socketLog = new File(home, 'socket-check-' + socketChecks.size() + '.json')
-            def probe = new ProcessBuilder(request.node as String, new File(home, 'inspect-sockets.mjs').absolutePath, jvmPid.toString())
+            def probe = new ProcessBuilder(request.node as String, new File(home, 'inspect-sockets.mts').absolutePath, jvmPid.toString())
                 .redirectErrorStream(true).redirectOutput(socketLog).start()
             try {
                 if (!probe.waitFor(10, TimeUnit.SECONDS)) throw new IllegalStateException('socket inspection timed out')

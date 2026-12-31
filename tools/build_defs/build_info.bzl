@@ -33,7 +33,7 @@ gvy_build_info = rule(
     attrs = {
         "version_source": attr.label(allow_single_file = True, mandatory = True),
         "_script": attr.label(
-            default = Label("//tools/build-info:source-stamp.mjs"),
+            default = Label("//tools/build-info:source-stamp.mts"),
             allow_single_file = True,
         ),
     },
