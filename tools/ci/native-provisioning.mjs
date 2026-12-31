@@ -11,7 +11,7 @@ import { collectDiagnostics } from './check-gradle-diagnostics.mjs';
 import { readEvidenceBytes, readEvidenceText } from './read-evidence.mjs';
 import * as windowsPrivateRoot from './windows-private-root.mjs';
 
-const KOTLIN_VERSION = '2.3.0';
+const KOTLIN_VERSION = '2.5.0';
 const PREFLIGHT = 'native-provisioning-preflight.json';
 const PRELIMINARY = 'native-provisioning-unapproved-diagnostics.json';
 const VERIFICATION = 'native-provisioning-verification.json';

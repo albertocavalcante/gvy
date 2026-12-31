@@ -23,7 +23,7 @@ export function readWrapperGradleVersion(rootDir = process.cwd()) {
 export function validateNativeDiagnosticPolicy(entries, now = new Date()) {
   evaluate([], entries, now);
   const expected = ['linux-x86_64', 'macos-aarch64', 'windows-x86_64'].map(platform =>
-    `[emitter kotlin-native bundle provisioning] Kotlin/Native bundle directory <konan>/kotlin-native-prebuilt-${platform}-2.3.0 is not empty. Native bundle files will be overwritten.`);
+    `[emitter kotlin-native bundle provisioning] Kotlin/Native bundle directory <konan>/kotlin-native-prebuilt-${platform}-2.5.0 is not empty. Native bundle files will be overwritten.`);
   const fields = ['diagnostic', 'owner', 'issue', 'reason', 'nextAction', 'acceptance', 'expires', 'requiresProof'];
   if (entries.length !== 3 || entries.some(entry => entry.requiresProof !== 'native-provisioning-v1' ||
       Object.keys(entry).some(key => !fields.includes(key))) ||
@@ -139,7 +139,18 @@ export function collectDiagnostics(log, { rootDir = process.cwd(), gradleVersion
   let context = 'gradle';
   let capturedTestOutput = false;
   let pending;
+  let pendingProblem;
+  const flushProblem = () => {
+    if (!pendingProblem) return;
+    const message = pendingProblem.messages.join(' ').trim();
+    const detail = pendingProblem.location
+      ? `${pendingProblem.location}${message ? ` ${message}` : ''}`
+      : `[${pendingProblem.id}]${message ? ` ${message}` : ''}`;
+    diagnostics.add(`[${pendingProblem.context}] ${pendingProblem.severity}: ${detail}`);
+    pendingProblem = undefined;
+  };
   const flush = () => {
+    flushProblem();
     if (pending) diagnostics.add(`[${pending.context}] ${pending.message}${pending.attribution ?? ''}`);
     pending = undefined;
   };
@@ -173,6 +184,37 @@ export function collectDiagnostics(log, { rootDir = process.cwd(), gradleVersion
     }
     if (capturedTestOutput && /^\s/.test(raw)) continue;
     if (raw.trim()) capturedTestOutput = false;
+    // KGP 2.5.0+ reports Kotlin compiler diagnostics via Gradle's Problems API.
+    const kotlinProblem = raw.match(/^Problem found: (.+?) \((?:id: ([^,]+), )?in kotlin > compiler:(warning|error)\)$/);
+    if (kotlinProblem) {
+      flush();
+      pendingProblem = {
+        context,
+        id: kotlinProblem[2] ?? kotlinProblem[1],
+        severity: kotlinProblem[3] === 'error' ? 'e' : 'w',
+        location: '',
+        messages: [],
+      };
+      continue;
+    }
+    if (pendingProblem) {
+      // ProblemBodyWriter emits unindented blank lines between paragraphs in multi-paragraph details.
+      if (!raw.trim()) continue;
+      if (/^\s+/.test(raw)) {
+        const detail = raw.trim();
+        if (detail === 'Kotlin compiler warning' || detail === 'Kotlin compiler error') continue;
+        if (detail.startsWith('Location: ')) {
+          pendingProblem.location = detail.slice('Location: '.length)
+            .replaceAll('\\', '/')
+            .replace(rootUri, '')
+            .replace(rootPath, '');
+          continue;
+        }
+        pendingProblem.messages.push(detail.replace(/\s+/g, ' '));
+        continue;
+      }
+      flushProblem();
+    }
     const line = raw.trim();
     const source = line.match(/^at Build_gradle[^\n]*\(([^():]+\.gradle\.kts:\d+)\)$/);
     if (pending && source) {

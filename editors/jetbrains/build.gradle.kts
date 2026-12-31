@@ -9,7 +9,7 @@ import org.jetbrains.kotlin.gradle.dsl.KotlinVersion
 import java.net.URI
 
 plugins {
-    kotlin("jvm") version "2.3.0"
+    kotlin("jvm") version "2.5.0"
     id("org.jetbrains.intellij.platform") version "2.20.1"
     id("com.diffplug.spotless") version "8.12.0"
 }

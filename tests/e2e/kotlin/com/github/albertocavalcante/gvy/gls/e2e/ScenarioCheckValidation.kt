@@ -45,7 +45,7 @@ internal object ScenarioCheckValidation {
             val pattern = value.content
             if (context != null || !pattern.contains("{{")) {
                 try {
-                    Regex(pattern)
+                    Regex(pattern).let {}
                 } catch (failure: IllegalArgumentException) {
                     throw IllegalArgumentException("Invalid regex '$pattern'", failure)
                 }

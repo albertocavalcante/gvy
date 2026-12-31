@@ -104,7 +104,7 @@ for (const scenario of [
     const temp = realpathSync(mkdtempSync(join(tmpdir(), 'gvy-native-wrapper-')));
     t.after(() => rmSync(temp, { recursive: true, force: true }));
     mkdirSync(join(f.dir, 'gradle'), { recursive: true });
-    writeFileSync(join(f.dir, 'gradle', 'libs.versions.toml'), '[versions]\nkotlin = "2.3.0"\n');
+    writeFileSync(join(f.dir, 'gradle', 'libs.versions.toml'), '[versions]\nkotlin = "2.5.0"\n');
     const event = join(f.dir, 'event.json');
     writeFileSync(event, '{}');
     writeFileSync(f.executable, `#!${process.execPath}
@@ -112,7 +112,7 @@ import { mkdirSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 const data = process.env.KONAN_DATA_DIR;
 writeFileSync('child.json', JSON.stringify({ data, args: process.argv.slice(2) }));
-const home = join(data, 'kotlin-native-prebuilt-${host[2]}-2.3.0');
+const home = join(data, 'kotlin-native-prebuilt-${host[2]}-2.5.0');
 mkdirSync(join(home, 'bin'), { recursive: true });
 mkdirSync(join(home, 'konan', 'lib'), { recursive: true });
 if (!process.env.FAKE_NO_PROOF) writeFileSync(join(home, 'provisioned.ok'), '');
@@ -179,7 +179,7 @@ test('a zero-exit warning fails and original command failure is retained with it
 test('ordinary wrapper never accepts the conditional Native warning', t => {
   const f = fixture(t);
   writeFileSync(f.executable, `#!${process.execPath}
-console.log('Kotlin/Native bundle directory /tmp/.konan/kotlin-native-prebuilt-linux-x86_64-2.3.0 is not empty. Native bundle files will be overwritten.');
+console.log('Kotlin/Native bundle directory /tmp/.konan/kotlin-native-prebuilt-linux-x86_64-2.5.0 is not empty. Native bundle files will be overwritten.');
 console.log('BUILD SUCCESSFUL in 1s');
 `);
   chmodSync(f.executable, 0o755);
@@ -416,15 +416,15 @@ test('Nightly watches observer runtime, test, schema and JVM-profile inputs', ()
   }
 });
 
-test('a Kotlin plugin call site in the JetBrains root build has the same identity in every producer', t => {
+test('a shared plugin call site in the JetBrains root build has the same identity in every producer, and retired KGP debt fails', t => {
   const f = fixture(t);
   const visibility = 'The Configuration.setVisible(boolean) method has been deprecated. This is scheduled to be removed in Gradle 11. Consult the upgrading guide for further information: https://docs.gradle.org/9.9.4/userguide/upgrading_version_9.html#deprecate-visible-property';
   const normalizedVisibility = visibility.replace('docs.gradle.org/9.9.4/userguide/', 'docs.gradle.org/<gradle-version>/userguide/');
-  const write = line => {
+  const write = frame => {
     writeFileSync(f.executable, `#!${process.execPath}
 console.log('> Configure project :');
 console.log(${JSON.stringify(visibility)});
-console.log('    at org.jetbrains.kotlin.gradle.plugin.DefaultKotlinBasePlugin.apply(KotlinPluginWrapper.kt:${line})');
+console.log('    at ${frame}');
 console.log('BUILD SUCCESSFUL in 1s');
 `);
     chmodSync(f.executable, 0o755);
@@ -432,19 +432,22 @@ console.log('BUILD SUCCESSFUL in 1s');
   const run = producer => spawnSync(process.execPath,
     [runner, '--report-root', f.reportRoot, '--producer', producer, 'test'],
     { encoding: 'utf8', cwd: f.dir, env: f.env, timeout: 10000 });
-  write(94);
+  const activeFrame = 'kotlinx.kover.gradle.plugin.appliers.PrepareKoverKt$prepare$2.execute(PrepareKover.kt:51)';
+  const retiredKgpFrame = 'org.jetbrains.kotlin.gradle.plugin.DefaultKotlinBasePlugin.apply(KotlinPluginWrapper.kt:94)';
+  write(activeFrame);
   assert.equal(run('jetbrains').status, 0);
   assert.equal(run('gradle-lint').status, 0);
-  write(95);
+  write(retiredKgpFrame);
   assert.equal(run('jetbrains').status, 1);
   assert.equal(run('gradle-lint').status, 1);
   const reports = f.artifactDirs().map(path => JSON.parse(readFileSync(join(path, 'diagnostics.json'), 'utf8')));
   assert.equal(reports.length, 4);
-  const identity = line => `[emitter kotlin-gradle-plugin] ${normalizedVisibility} [origin org.jetbrains.kotlin.gradle.plugin.DefaultKotlinBasePlugin.apply(KotlinPluginWrapper.kt:${line})]`;
+  const activeIdentity = `[emitter kover] ${normalizedVisibility} [origin ${activeFrame}]`;
+  const retiredIdentity = `[emitter kotlin-gradle-plugin] ${normalizedVisibility} [origin ${retiredKgpFrame}]`;
   for (const report of reports) {
     assert.ok(['jetbrains', 'gradle-lint'].includes(report.producer));
-    if (report.ok) assert.deepEqual(report.accepted.map(entry => entry.diagnostic), [identity(94)]);
-    else assert.deepEqual(report.unexpected, [identity(95)]);
+    if (report.ok) assert.deepEqual(report.accepted.map(entry => entry.diagnostic), [activeIdentity]);
+    else assert.deepEqual(report.unexpected, [retiredIdentity]);
   }
   assert.equal(reports.filter(report => report.ok).length, 2);
 });

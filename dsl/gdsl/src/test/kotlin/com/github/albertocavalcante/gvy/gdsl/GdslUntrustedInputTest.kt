@@ -175,8 +175,8 @@ class GdslUntrustedInputTest {
 
         assertThat(result.methods.map { it.name }).containsExactly("echo")
         assertThat(result.warnings).anyMatch { it.contains("Context values may only be") }
-        result.hashCode()
-        result.toString()
+        assertThat(result.hashCode()).isEqualTo(result.hashCode())
+        assertThat(result.toString()).isNotEmpty()
     }
 
     @Test

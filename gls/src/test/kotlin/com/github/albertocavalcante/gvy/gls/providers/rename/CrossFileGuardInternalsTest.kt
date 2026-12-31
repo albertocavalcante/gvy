@@ -205,7 +205,7 @@ class CrossFileGuardInternalsTest {
         val volume = Files.createDirectories(root.resolve("data/postgres"))
         // Path is an Iterable<Path>, so a list + volume would add its name segments instead of the directory.
         val locked = skipped + conditional + listOf(volume)
-        locked.forEach { runCatching { Files.setPosixFilePermissions(it, emptySet()) } }
+        locked.forEach { runCatching { Files.setPosixFilePermissions(it, emptySet()) }.let {} }
         try {
             Assumptions.assumeTrue(locked.none(Files::isReadable), "directories stay readable (Windows or root)")
 
@@ -218,7 +218,7 @@ class CrossFileGuardInternalsTest {
             )
         } finally {
             locked.forEach {
-                runCatching { Files.setPosixFilePermissions(it, PosixFilePermissions.fromString("rwx------")) }
+                runCatching { Files.setPosixFilePermissions(it, PosixFilePermissions.fromString("rwx------")) }.let {}
             }
         }
     }

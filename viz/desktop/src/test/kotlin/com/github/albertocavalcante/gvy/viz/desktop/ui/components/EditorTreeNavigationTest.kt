@@ -36,6 +36,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertSame
+import kotlin.test.assertTrue
 
 @OptIn(ExperimentalTestApi::class)
 class EditorTreeNavigationTest {
@@ -119,7 +120,7 @@ class EditorTreeNavigationTest {
             }
             val editor = onNode(hasSetTextAction() and hasAnyAncestor(hasTestTag("source-panel")))
             editor.assert(SemanticsMatcher.expectValue(SemanticsProperties.TextSelectionRange, TextRange(0, end)))
-            editor.performSemanticsAction(SemanticsActions.RequestFocus) { it() }
+            editor.performSemanticsAction(SemanticsActions.RequestFocus) { assertTrue(it()) }
             editor.performTextInput("class Replacement {}")
             runOnIdle { assertEquals("class Replacement {}\nclass Other {}", model.sourceCode) }
         } finally {

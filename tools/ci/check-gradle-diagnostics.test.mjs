@@ -362,19 +362,23 @@ test('retired Spotless provisioning warnings fail in project and formatter task 
   }
 });
 
-test('the inspected pinned-plugin trace matches only its exact reviewed debt ledger', () => {
+test('the inspected pinned-plugin trace rejects retired KGP 2.3.0 debt while retaining remaining Detekt/Kover/Compose exceptions', () => {
   const log = readFileSync(new URL('./fixtures/gradle-plugin-origins.txt', import.meta.url), 'utf8');
   const exceptions = JSON.parse(readFileSync(new URL('./gradle-diagnostics.json', import.meta.url)));
   const result = check(log, { exceptions });
-  assert.equal(result.ok, true);
+  assert.equal(result.ok, false);
   assert.equal(result.diagnostics.length, 28);
-  assert.equal(result.accepted.length, 28);
+  assert.equal(result.accepted.length, 11);
+  assert.equal(result.unexpected.length, 17);
+  assert.ok(result.unexpected.every(line => line.startsWith('[emitter kotlin-gradle-plugin] ')));
   // This trace predates :launcher and :common:concurrent, so :viz:ast-model was then the first multiplatform project
-  // and :build-tool the first JVM one. Their shared KGP and Kover call sites still match the identities main CI emits.
+  // and :build-tool the first JVM one. Their shared KGP and Kover call sites still keep emitter identity.
   assert.equal(result.diagnostics.some(line => /^\[project :(?:build-tool|viz:ast-model)\] .*\[origin (?:org\.jetbrains\.kotlin\.gradle|kotlinx\.kover\.gradle)\./.test(line)), false);
-  assert.equal(check(log.replaceAll('DetektPlugin.kt:28', 'DetektPlugin.kt:29'), { exceptions }).ok, false);
-  assert.equal(check(log.replace('> Configure project :viz:desktop', '> Configure project :other'), { exceptions }).ok, false);
-  assert.equal(check(log, { exceptions, now: new Date('2027-01-05T23:59:59Z') }).ok, true, 'valid through its expiry day');
+  const nonKgp = result.diagnostics.filter(line => !line.startsWith('[emitter kotlin-gradle-plugin] '));
+  assert.equal(evaluate(nonKgp, exceptions, now).ok, true);
+  assert.equal(evaluate(nonKgp, exceptions, new Date('2027-01-05T23:59:59Z')).ok, true, 'valid through its expiry day');
+  assert.equal(check(log.replaceAll('DetektPlugin.kt:28', 'DetektPlugin.kt:29'), { exceptions }).unexpected.length, 18);
+  assert.equal(check(log.replace('> Configure project :viz:desktop', '> Configure project :other'), { exceptions }).unexpected.length, 19);
   assert.equal(check('BUILD SUCCESSFUL in 1s\n', { exceptions, now: new Date('2027-01-06T00:00:00Z') }).ok, false);
 });
 
@@ -536,7 +540,7 @@ const concurrentVisibilityEvents = concurrentVisibilityOrigins.map(origin => `${
   '\tat org.gradle.api.internal.artifacts.configurations.DefaultConfiguration.setVisible(DefaultConfiguration.java:376)\n' +
   `\tat ${origin}\n`).join('');
 
-test('shared Kotlin plugin call sites keep their identity when another Kotlin project configures first', () => {
+test('shared Kotlin plugin call sites keep their identity when another Kotlin project configures first and fail once retired', () => {
   const exceptions = gradleExceptions();
   for (const log of nativeLogs) {
     const launcherFirst = `${log}> Configure project :common:concurrent\n${concurrentVisibilityEvents}`;
@@ -550,8 +554,8 @@ test('shared Kotlin plugin call sites keep their identity when another Kotlin pr
     assert.equal(flipped.some(line => /^\[project :(?:launcher|common:concurrent)\] /.test(line)), false);
     for (const diagnostics of [expected, flipped]) {
       const result = evaluate(diagnostics.map(d => projectHistoricalToGradle994(d)), exceptions, now);
-      assert.deepEqual(result.unexpected, []);
-      assert.equal(result.accepted.length, diagnostics.length);
+      assert.equal(result.accepted.length, 0);
+      assert.equal(result.unexpected.length, diagnostics.length);
     }
   }
 });
@@ -569,51 +573,25 @@ test('shared Kotlin plugin and Kover call sites keep their identity when another
   assert.equal(flipped.some(line => /^\[project :(?:analysis|build-tool)\] /.test(line)), false);
   for (const diagnostics of [expected, flipped]) {
     const result = evaluate(diagnostics, exceptions, now);
-    assert.deepEqual(result.unexpected, []);
-    assert.equal(result.accepted.length, diagnostics.length);
+    assert.equal(result.accepted.length, 11);
+    assert.equal(result.unexpected.length, 17);
   }
-  for (const [before, after] of [['PrepareKover.kt:51', 'PrepareKover.kt:52'], ['KotlinPluginWrapper.kt:94', 'KotlinPluginWrapper.kt:95']]) {
-    const moved = evaluate(collectHistorical(log.replaceAll(before, after)), exceptions, now).unexpected;
-    assert.equal(moved.length, 1, before);
-    assert.match(moved[0], /^\[emitter (?:kover|kotlin-gradle-plugin)\] /);
-  }
+  const movedKover = evaluate(collectHistorical(log.replaceAll('PrepareKover.kt:51', 'PrepareKover.kt:52')), exceptions, now).unexpected;
+  assert.equal(movedKover.length, 18);
+  assert.ok(movedKover.some(line => line.startsWith('[emitter kover] ') && line.includes('PrepareKover.kt:52')));
 });
 
-test('Native debt has fourteen exact identities and rejects changed types, messages, origins and call sites', () => {
+test('retired KGP 2.3.0 Native deprecations all fail against the live Kotlin 2.5.0 ledger', () => {
   const exceptions = gradleExceptions();
   const diagnostics = [...new Set(nativeLogs.flatMap(log => collectProjected994(log)))].sort();
+  assert.equal(diagnostics.length, 14);
   const nativeExceptions = exceptions.filter(entry => diagnostics.includes(entry.diagnostic));
-  assert.equal(nativeExceptions.length, 14);
-  assert.equal(evaluate(diagnostics, exceptions, now).ok, true);
-  // Stale Gradle 9.8.2 wording and old CalculateArtifactsCodec.kt:71 line stay unexpected against the 9.9.4 ledger.
+  assert.equal(nativeExceptions.length, 0);
+  const result = evaluate(diagnostics, exceptions, now);
+  assert.equal(result.ok, false);
+  assert.equal(result.accepted.length, 0);
+  assert.equal(result.unexpected.length, 14);
   assert.equal(evaluate(collectHistorical(nativeLogs[0]), exceptions, now).ok, false);
-  assert.equal(evaluate(diagnostics, exceptions.filter(entry => !nativeExceptions.includes(entry)), now).unexpected.length, 14);
-  assert.ok(nativeExceptions.every(entry => entry.owner === 'gvy build and CI maintainers' &&
-    entry.issue.endsWith('/1603') && entry.expires === '2027-01-05'));
-  for (const [before, after, count] of [
-    // Unknown enum types retain the ordinary collector behavior; they cannot
-    // borrow this Native attribution or its exact policy entries.
-    ['KotlinNativeBundleArtifactsTypes', 'UnrecognizedNativeType', 2],
-    ['This enum does not implement Named.', 'This enum has a different problem.', 4],
-    ['CalculateArtifactsCodec.kt:71', 'CalculateArtifactsCodec.kt:72', 1],
-    ['DefaultTransformCodec.kt:65', 'DefaultTransformCodec.kt:67', 1],
-    ['DefaultTransformCodec.kt:66', 'DefaultTransformCodec.kt:68', 1],
-    ['DefaultTransformCodec.decode(DefaultTransformCodec.kt:65)', 'OtherCodec.decode(OtherCodec.kt:65)', 1],
-    ['KotlinNativeBundleArtifactFormat.kt:79', 'KotlinNativeBundleArtifactFormat.kt:80', 1],
-    ['KotlinNativeBundleArtifactFormat$addKotlinNativeBundleConfiguration$1$1.execute', 'OtherPlugin.execute', 1],
-    ['kotlin-native-prebuilt:2.3.0:', 'kotlin-native-prebuilt:2.3.1:', 1],
-    ['KotlinNativeBundleArtifactFormat.kt:26', 'KotlinNativeBundleArtifactFormat.kt:27', 1],
-    ['CInteropConfigurations.kt:54', 'CInteropConfigurations.kt:55', 1],
-    ['org.jetbrains.kotlin.gradle.targets.native.internal.CInteropConfigurationsKt', 'org.jetbrains.kotlin.gradlex.CInteropConfigurationsKt', 1],
-  ]) {
-    for (const log of nativeLogs) {
-      assert.ok(log.includes(before), before);
-      const changed = collectProjected994(log.replaceAll(before, after));
-      const result = evaluate(changed, exceptions, now);
-      assert.equal(result.ok, false, before);
-      assert.equal(result.unexpected.length, count, before);
-    }
-  }
 });
 
 test('only frames inside the Kotlin plugin and Kover Gradle packages take a shared plugin emitter', () => {
@@ -658,8 +636,11 @@ test('Native codec consumers of a project with JVM tests bind to their source jo
   for (const header of ['> Configure project :unrelated', '> Task :unrelated:work']) {
     assert.deepEqual(collectHistorical(codecConsumerLog.replace('> Configure project :viz:desktop', header)), diagnostics);
   }
-  assert.equal(evaluate(collectProjected994(codecConsumerLog), gradleExceptions(), now).ok, true);
-  // Stale Gradle 9.8.2 wording and LocalFileDependencyBackedArtifactSetCodec.kt:137 stay unexpected against 9.9.4.
+  // Retired on KGP 2.5.0: all four historical Native enum codec warnings are rejected by the live ledger.
+  const retired = evaluate(collectProjected994(codecConsumerLog), gradleExceptions(), now);
+  assert.equal(retired.ok, false);
+  assert.equal(retired.accepted.length, 0);
+  assert.equal(retired.unexpected.length, 4);
   assert.equal(evaluate(diagnostics, gradleExceptions(), now).ok, false);
   assert.equal(evaluate(diagnostics, [], now).unexpected.length, 4);
 });
@@ -675,14 +656,14 @@ test('changed Native codec consumer frames and call sites remain unexpected', ()
     const moved = before.replace(/:(\d+)$/, (_, line) => `:${Number(line) + 1}`);
     const result = evaluate(collectProjected994(codecConsumerLog.replaceAll(before, moved)), exceptions, now);
     assert.equal(result.ok, false, before);
-    assert.equal(result.unexpected.length, 1, before);
+    assert.equal(result.unexpected.length, 4, before);
   }
   // Another reader in the same package is not a recognised caller: it keeps the last header and names its frame.
   const renamed = collectProjected994(codecConsumerLog.replace('CombinatorsKt.readMapEntriesInto(', 'CombinatorsKt.readOtherEntries('));
   assert.ok(renamed.includes(
     `[project :viz:desktop] ${projectHistoricalToGradle994(nativeBundleMessage)} [origin org.gradle.internal.serialize.graph.CombinatorsKt.readOtherEntries(Combinators.kt:235)]`,
   ));
-  assert.equal(evaluate(renamed, exceptions, now).unexpected.length, 1);
+  assert.equal(evaluate(renamed, exceptions, now).unexpected.length, 4);
 });
 
 test('an unknown first Native codec caller is not attributed to a deeper recognised reader', () => {
@@ -696,7 +677,7 @@ test('an unknown first Native codec caller is not attributed to a deeper recogni
     `[project :viz:desktop] ${projectHistoricalToGradle994(nativeBundleMessage)} [origin org.gradle.internal.serialize.codecs.dm.transform.OtherTransformCodec.decode(OtherTransformCodec.kt:66)]`,
   ));
   assert.equal(unknown.filter(line => line.endsWith('BeanPropertyExtensions.kt:61)]')).length, 1);
-  assert.equal(evaluate(unknown, gradleExceptions(), now).unexpected.length, 1);
+  assert.equal(evaluate(unknown, gradleExceptions(), now).unexpected.length, 4);
 });
 
 test('any frame between the Native bundle wrappers and a recognised reader decides the attribution', () => {
@@ -707,7 +688,7 @@ test('any frame between the Native bundle wrappers and a recognised reader decid
   assert.ok(interposed.includes(
     `[project :viz:desktop] ${projectHistoricalToGradle994(nativeBundleMessage)} [origin kotlin.collections.CollectionsKt.forEach(Collections.kt:10)]`,
   ));
-  assert.equal(evaluate(interposed, gradleExceptions(), now).unexpected.length, 1);
+  assert.equal(evaluate(interposed, gradleExceptions(), now).unexpected.length, 4);
 });
 
 test('the general configuration-cache readers identify the caller, not the bean or map being decoded', () => {
@@ -721,15 +702,17 @@ test('the general configuration-cache readers identify the caller, not the bean 
   assert.deepEqual(collectHistorical(deeper.join('\n')), collectHistorical(codecConsumerLog));
 });
 
-test('every Native bundle enum identity shares one tracked-debt text, rendered once', () => {
+test('Native bundle enum debt is retired and shared tracked-debt text renders once for active multi-entry debt', () => {
   const exceptions = gradleExceptions();
   const enumDebt = exceptions.filter(entry => entry.diagnostic.includes(' Using the enum type KotlinNativeBundleArtifactsTypes '));
-  assert.ok(enumDebt.length > 1);
-  const texts = new Set(enumDebt.map(entry => JSON.stringify([entry.owner, entry.issue, entry.reason, entry.nextAction, entry.acceptance, entry.expires])));
-  assert.equal(texts.size, 1, 'a new enum identity reuses the shared text instead of restating or counting it');
+  assert.equal(enumDebt.length, 0);
+  const wireDebt = exceptions.filter(entry => entry.issue.endsWith('/1599'));
+  assert.equal(wireDebt.length, 5);
+  const texts = new Set(wireDebt.map(entry => JSON.stringify([entry.owner, entry.issue, entry.reason, entry.nextAction, entry.acceptance, entry.expires])));
+  assert.equal(texts.size, 1);
   const summary = renderSummary({ ...check('BUILD SUCCESSFUL in 1s\n', { exceptions }), producer: 'fixture' });
-  assert.equal(summary.split(enumDebt[0].reason).length - 1, 1);
-  assert.ok(summary.includes(`- ${enumDebt.length} exact exceptions: `));
+  assert.equal(summary.split(wireDebt[0].reason).length - 1, 1);
+  assert.ok(summary.includes(`- ${wireDebt.length} exact exceptions: `));
 });
 
 test('Native attribution cannot accept unrelated Gradle deprecations or bypass missing and expired policy', () => {
@@ -749,30 +732,64 @@ test('Native attribution cannot accept unrelated Gradle deprecations or bypass m
   }
 });
 
-test('captured Gradle Wire warnings require five exact exceptions alongside the unchanged plugin debt', () => {
+const wireProblemsDiagnostics = wireDiagnostics.map(line => line.replace(/(\.kt:\d+):\d+ /, '$1 '));
+const wireProblemsLog = [
+  '> Task :indexer:scip:compileKotlin',
+  'Problem found: Kotlin compiler: DUPLICATE_BRANCH_CONDITION_IN_WHEN (id: DUPLICATE_BRANCH_CONDITION_IN_WHEN, in kotlin > compiler:warning)',
+  '  Kotlin compiler warning',
+  "    Duplicate branch condition in 'when'.",
+  `    Location: ${wireRoot}/indexer/scip/build/generated/source/wire/scip/Descriptor.kt:226`,
+  'Problem found: Kotlin compiler: UNNECESSARY_NOT_NULL_ASSERTION (id: UNNECESSARY_NOT_NULL_ASSERTION, in kotlin > compiler:warning)',
+  '  Kotlin compiler warning',
+  "    Unnecessary non-null assertion (!!) on a non-null receiver of type 'MutableList<Int>'.",
+  `    Location: ${wireRoot}/indexer/scip/build/generated/source/wire/scip/Occurrence.kt:349`,
+  'Problem found: Kotlin compiler: UNNECESSARY_NOT_NULL_ASSERTION (id: UNNECESSARY_NOT_NULL_ASSERTION, in kotlin > compiler:warning)',
+  '  Kotlin compiler warning',
+  "    Unnecessary non-null assertion (!!) on a non-null receiver of type 'MutableList<Int>'.",
+  `    Location: ${wireRoot}/indexer/scip/build/generated/source/wire/scip/Occurrence.kt:368`,
+  'Problem found: Kotlin compiler: DUPLICATE_BRANCH_CONDITION_IN_WHEN (id: DUPLICATE_BRANCH_CONDITION_IN_WHEN, in kotlin > compiler:warning)',
+  '  Kotlin compiler warning',
+  "    Duplicate branch condition in 'when'.",
+  `    Location: ${wireRoot}/indexer/scip/build/generated/source/wire/scip/SyntaxKind.kt:194`,
+  'Problem found: Kotlin compiler: DUPLICATE_BRANCH_CONDITION_IN_WHEN (id: DUPLICATE_BRANCH_CONDITION_IN_WHEN, in kotlin > compiler:warning)',
+  '  Kotlin compiler warning',
+  "    Duplicate branch condition in 'when'.",
+  `    Location: ${wireRoot}/indexer/scip/build/generated/source/wire/scip/SyntaxKind.kt:205`,
+  'BUILD FAILED in 3m 38s',
+  '',
+].join('\n');
+const wireProblemsSuccess = wireProblemsLog.replace('BUILD FAILED', 'BUILD SUCCESSFUL');
+
+test('captured Gradle Wire warnings require five exact exceptions alongside the remaining plugin debt', () => {
   const exceptions = gradleExceptions();
   const plugins = exceptions.filter(entry => entry.issue.endsWith('/1603'));
-  const untracked = check(wireSuccess, { rootDir: wireRoot, exceptions: plugins });
+  const untracked = check(wireProblemsSuccess, { rootDir: wireRoot, exceptions: plugins });
   assert.equal(untracked.complete, true);
   assert.equal(untracked.ok, false);
-  assert.deepEqual(untracked.unexpected, wireDiagnostics);
+  assert.deepEqual(untracked.unexpected, wireProblemsDiagnostics);
   assert.equal(untracked.accepted.length, 0);
-  const tracked = check(wireSuccess, { rootDir: wireRoot, exceptions });
+  const tracked = check(wireProblemsSuccess, { rootDir: wireRoot, exceptions });
   assert.equal(tracked.ok, true, tracked.errors.join('\n'));
-  assert.deepEqual(tracked.diagnostics, wireDiagnostics);
-  assert.deepEqual(tracked.accepted.map(entry => entry.diagnostic), wireDiagnostics);
+  assert.deepEqual(tracked.diagnostics, wireProblemsDiagnostics);
+  assert.deepEqual(tracked.accepted.map(entry => entry.diagnostic), wireProblemsDiagnostics);
   assert.deepEqual(tracked.unexpected, []);
-  assert.equal(plugins.length, 42);
-  assert.equal(exceptions.length, 47);
+  // Legacy w: format with column numbers is still parsed cleanly and stays distinct from Problems API entries.
+  assert.deepEqual(collectDiagnostics(wireSuccess, { rootDir: wireRoot }), wireDiagnostics);
+  assert.equal(plugins.length, 12);
+  assert.equal(exceptions.length, 17);
 });
 
-test('Gradle Wire identities normalize only the supplied macOS or Linux worktree prefix', () => {
+test('Gradle Wire identities normalize only the supplied macOS, Linux or Windows worktree prefix', () => {
   const exceptions = gradleExceptions();
-  for (const rootDir of ['/Users/runner/wt/gvy/ci/wire', '/home/runner/work/gvy/gvy']) {
-    const log = wireSuccess.replaceAll(wireRoot, rootDir);
+  for (const [rootDir, logPath] of [
+    ['/Users/runner/wt/gvy/ci/wire', '/Users/runner/wt/gvy/ci/wire'],
+    ['/home/runner/work/gvy/gvy', '/home/runner/work/gvy/gvy'],
+    ['D:\\a\\gvy\\gvy', 'd:\\a\\gvy\\gvy'],
+  ]) {
+    const log = wireProblemsSuccess.replaceAll(wireRoot, logPath);
     const tracked = check(log, { rootDir, exceptions });
     assert.equal(tracked.ok, true, tracked.errors.join('\n'));
-    assert.deepEqual(tracked.diagnostics, wireDiagnostics);
+    assert.deepEqual(tracked.diagnostics, wireProblemsDiagnostics);
     assert.equal(tracked.accepted.length, 5);
     const foreignRoot = check(log, { rootDir: `${rootDir}-other`, exceptions });
     assert.equal(foreignRoot.ok, false);
@@ -780,20 +797,19 @@ test('Gradle Wire identities normalize only the supplied macOS or Linux worktree
   }
 });
 
-test('a different Wire task, file, line, column, message or first-party source remains unexpected', async t => {
+test('a different Wire task, file, line, message or first-party source remains unexpected', async t => {
   const exceptions = gradleExceptions();
   const changes = [
     ['task', ':indexer:scip:compileKotlin', ':indexer:scip:compileTestKotlin', 5],
     ['file', '/Descriptor.kt', '/Another.kt', 1],
-    ['line', 'Descriptor.kt:226:9', 'Descriptor.kt:227:9', 1],
-    ['column', 'Descriptor.kt:226:9', 'Descriptor.kt:226:10', 1],
+    ['line', 'Descriptor.kt:226', 'Descriptor.kt:227', 1],
     ['message', "Duplicate branch condition in 'when'.", "Duplicate branch condition in another 'when'.", 1],
     ['first-party source', 'build/generated/source/wire/scip/Descriptor.kt', 'src/main/kotlin/scip/Descriptor.kt', 1],
   ];
   for (const [name, before, after, count] of changes) {
     await t.test(name, () => {
-      assert.ok(wireSuccess.includes(before));
-      const result = check(wireSuccess.replace(before, after), { rootDir: wireRoot, exceptions });
+      assert.ok(wireProblemsSuccess.includes(before));
+      const result = check(wireProblemsSuccess.replace(before, after), { rootDir: wireRoot, exceptions });
       assert.equal(result.complete, true);
       assert.equal(result.ok, false);
       assert.equal(result.unexpected.length, count);
@@ -804,21 +820,21 @@ test('a different Wire task, file, line, column, message or first-party source r
 
 test('accepted Wire diagnostics cannot hide the captured command failure, capture failure or expired debt', () => {
   const exceptions = gradleExceptions();
-  const failed = check(wireLog, { rootDir: wireRoot, exceptions, commandExitCode: 1 });
+  const failed = check(wireProblemsLog, { rootDir: wireRoot, exceptions, commandExitCode: 1 });
   assert.equal(failed.complete, true);
   assert.equal(failed.ok, false);
   assert.equal(failed.commandExitCode, 1);
   assert.equal(failed.captureExitCode, 0);
-  assert.deepEqual(failed.accepted.map(entry => entry.diagnostic), wireDiagnostics);
+  assert.deepEqual(failed.accepted.map(entry => entry.diagnostic), wireProblemsDiagnostics);
   assert.deepEqual(failed.unexpected, []);
   assert.match(failed.errors.join('\n'), /command failed with exit 1/);
-  const capture = check(wireSuccess, { rootDir: wireRoot, exceptions, captureExitCode: 1 });
+  const capture = check(wireProblemsSuccess, { rootDir: wireRoot, exceptions, captureExitCode: 1 });
   assert.equal(capture.complete, false);
   assert.equal(capture.ok, false);
   assert.equal(capture.captureExitCode, 1);
   assert.equal(capture.accepted.length, 5);
   assert.match(capture.errors.join('\n'), /log capture exit code/);
-  const expired = check(wireSuccess, { rootDir: wireRoot, exceptions: exceptions.map(entry =>
+  const expired = check(wireProblemsSuccess, { rootDir: wireRoot, exceptions: exceptions.map(entry =>
     entry.issue.endsWith('/1599') ? { ...entry, expires: '2026-11-10' } : entry) });
   assert.equal(expired.ok, false);
   assert.match(expired.errors.join('\n'), /Expired exception/);
@@ -852,14 +868,65 @@ test('compiler warnings from the Build Tools API runner bind to their source job
   assert.deepEqual(collectDiagnostics(compilerLog, { rootDir: compilerRoot }), [...firstPartyCompilerDiagnostics, ...historicalWireDiagnostics].sort());
 });
 
-test('generated Wire compiler warnings match their debt again, and first-party compiler warnings fail', () => {
-  const result = check(`${compilerLogWire6}BUILD SUCCESSFUL in 1s\n`, { rootDir: compilerRoot, exceptions: gradleExceptions() });
+test('generated Wire Problems API warnings match their debt and first-party Problems API warnings or errors fail', () => {
+  const firstPartyProblem = [
+    '> Task :gls:compileKotlin',
+    'Problem found: Kotlin compiler: RETURN_VALUE_NOT_USED (id: RETURN_VALUE_NOT_USED, in kotlin > compiler:warning)',
+    '  Kotlin compiler warning',
+    "    Unused return value of 'runCatching'.",
+    `    Location: ${wireRoot}/gls/src/main/kotlin/Foo.kt:42`,
+    'Problem found: Kotlin compiler: UNRESOLVED_REFERENCE (id: UNRESOLVED_REFERENCE, in kotlin > compiler:error)',
+    '  Kotlin compiler error',
+    "    Unresolved reference 'bar'.",
+    `    Location: ${wireRoot}/gls/src/main/kotlin/Foo.kt:43`,
+  ].join('\n');
+  const result = check(`${wireProblemsSuccess.replace('BUILD SUCCESSFUL in 3m 38s\n', '')}${firstPartyProblem}\nBUILD SUCCESSFUL in 1s\n`, {
+    rootDir: wireRoot,
+    exceptions: gradleExceptions(),
+  });
   assert.equal(result.complete, true);
   assert.equal(result.ok, false);
-  assert.deepEqual(result.accepted.map(entry => entry.diagnostic), wireDiagnostics);
-  assert.deepEqual(result.unexpected, firstPartyCompilerDiagnostics);
-  const generatedOnly = compilerLogWire6.split('\n').filter(line => !line.includes('/gls/src/test/')).join('\n');
-  assert.equal(check(`${generatedOnly}BUILD SUCCESSFUL in 1s\n`, { rootDir: compilerRoot, exceptions: gradleExceptions() }).ok, true);
+  assert.deepEqual(result.accepted.map(entry => entry.diagnostic), wireProblemsDiagnostics);
+  assert.deepEqual(result.unexpected, [
+    "[task :gls:compileKotlin] e: gls/src/main/kotlin/Foo.kt:43 Unresolved reference 'bar'.",
+    "[task :gls:compileKotlin] w: gls/src/main/kotlin/Foo.kt:42 Unused return value of 'runCatching'.",
+  ]);
+  // Historical Build Tools API w: fixture with column numbers still parses cleanly; first-party warnings fail.
+  const historical = check(`${compilerLogWire6}BUILD SUCCESSFUL in 1s\n`, { rootDir: compilerRoot, exceptions: gradleExceptions() });
+  assert.equal(historical.ok, false);
+  assert.ok(firstPartyCompilerDiagnostics.every(line => historical.unexpected.includes(line)));
+});
+
+test('Problems API parser captures compiler-warning, compiler-error, hyphenated IDs, omitted id, and blank-line details', () => {
+  const log = [
+    '> Task :gls:compileKotlin',
+    'Problem found: Kotlin compiler warning (id: compiler-warning, in kotlin > compiler:warning)',
+    '  Kotlin compiler warning',
+    '    Unindexed compiler warning without diagnostic ID.',
+    'Problem found: Kotlin compiler error (id: compiler-error, in kotlin > compiler:error)',
+    '  Kotlin compiler error',
+    '    Unindexed compiler error without diagnostic ID.',
+    'Problem found: Compose plugin warning (id: compose-plugin-warning, in kotlin > compiler:warning)',
+    '  Kotlin compiler warning',
+    '    First paragraph of diagnostic.',
+    '',
+    '    Second paragraph after unindented blank line.',
+    `    Location: ${wireRoot}/gls/src/main/kotlin/MultiParagraph.kt:19`,
+    'Problem found: CUSTOM_DIAG (in kotlin > compiler:warning)',
+    '  Kotlin compiler warning',
+    '    Display name equals ID so id field is omitted.',
+    'BUILD SUCCESSFUL in 1s',
+    '',
+  ].join('\n');
+  const result = check(log, { rootDir: wireRoot, exceptions: gradleExceptions() });
+  assert.equal(result.complete, true);
+  assert.equal(result.ok, false);
+  assert.deepEqual(result.unexpected, [
+    '[task :gls:compileKotlin] e: [compiler-error] Unindexed compiler error without diagnostic ID.',
+    '[task :gls:compileKotlin] w: [CUSTOM_DIAG] Display name equals ID so id field is omitted.',
+    '[task :gls:compileKotlin] w: [compiler-warning] Unindexed compiler warning without diagnostic ID.',
+    '[task :gls:compileKotlin] w: gls/src/main/kotlin/MultiParagraph.kt:19 First paragraph of diagnostic. Second paragraph after unindented blank line.',
+  ]);
 });
 
 test('compiler warning identities do not depend on the checkout path, host or compiler runner', () => {

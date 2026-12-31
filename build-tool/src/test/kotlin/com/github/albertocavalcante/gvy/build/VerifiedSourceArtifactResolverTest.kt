@@ -692,7 +692,7 @@ class VerifiedSourceArtifactResolverTest {
             assertFalse(failingProbe.isWorkerAlive)
         } finally {
             if (failingProbe.isWorkerAlive) {
-                runCatching { failingProbe.close() }
+                runCatching { failingProbe.close() }.let {}
             }
         }
     }

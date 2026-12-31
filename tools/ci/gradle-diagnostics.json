@@ -72,123 +72,6 @@
     "expires": "2027-01-05"
   },
   {
-    "diagnostic": "[emitter kotlin-gradle-plugin] The Configuration.setVisible(boolean) method has been deprecated. This is scheduled to be removed in Gradle 11. Consult the upgrading guide for further information: https://docs.gradle.org/<gradle-version>/userguide/upgrading_version_9.html#deprecate-visible-property [origin org.jetbrains.kotlin.gradle.plugin.abi.UtilsKt.prepareAbiClasspath(Utils.kt:66)]",
-    "owner": "gvy build and CI maintainers",
-    "issue": "https://github.com/albertocavalcante/gvy/issues/1603",
-    "reason": "Kotlin Gradle Plugin 2.3.0 sets obsolete configuration visibility at these traced call sites on Gradle 9.8.2; Gradle 11 removes the API. Inspected 2.3.20 source removes the compilation-factory and Native setup calls, but gvy has not integrated it; this is not a claim that later Kotlin releases are affected.",
-    "nextAction": "Kotlin/build maintainers must test released 2.3.20 across gvy JVM, KMP, Compose, generation, lint and publication paths, plus Native unit/process tests and actual-JAR CLI/LSP parity, before adopting it. The standalone JetBrains build pins its own kotlin(\"jvm\") 2.3.0 in editors/jetbrains/build.gradle.kts and emits the JVM ones among these call sites too: validate it against both supported IDE lines and the standalone plugin, or move its remaining identities to gradle-jetbrains-diagnostics.json.",
-    "acceptance": "The adopted plugin passes those checks without these exact visibility warnings in every producer that emits them, including the JetBrains build for its JVM call sites; remove each exception verified obsolete.",
-    "expires": "2027-01-05"
-  },
-  {
-    "diagnostic": "[emitter kotlin-gradle-plugin] The Configuration.setVisible(boolean) method has been deprecated. This is scheduled to be removed in Gradle 11. Consult the upgrading guide for further information: https://docs.gradle.org/<gradle-version>/userguide/upgrading_version_9.html#deprecate-visible-property [origin org.jetbrains.kotlin.gradle.plugin.DefaultKotlinBasePlugin.apply(KotlinPluginWrapper.kt:94)]",
-    "owner": "gvy build and CI maintainers",
-    "issue": "https://github.com/albertocavalcante/gvy/issues/1603",
-    "reason": "Kotlin Gradle Plugin 2.3.0 sets obsolete configuration visibility at these traced call sites on Gradle 9.8.2; Gradle 11 removes the API. Inspected 2.3.20 source removes the compilation-factory and Native setup calls, but gvy has not integrated it; this is not a claim that later Kotlin releases are affected.",
-    "nextAction": "Kotlin/build maintainers must test released 2.3.20 across gvy JVM, KMP, Compose, generation, lint and publication paths, plus Native unit/process tests and actual-JAR CLI/LSP parity, before adopting it. The standalone JetBrains build pins its own kotlin(\"jvm\") 2.3.0 in editors/jetbrains/build.gradle.kts and emits the JVM ones among these call sites too: validate it against both supported IDE lines and the standalone plugin, or move its remaining identities to gradle-jetbrains-diagnostics.json.",
-    "acceptance": "The adopted plugin passes those checks without these exact visibility warnings in every producer that emits them, including the JetBrains build for its JVM call sites; remove each exception verified obsolete.",
-    "expires": "2027-01-05"
-  },
-  {
-    "diagnostic": "[emitter kotlin-gradle-plugin] The Configuration.setVisible(boolean) method has been deprecated. This is scheduled to be removed in Gradle 11. Consult the upgrading guide for further information: https://docs.gradle.org/<gradle-version>/userguide/upgrading_version_9.html#deprecate-visible-property [origin org.jetbrains.kotlin.gradle.plugin.KotlinBasePluginWrapper.apply(KotlinPluginWrapper.kt:251)]",
-    "owner": "gvy build and CI maintainers",
-    "issue": "https://github.com/albertocavalcante/gvy/issues/1603",
-    "reason": "Kotlin Gradle Plugin 2.3.0 sets obsolete configuration visibility at these traced call sites on Gradle 9.8.2; Gradle 11 removes the API. Inspected 2.3.20 source removes the compilation-factory and Native setup calls, but gvy has not integrated it; this is not a claim that later Kotlin releases are affected.",
-    "nextAction": "Kotlin/build maintainers must test released 2.3.20 across gvy JVM, KMP, Compose, generation, lint and publication paths, plus Native unit/process tests and actual-JAR CLI/LSP parity, before adopting it. The standalone JetBrains build pins its own kotlin(\"jvm\") 2.3.0 in editors/jetbrains/build.gradle.kts and emits the JVM ones among these call sites too: validate it against both supported IDE lines and the standalone plugin, or move its remaining identities to gradle-jetbrains-diagnostics.json.",
-    "acceptance": "The adopted plugin passes those checks without these exact visibility warnings in every producer that emits them, including the JetBrains build for its JVM call sites; remove each exception verified obsolete.",
-    "expires": "2027-01-05"
-  },
-  {
-    "diagnostic": "[emitter kotlin-gradle-plugin] The Configuration.setVisible(boolean) method has been deprecated. This is scheduled to be removed in Gradle 11. Consult the upgrading guide for further information: https://docs.gradle.org/<gradle-version>/userguide/upgrading_version_9.html#deprecate-visible-property [origin org.jetbrains.kotlin.gradle.plugin.mpp.compilationImpl.factory.KotlinCompilationDependencyConfigurationsFactoriesKt.KotlinCompilationDependencyConfigurationsContainer(KotlinCompilationDependencyConfigurationsFactories.kt:130)]",
-    "owner": "gvy build and CI maintainers",
-    "issue": "https://github.com/albertocavalcante/gvy/issues/1603",
-    "reason": "Kotlin Gradle Plugin 2.3.0 sets obsolete configuration visibility at these traced call sites on Gradle 9.8.2; Gradle 11 removes the API. Inspected 2.3.20 source removes the compilation-factory and Native setup calls, but gvy has not integrated it; this is not a claim that later Kotlin releases are affected.",
-    "nextAction": "Kotlin/build maintainers must test released 2.3.20 across gvy JVM, KMP, Compose, generation, lint and publication paths, plus Native unit/process tests and actual-JAR CLI/LSP parity, before adopting it. The standalone JetBrains build pins its own kotlin(\"jvm\") 2.3.0 in editors/jetbrains/build.gradle.kts and emits the JVM ones among these call sites too: validate it against both supported IDE lines and the standalone plugin, or move its remaining identities to gradle-jetbrains-diagnostics.json.",
-    "acceptance": "The adopted plugin passes those checks without these exact visibility warnings in every producer that emits them, including the JetBrains build for its JVM call sites; remove each exception verified obsolete.",
-    "expires": "2027-01-05"
-  },
-  {
-    "diagnostic": "[emitter kotlin-gradle-plugin] The Configuration.setVisible(boolean) method has been deprecated. This is scheduled to be removed in Gradle 11. Consult the upgrading guide for further information: https://docs.gradle.org/<gradle-version>/userguide/upgrading_version_9.html#deprecate-visible-property [origin org.jetbrains.kotlin.gradle.plugin.mpp.compilationImpl.factory.KotlinCompilationDependencyConfigurationsFactoriesKt.KotlinCompilationDependencyConfigurationsContainer(KotlinCompilationDependencyConfigurationsFactories.kt:138)]",
-    "owner": "gvy build and CI maintainers",
-    "issue": "https://github.com/albertocavalcante/gvy/issues/1603",
-    "reason": "Kotlin Gradle Plugin 2.3.0 sets obsolete configuration visibility at these traced call sites on Gradle 9.8.2; Gradle 11 removes the API. Inspected 2.3.20 source removes the compilation-factory and Native setup calls, but gvy has not integrated it; this is not a claim that later Kotlin releases are affected.",
-    "nextAction": "Kotlin/build maintainers must test released 2.3.20 across gvy JVM, KMP, Compose, generation, lint and publication paths, plus Native unit/process tests and actual-JAR CLI/LSP parity, before adopting it. The standalone JetBrains build pins its own kotlin(\"jvm\") 2.3.0 in editors/jetbrains/build.gradle.kts and emits the JVM ones among these call sites too: validate it against both supported IDE lines and the standalone plugin, or move its remaining identities to gradle-jetbrains-diagnostics.json.",
-    "acceptance": "The adopted plugin passes those checks without these exact visibility warnings in every producer that emits them, including the JetBrains build for its JVM call sites; remove each exception verified obsolete.",
-    "expires": "2027-01-05"
-  },
-  {
-    "diagnostic": "[emitter kotlin-gradle-plugin] The Configuration.setVisible(boolean) method has been deprecated. This is scheduled to be removed in Gradle 11. Consult the upgrading guide for further information: https://docs.gradle.org/<gradle-version>/userguide/upgrading_version_9.html#deprecate-visible-property [origin org.jetbrains.kotlin.gradle.plugin.mpp.compilationImpl.factory.KotlinCompilationDependencyConfigurationsFactoriesKt.KotlinCompilationDependencyConfigurationsContainer(KotlinCompilationDependencyConfigurationsFactories.kt:146)]",
-    "owner": "gvy build and CI maintainers",
-    "issue": "https://github.com/albertocavalcante/gvy/issues/1603",
-    "reason": "Kotlin Gradle Plugin 2.3.0 sets obsolete configuration visibility at these traced call sites on Gradle 9.8.2; Gradle 11 removes the API. Inspected 2.3.20 source removes the compilation-factory and Native setup calls, but gvy has not integrated it; this is not a claim that later Kotlin releases are affected.",
-    "nextAction": "Kotlin/build maintainers must test released 2.3.20 across gvy JVM, KMP, Compose, generation, lint and publication paths, plus Native unit/process tests and actual-JAR CLI/LSP parity, before adopting it. The standalone JetBrains build pins its own kotlin(\"jvm\") 2.3.0 in editors/jetbrains/build.gradle.kts and emits the JVM ones among these call sites too: validate it against both supported IDE lines and the standalone plugin, or move its remaining identities to gradle-jetbrains-diagnostics.json.",
-    "acceptance": "The adopted plugin passes those checks without these exact visibility warnings in every producer that emits them, including the JetBrains build for its JVM call sites; remove each exception verified obsolete.",
-    "expires": "2027-01-05"
-  },
-  {
-    "diagnostic": "[emitter kotlin-gradle-plugin] The Configuration.setVisible(boolean) method has been deprecated. This is scheduled to be removed in Gradle 11. Consult the upgrading guide for further information: https://docs.gradle.org/<gradle-version>/userguide/upgrading_version_9.html#deprecate-visible-property [origin org.jetbrains.kotlin.gradle.plugin.mpp.compilationImpl.factory.KotlinCompilationDependencyConfigurationsFactoriesKt.KotlinCompilationDependencyConfigurationsContainer(KotlinCompilationDependencyConfigurationsFactories.kt:151)]",
-    "owner": "gvy build and CI maintainers",
-    "issue": "https://github.com/albertocavalcante/gvy/issues/1603",
-    "reason": "Kotlin Gradle Plugin 2.3.0 sets obsolete configuration visibility at these traced call sites on Gradle 9.8.2; Gradle 11 removes the API. Inspected 2.3.20 source removes the compilation-factory and Native setup calls, but gvy has not integrated it; this is not a claim that later Kotlin releases are affected.",
-    "nextAction": "Kotlin/build maintainers must test released 2.3.20 across gvy JVM, KMP, Compose, generation, lint and publication paths, plus Native unit/process tests and actual-JAR CLI/LSP parity, before adopting it. The standalone JetBrains build pins its own kotlin(\"jvm\") 2.3.0 in editors/jetbrains/build.gradle.kts and emits the JVM ones among these call sites too: validate it against both supported IDE lines and the standalone plugin, or move its remaining identities to gradle-jetbrains-diagnostics.json.",
-    "acceptance": "The adopted plugin passes those checks without these exact visibility warnings in every producer that emits them, including the JetBrains build for its JVM call sites; remove each exception verified obsolete.",
-    "expires": "2027-01-05"
-  },
-  {
-    "diagnostic": "[emitter kotlin-gradle-plugin] The Configuration.setVisible(boolean) method has been deprecated. This is scheduled to be removed in Gradle 11. Consult the upgrading guide for further information: https://docs.gradle.org/<gradle-version>/userguide/upgrading_version_9.html#deprecate-visible-property [origin org.jetbrains.kotlin.gradle.plugin.mpp.compilationImpl.factory.KotlinCompilationDependencyConfigurationsFactoriesKt.KotlinCompilationDependencyConfigurationsContainer(KotlinCompilationDependencyConfigurationsFactories.kt:159)]",
-    "owner": "gvy build and CI maintainers",
-    "issue": "https://github.com/albertocavalcante/gvy/issues/1603",
-    "reason": "Kotlin Gradle Plugin 2.3.0 sets obsolete configuration visibility at these traced call sites on Gradle 9.8.2; Gradle 11 removes the API. Inspected 2.3.20 source removes the compilation-factory and Native setup calls, but gvy has not integrated it; this is not a claim that later Kotlin releases are affected.",
-    "nextAction": "Kotlin/build maintainers must test released 2.3.20 across gvy JVM, KMP, Compose, generation, lint and publication paths, plus Native unit/process tests and actual-JAR CLI/LSP parity, before adopting it. The standalone JetBrains build pins its own kotlin(\"jvm\") 2.3.0 in editors/jetbrains/build.gradle.kts and emits the JVM ones among these call sites too: validate it against both supported IDE lines and the standalone plugin, or move its remaining identities to gradle-jetbrains-diagnostics.json.",
-    "acceptance": "The adopted plugin passes those checks without these exact visibility warnings in every producer that emits them, including the JetBrains build for its JVM call sites; remove each exception verified obsolete.",
-    "expires": "2027-01-05"
-  },
-  {
-    "diagnostic": "[emitter kotlin-gradle-plugin] The Configuration.setVisible(boolean) method has been deprecated. This is scheduled to be removed in Gradle 11. Consult the upgrading guide for further information: https://docs.gradle.org/<gradle-version>/userguide/upgrading_version_9.html#deprecate-visible-property [origin org.jetbrains.kotlin.gradle.plugin.mpp.compilationImpl.factory.KotlinCompilationDependencyConfigurationsFactoriesKt.KotlinCompilationDependencyConfigurationsContainer(KotlinCompilationDependencyConfigurationsFactories.kt:172)]",
-    "owner": "gvy build and CI maintainers",
-    "issue": "https://github.com/albertocavalcante/gvy/issues/1603",
-    "reason": "Kotlin Gradle Plugin 2.3.0 sets obsolete configuration visibility at these traced call sites on Gradle 9.8.2; Gradle 11 removes the API. Inspected 2.3.20 source removes the compilation-factory and Native setup calls, but gvy has not integrated it; this is not a claim that later Kotlin releases are affected.",
-    "nextAction": "Kotlin/build maintainers must test released 2.3.20 across gvy JVM, KMP, Compose, generation, lint and publication paths, plus Native unit/process tests and actual-JAR CLI/LSP parity, before adopting it. The standalone JetBrains build pins its own kotlin(\"jvm\") 2.3.0 in editors/jetbrains/build.gradle.kts and emits the JVM ones among these call sites too: validate it against both supported IDE lines and the standalone plugin, or move its remaining identities to gradle-jetbrains-diagnostics.json.",
-    "acceptance": "The adopted plugin passes those checks without these exact visibility warnings in every producer that emits them, including the JetBrains build for its JVM call sites; remove each exception verified obsolete.",
-    "expires": "2027-01-05"
-  },
-  {
-    "diagnostic": "[emitter kotlin-gradle-plugin] The Configuration.setVisible(boolean) method has been deprecated. This is scheduled to be removed in Gradle 11. Consult the upgrading guide for further information: https://docs.gradle.org/<gradle-version>/userguide/upgrading_version_9.html#deprecate-visible-property [origin org.jetbrains.kotlin.gradle.plugin.mpp.compilationImpl.factory.KotlinCompilationDependencyConfigurationsFactoriesKt.KotlinCompilationDependencyConfigurationsContainer(KotlinCompilationDependencyConfigurationsFactories.kt:201)]",
-    "owner": "gvy build and CI maintainers",
-    "issue": "https://github.com/albertocavalcante/gvy/issues/1603",
-    "reason": "Kotlin Gradle Plugin 2.3.0 sets obsolete configuration visibility at these traced call sites on Gradle 9.8.2; Gradle 11 removes the API. Inspected 2.3.20 source removes the compilation-factory and Native setup calls, but gvy has not integrated it; this is not a claim that later Kotlin releases are affected.",
-    "nextAction": "Kotlin/build maintainers must test released 2.3.20 across gvy JVM, KMP, Compose, generation, lint and publication paths, plus Native unit/process tests and actual-JAR CLI/LSP parity, before adopting it. The standalone JetBrains build pins its own kotlin(\"jvm\") 2.3.0 in editors/jetbrains/build.gradle.kts and emits the JVM ones among these call sites too: validate it against both supported IDE lines and the standalone plugin, or move its remaining identities to gradle-jetbrains-diagnostics.json.",
-    "acceptance": "The adopted plugin passes those checks without these exact visibility warnings in every producer that emits them, including the JetBrains build for its JVM call sites; remove each exception verified obsolete.",
-    "expires": "2027-01-05"
-  },
-  {
-    "diagnostic": "[emitter kotlin-gradle-plugin] The Configuration.setVisible(boolean) method has been deprecated. This is scheduled to be removed in Gradle 11. Consult the upgrading guide for further information: https://docs.gradle.org/<gradle-version>/userguide/upgrading_version_9.html#deprecate-visible-property [origin org.jetbrains.kotlin.gradle.plugin.mpp.KotlinTargetSoftwareComponentImplKt$KotlinTargetSoftwareComponent$1$1$configuration$1.invoke(KotlinTargetSoftwareComponentImpl.kt:37)]",
-    "owner": "gvy build and CI maintainers",
-    "issue": "https://github.com/albertocavalcante/gvy/issues/1603",
-    "reason": "Kotlin Gradle Plugin 2.3.0 sets obsolete configuration visibility at these traced call sites on Gradle 9.8.2; Gradle 11 removes the API. Inspected 2.3.20 source removes the compilation-factory and Native setup calls, but gvy has not integrated it; this is not a claim that later Kotlin releases are affected.",
-    "nextAction": "Kotlin/build maintainers must test released 2.3.20 across gvy JVM, KMP, Compose, generation, lint and publication paths, plus Native unit/process tests and actual-JAR CLI/LSP parity, before adopting it. The standalone JetBrains build pins its own kotlin(\"jvm\") 2.3.0 in editors/jetbrains/build.gradle.kts and emits the JVM ones among these call sites too: validate it against both supported IDE lines and the standalone plugin, or move its remaining identities to gradle-jetbrains-diagnostics.json.",
-    "acceptance": "The adopted plugin passes those checks without these exact visibility warnings in every producer that emits them, including the JetBrains build for its JVM call sites; remove each exception verified obsolete.",
-    "expires": "2027-01-05"
-  },
-  {
-    "diagnostic": "[emitter kotlin-gradle-plugin] The Configuration.setVisible(boolean) method has been deprecated. This is scheduled to be removed in Gradle 11. Consult the upgrading guide for further information: https://docs.gradle.org/<gradle-version>/userguide/upgrading_version_9.html#deprecate-visible-property [origin org.jetbrains.kotlin.gradle.scripting.internal.ScriptingGradleSubplugin$Companion$configureForSourceSet$discoveryConfiguration$1.invoke(ScriptingGradleSubplugin.kt:51)]",
-    "owner": "gvy build and CI maintainers",
-    "issue": "https://github.com/albertocavalcante/gvy/issues/1603",
-    "reason": "Kotlin Gradle Plugin 2.3.0 sets obsolete configuration visibility at these traced call sites on Gradle 9.8.2; Gradle 11 removes the API. Inspected 2.3.20 source removes the compilation-factory and Native setup calls, but gvy has not integrated it; this is not a claim that later Kotlin releases are affected.",
-    "nextAction": "Kotlin/build maintainers must test released 2.3.20 across gvy JVM, KMP, Compose, generation, lint and publication paths, plus Native unit/process tests and actual-JAR CLI/LSP parity, before adopting it. The standalone JetBrains build pins its own kotlin(\"jvm\") 2.3.0 in editors/jetbrains/build.gradle.kts and emits the JVM ones among these call sites too: validate it against both supported IDE lines and the standalone plugin, or move its remaining identities to gradle-jetbrains-diagnostics.json.",
-    "acceptance": "The adopted plugin passes those checks without these exact visibility warnings in every producer that emits them, including the JetBrains build for its JVM call sites; remove each exception verified obsolete.",
-    "expires": "2027-01-05"
-  },
-  {
-    "diagnostic": "[emitter kotlin-gradle-plugin] The Configuration.setVisible(boolean) method has been deprecated. This is scheduled to be removed in Gradle 11. Consult the upgrading guide for further information: https://docs.gradle.org/<gradle-version>/userguide/upgrading_version_9.html#deprecate-visible-property [origin org.jetbrains.kotlin.gradle.targets.CreateTargetConfigurationsSideEffectKt$CreateTargetConfigurationsSideEffect$1.invoke(CreateTargetConfigurationsSideEffect.kt:64)]",
-    "owner": "gvy build and CI maintainers",
-    "issue": "https://github.com/albertocavalcante/gvy/issues/1603",
-    "reason": "Kotlin Gradle Plugin 2.3.0 sets obsolete configuration visibility at these traced call sites on Gradle 9.8.2; Gradle 11 removes the API. Inspected 2.3.20 source removes the compilation-factory and Native setup calls, but gvy has not integrated it; this is not a claim that later Kotlin releases are affected.",
-    "nextAction": "Kotlin/build maintainers must test released 2.3.20 across gvy JVM, KMP, Compose, generation, lint and publication paths, plus Native unit/process tests and actual-JAR CLI/LSP parity, before adopting it. The standalone JetBrains build pins its own kotlin(\"jvm\") 2.3.0 in editors/jetbrains/build.gradle.kts and emits the JVM ones among these call sites too: validate it against both supported IDE lines and the standalone plugin, or move its remaining identities to gradle-jetbrains-diagnostics.json.",
-    "acceptance": "The adopted plugin passes those checks without these exact visibility warnings in every producer that emits them, including the JetBrains build for its JVM call sites; remove each exception verified obsolete.",
-    "expires": "2027-01-05"
-  },
-  {
     "diagnostic": "[emitter kover lazy configuration] The Configuration.setVisible(boolean) method has been deprecated. This is scheduled to be removed in Gradle 11. Consult the upgrading guide for further information: https://docs.gradle.org/<gradle-version>/userguide/upgrading_version_9.html#deprecate-visible-property [origin kotlinx.kover.gradle.plugin.appliers.artifacts.AbstractVariantArtifacts$2.execute(AbstractVariantArtifacts.kt:52)]",
     "owner": "gvy build and CI maintainers",
     "issue": "https://github.com/albertocavalcante/gvy/issues/1603",
@@ -225,201 +108,48 @@
     "expires": "2027-01-05"
   },
   {
-    "diagnostic": "[task :indexer:scip:compileKotlin] w: indexer/scip/build/generated/source/wire/scip/Descriptor.kt:226:9 Duplicate branch condition in 'when'.",
+    "diagnostic": "[task :indexer:scip:compileKotlin] w: indexer/scip/build/generated/source/wire/scip/Descriptor.kt:226 Duplicate branch condition in 'when'.",
     "owner": "gvy protobuf/build maintainers",
     "issue": "https://github.com/albertocavalcante/gvy/issues/1599",
-    "reason": "Catalog-pinned Wire 6.4.5 emits redundant alias branches and non-null assertions in generated SCIP Kotlin, blocking the Gradle diagnostic gate. Editing generated sources would be overwritten. Bazel pins the same Wire 6.4.5 generator and runtime; a fixed replacement has not been validated across both builds.",
+    "reason": "Catalog-pinned Wire 6.4.5 emits redundant alias branches and non-null assertions in generated SCIP Kotlin, blocking the Gradle diagnostic gate. Editing generated sources would be overwritten. Bazel pins the same Wire 6.4.5 generator and runtime; a fixed replacement has not been validated across both builds (reported via KGP 2.5.0 Gradle Problems API without column numbers).",
     "nextAction": "Validate a fixed Wire generator/runtime combination across Gradle and Bazel with fresh regeneration and SCIP alias/serialization compatibility tests before adoption.",
     "acceptance": "Freshly generated SCIP sources compile warning-free and wire compatibility tests pass in both Gradle and Bazel; remove these exact exceptions.",
     "expires": "2027-01-05"
   },
   {
-    "diagnostic": "[task :indexer:scip:compileKotlin] w: indexer/scip/build/generated/source/wire/scip/Occurrence.kt:349:57 Unnecessary non-null assertion (!!) on a non-null receiver of type 'MutableList<Int>'.",
+    "diagnostic": "[task :indexer:scip:compileKotlin] w: indexer/scip/build/generated/source/wire/scip/Occurrence.kt:349 Unnecessary non-null assertion (!!) on a non-null receiver of type 'MutableList<Int>'.",
     "owner": "gvy protobuf/build maintainers",
     "issue": "https://github.com/albertocavalcante/gvy/issues/1599",
-    "reason": "Catalog-pinned Wire 6.4.5 emits redundant alias branches and non-null assertions in generated SCIP Kotlin, blocking the Gradle diagnostic gate. Editing generated sources would be overwritten. Bazel pins the same Wire 6.4.5 generator and runtime; a fixed replacement has not been validated across both builds.",
+    "reason": "Catalog-pinned Wire 6.4.5 emits redundant alias branches and non-null assertions in generated SCIP Kotlin, blocking the Gradle diagnostic gate. Editing generated sources would be overwritten. Bazel pins the same Wire 6.4.5 generator and runtime; a fixed replacement has not been validated across both builds (reported via KGP 2.5.0 Gradle Problems API without column numbers).",
     "nextAction": "Validate a fixed Wire generator/runtime combination across Gradle and Bazel with fresh regeneration and SCIP alias/serialization compatibility tests before adoption.",
     "acceptance": "Freshly generated SCIP sources compile warning-free and wire compatibility tests pass in both Gradle and Bazel; remove these exact exceptions.",
     "expires": "2027-01-05"
   },
   {
-    "diagnostic": "[task :indexer:scip:compileKotlin] w: indexer/scip/build/generated/source/wire/scip/Occurrence.kt:368:67 Unnecessary non-null assertion (!!) on a non-null receiver of type 'MutableList<Int>'.",
+    "diagnostic": "[task :indexer:scip:compileKotlin] w: indexer/scip/build/generated/source/wire/scip/Occurrence.kt:368 Unnecessary non-null assertion (!!) on a non-null receiver of type 'MutableList<Int>'.",
     "owner": "gvy protobuf/build maintainers",
     "issue": "https://github.com/albertocavalcante/gvy/issues/1599",
-    "reason": "Catalog-pinned Wire 6.4.5 emits redundant alias branches and non-null assertions in generated SCIP Kotlin, blocking the Gradle diagnostic gate. Editing generated sources would be overwritten. Bazel pins the same Wire 6.4.5 generator and runtime; a fixed replacement has not been validated across both builds.",
+    "reason": "Catalog-pinned Wire 6.4.5 emits redundant alias branches and non-null assertions in generated SCIP Kotlin, blocking the Gradle diagnostic gate. Editing generated sources would be overwritten. Bazel pins the same Wire 6.4.5 generator and runtime; a fixed replacement has not been validated across both builds (reported via KGP 2.5.0 Gradle Problems API without column numbers).",
     "nextAction": "Validate a fixed Wire generator/runtime combination across Gradle and Bazel with fresh regeneration and SCIP alias/serialization compatibility tests before adoption.",
     "acceptance": "Freshly generated SCIP sources compile warning-free and wire compatibility tests pass in both Gradle and Bazel; remove these exact exceptions.",
     "expires": "2027-01-05"
   },
   {
-    "diagnostic": "[task :indexer:scip:compileKotlin] w: indexer/scip/build/generated/source/wire/scip/SyntaxKind.kt:194:7 Duplicate branch condition in 'when'.",
+    "diagnostic": "[task :indexer:scip:compileKotlin] w: indexer/scip/build/generated/source/wire/scip/SyntaxKind.kt:194 Duplicate branch condition in 'when'.",
     "owner": "gvy protobuf/build maintainers",
     "issue": "https://github.com/albertocavalcante/gvy/issues/1599",
-    "reason": "Catalog-pinned Wire 6.4.5 emits redundant alias branches and non-null assertions in generated SCIP Kotlin, blocking the Gradle diagnostic gate. Editing generated sources would be overwritten. Bazel pins the same Wire 6.4.5 generator and runtime; a fixed replacement has not been validated across both builds.",
+    "reason": "Catalog-pinned Wire 6.4.5 emits redundant alias branches and non-null assertions in generated SCIP Kotlin, blocking the Gradle diagnostic gate. Editing generated sources would be overwritten. Bazel pins the same Wire 6.4.5 generator and runtime; a fixed replacement has not been validated across both builds (reported via KGP 2.5.0 Gradle Problems API without column numbers).",
     "nextAction": "Validate a fixed Wire generator/runtime combination across Gradle and Bazel with fresh regeneration and SCIP alias/serialization compatibility tests before adoption.",
     "acceptance": "Freshly generated SCIP sources compile warning-free and wire compatibility tests pass in both Gradle and Bazel; remove these exact exceptions.",
     "expires": "2027-01-05"
   },
   {
-    "diagnostic": "[task :indexer:scip:compileKotlin] w: indexer/scip/build/generated/source/wire/scip/SyntaxKind.kt:205:7 Duplicate branch condition in 'when'.",
+    "diagnostic": "[task :indexer:scip:compileKotlin] w: indexer/scip/build/generated/source/wire/scip/SyntaxKind.kt:205 Duplicate branch condition in 'when'.",
     "owner": "gvy protobuf/build maintainers",
     "issue": "https://github.com/albertocavalcante/gvy/issues/1599",
-    "reason": "Catalog-pinned Wire 6.4.5 emits redundant alias branches and non-null assertions in generated SCIP Kotlin, blocking the Gradle diagnostic gate. Editing generated sources would be overwritten. Bazel pins the same Wire 6.4.5 generator and runtime; a fixed replacement has not been validated across both builds.",
+    "reason": "Catalog-pinned Wire 6.4.5 emits redundant alias branches and non-null assertions in generated SCIP Kotlin, blocking the Gradle diagnostic gate. Editing generated sources would be overwritten. Bazel pins the same Wire 6.4.5 generator and runtime; a fixed replacement has not been validated across both builds (reported via KGP 2.5.0 Gradle Problems API without column numbers).",
     "nextAction": "Validate a fixed Wire generator/runtime combination across Gradle and Bazel with fresh regeneration and SCIP alias/serialization compatibility tests before adoption.",
     "acceptance": "Freshly generated SCIP sources compile warning-free and wire compatibility tests pass in both Gradle and Bazel; remove these exact exceptions.",
-    "expires": "2027-01-05"
-  },
-  {
-    "diagnostic": "[emitter gradle configuration-cache] Using the enum type KotlinNativeBundleArtifactsTypes as an attribute value type has been deprecated. This will fail with an error in Gradle 10. This enum does not implement Named. All Enums used as Attribute values should implement Named. This enum type is used by Kotlin Gradle Plugin 2.0.0 through 2.4.x. Upgrade to KGP 2.5.0 or later, in which the plugin no longer uses a plain enum for this attribute. Consult the upgrading guide for further information: https://docs.gradle.org/<gradle-version>/userguide/upgrading_version_9.html#kgp_native_bundle_attribute_enum [origin org.gradle.internal.serialize.codecs.dm.transform.CalculateArtifactsCodec.decode(CalculateArtifactsCodec.kt:75)]",
-    "owner": "gvy build and CI maintainers",
-    "issue": "https://github.com/albertocavalcante/gvy/issues/1603",
-    "reason": "Kotlin Gradle Plugin 2.3.0 declares its Native bundle attribute as a plain enum, which Gradle 10 rejects. Its initializer and each configuration-cache reader that decodes the attribute log separately. Inspected released 2.3.20 and 2.4.21 sources keep the enum.",
-    "nextAction": "Kotlin/build maintainers must verify a fix for this enum with JVM/KMP consumers, Native configuration cache, Native unit/process tests and actual-JAR CLI/LSP parity before adoption.",
-    "acceptance": "The adopted plugin uses a supported attribute type and those checks pass with none of these diagnostics; remove every exception for this enum.",
-    "expires": "2027-01-05"
-  },
-  {
-    "diagnostic": "[emitter gradle configuration-cache] Using the enum type KotlinNativeBundleArtifactsTypes as an attribute value type has been deprecated. This will fail with an error in Gradle 10. This enum does not implement Named. All Enums used as Attribute values should implement Named. This enum type is used by Kotlin Gradle Plugin 2.0.0 through 2.4.x. Upgrade to KGP 2.5.0 or later, in which the plugin no longer uses a plain enum for this attribute. Consult the upgrading guide for further information: https://docs.gradle.org/<gradle-version>/userguide/upgrading_version_9.html#kgp_native_bundle_attribute_enum [origin org.gradle.internal.serialize.codecs.dm.transform.DefaultTransformCodec.decode(DefaultTransformCodec.kt:65)]",
-    "owner": "gvy build and CI maintainers",
-    "issue": "https://github.com/albertocavalcante/gvy/issues/1603",
-    "reason": "Kotlin Gradle Plugin 2.3.0 declares its Native bundle attribute as a plain enum, which Gradle 10 rejects. Its initializer and each configuration-cache reader that decodes the attribute log separately. Inspected released 2.3.20 and 2.4.21 sources keep the enum.",
-    "nextAction": "Kotlin/build maintainers must verify a fix for this enum with JVM/KMP consumers, Native configuration cache, Native unit/process tests and actual-JAR CLI/LSP parity before adoption.",
-    "acceptance": "The adopted plugin uses a supported attribute type and those checks pass with none of these diagnostics; remove every exception for this enum.",
-    "expires": "2027-01-05"
-  },
-  {
-    "diagnostic": "[emitter gradle configuration-cache] Using the enum type KotlinNativeBundleArtifactsTypes as an attribute value type has been deprecated. This will fail with an error in Gradle 10. This enum does not implement Named. All Enums used as Attribute values should implement Named. This enum type is used by Kotlin Gradle Plugin 2.0.0 through 2.4.x. Upgrade to KGP 2.5.0 or later, in which the plugin no longer uses a plain enum for this attribute. Consult the upgrading guide for further information: https://docs.gradle.org/<gradle-version>/userguide/upgrading_version_9.html#kgp_native_bundle_attribute_enum [origin org.gradle.internal.serialize.codecs.dm.transform.DefaultTransformCodec.decode(DefaultTransformCodec.kt:66)]",
-    "owner": "gvy build and CI maintainers",
-    "issue": "https://github.com/albertocavalcante/gvy/issues/1603",
-    "reason": "Kotlin Gradle Plugin 2.3.0 declares its Native bundle attribute as a plain enum, which Gradle 10 rejects. Its initializer and each configuration-cache reader that decodes the attribute log separately. Inspected released 2.3.20 and 2.4.21 sources keep the enum.",
-    "nextAction": "Kotlin/build maintainers must verify a fix for this enum with JVM/KMP consumers, Native configuration cache, Native unit/process tests and actual-JAR CLI/LSP parity before adoption.",
-    "acceptance": "The adopted plugin uses a supported attribute type and those checks pass with none of these diagnostics; remove every exception for this enum.",
-    "expires": "2027-01-05"
-  },
-  {
-    "diagnostic": "[emitter gradle configuration-cache] Using the enum type KotlinNativeBundleArtifactsTypes as an attribute value type has been deprecated. This will fail with an error in Gradle 10. This enum does not implement Named. All Enums used as Attribute values should implement Named. This enum type is used by Kotlin Gradle Plugin 2.0.0 through 2.4.x. Upgrade to KGP 2.5.0 or later, in which the plugin no longer uses a plain enum for this attribute. Consult the upgrading guide for further information: https://docs.gradle.org/<gradle-version>/userguide/upgrading_version_9.html#kgp_native_bundle_attribute_enum [origin org.gradle.internal.serialize.codecs.dm.LocalFileDependencyBackedArtifactSetCodec.decode(LocalFileDependencyBackedArtifactSetCodec.kt:135)]",
-    "owner": "gvy build and CI maintainers",
-    "issue": "https://github.com/albertocavalcante/gvy/issues/1603",
-    "reason": "Kotlin Gradle Plugin 2.3.0 declares its Native bundle attribute as a plain enum, which Gradle 10 rejects. Its initializer and each configuration-cache reader that decodes the attribute log separately. Inspected released 2.3.20 and 2.4.21 sources keep the enum.",
-    "nextAction": "Kotlin/build maintainers must verify a fix for this enum with JVM/KMP consumers, Native configuration cache, Native unit/process tests and actual-JAR CLI/LSP parity before adoption.",
-    "acceptance": "The adopted plugin uses a supported attribute type and those checks pass with none of these diagnostics; remove every exception for this enum.",
-    "expires": "2027-01-05"
-  },
-  {
-    "diagnostic": "[emitter gradle configuration-cache] Using the enum type KotlinNativeBundleArtifactsTypes as an attribute value type has been deprecated. This will fail with an error in Gradle 10. This enum does not implement Named. All Enums used as Attribute values should implement Named. This enum type is used by Kotlin Gradle Plugin 2.0.0 through 2.4.x. Upgrade to KGP 2.5.0 or later, in which the plugin no longer uses a plain enum for this attribute. Consult the upgrading guide for further information: https://docs.gradle.org/<gradle-version>/userguide/upgrading_version_9.html#kgp_native_bundle_attribute_enum [origin org.gradle.internal.serialize.graph.CombinatorsKt.readMapEntriesInto(Combinators.kt:235)]",
-    "owner": "gvy build and CI maintainers",
-    "issue": "https://github.com/albertocavalcante/gvy/issues/1603",
-    "reason": "Kotlin Gradle Plugin 2.3.0 declares its Native bundle attribute as a plain enum, which Gradle 10 rejects. Its initializer and each configuration-cache reader that decodes the attribute log separately. Inspected released 2.3.20 and 2.4.21 sources keep the enum.",
-    "nextAction": "Kotlin/build maintainers must verify a fix for this enum with JVM/KMP consumers, Native configuration cache, Native unit/process tests and actual-JAR CLI/LSP parity before adoption.",
-    "acceptance": "The adopted plugin uses a supported attribute type and those checks pass with none of these diagnostics; remove every exception for this enum.",
-    "expires": "2027-01-05"
-  },
-  {
-    "diagnostic": "[emitter gradle configuration-cache] Using the enum type KotlinNativeBundleArtifactsTypes as an attribute value type has been deprecated. This will fail with an error in Gradle 10. This enum does not implement Named. All Enums used as Attribute values should implement Named. This enum type is used by Kotlin Gradle Plugin 2.0.0 through 2.4.x. Upgrade to KGP 2.5.0 or later, in which the plugin no longer uses a plain enum for this attribute. Consult the upgrading guide for further information: https://docs.gradle.org/<gradle-version>/userguide/upgrading_version_9.html#kgp_native_bundle_attribute_enum [origin org.gradle.internal.serialize.graph.BeanPropertyExtensionsKt.readPropertyValue(BeanPropertyExtensions.kt:61)]",
-    "owner": "gvy build and CI maintainers",
-    "issue": "https://github.com/albertocavalcante/gvy/issues/1603",
-    "reason": "Kotlin Gradle Plugin 2.3.0 declares its Native bundle attribute as a plain enum, which Gradle 10 rejects. Its initializer and each configuration-cache reader that decodes the attribute log separately. Inspected released 2.3.20 and 2.4.21 sources keep the enum.",
-    "nextAction": "Kotlin/build maintainers must verify a fix for this enum with JVM/KMP consumers, Native configuration cache, Native unit/process tests and actual-JAR CLI/LSP parity before adoption.",
-    "acceptance": "The adopted plugin uses a supported attribute type and those checks pass with none of these diagnostics; remove every exception for this enum.",
-    "expires": "2027-01-05"
-  },
-  {
-    "diagnostic": "[emitter kotlin-native bundle configuration] Declaring dependencies using multi-string notation has been deprecated. This will fail with an error in Gradle 10. Please use single-string notation (\"org.jetbrains.kotlin:kotlin-native-prebuilt:2.3.0:linux-x86_64@tar.gz\") or DependencyFactory instead. Consult the upgrading guide for further information: https://docs.gradle.org/<gradle-version>/userguide/upgrading_version_9.html#dependency_multi_string_notation [origin org.jetbrains.kotlin.gradle.targets.native.toolchain.KotlinNativeBundleArtifactFormat$addKotlinNativeBundleConfiguration$1$1.execute(KotlinNativeBundleArtifactFormat.kt:79)]",
-    "owner": "gvy build and CI maintainers",
-    "issue": "https://github.com/albertocavalcante/gvy/issues/1603",
-    "reason": "Kotlin Gradle Plugin 2.3.0 creates each host's Native compiler dependency from multi-string notation at KotlinNativeBundleArtifactFormat:79; Gradle 10 rejects it. The log header does not identify the owning project. Inspected released 2.3.20 NativeCompilerDownloader returns String instead, but gvy adoption is pending.",
-    "nextAction": "Kotlin/build maintainers must evaluate released 2.3.20 on every Native CI host with Native toolchain resolution, configuration cache, unit/process tests and actual-JAR CLI/LSP parity.",
-    "acceptance": "Each Native host resolves its intended compiler and keeps its tests and JAR parity without its exact notation diagnostic; remove that host's exception after verification.",
-    "expires": "2027-01-05"
-  },
-  {
-    "diagnostic": "[emitter kotlin-native bundle configuration] Declaring dependencies using multi-string notation has been deprecated. This will fail with an error in Gradle 10. Please use single-string notation (\"org.jetbrains.kotlin:kotlin-native-prebuilt:2.3.0:macos-aarch64@tar.gz\") or DependencyFactory instead. Consult the upgrading guide for further information: https://docs.gradle.org/<gradle-version>/userguide/upgrading_version_9.html#dependency_multi_string_notation [origin org.jetbrains.kotlin.gradle.targets.native.toolchain.KotlinNativeBundleArtifactFormat$addKotlinNativeBundleConfiguration$1$1.execute(KotlinNativeBundleArtifactFormat.kt:79)]",
-    "owner": "gvy build and CI maintainers",
-    "issue": "https://github.com/albertocavalcante/gvy/issues/1603",
-    "reason": "Kotlin Gradle Plugin 2.3.0 creates each host's Native compiler dependency from multi-string notation at KotlinNativeBundleArtifactFormat:79; Gradle 10 rejects it. The log header does not identify the owning project. Inspected released 2.3.20 NativeCompilerDownloader returns String instead, but gvy adoption is pending.",
-    "nextAction": "Kotlin/build maintainers must evaluate released 2.3.20 on every Native CI host with Native toolchain resolution, configuration cache, unit/process tests and actual-JAR CLI/LSP parity.",
-    "acceptance": "Each Native host resolves its intended compiler and keeps its tests and JAR parity without its exact notation diagnostic; remove that host's exception after verification.",
-    "expires": "2027-01-05"
-  },
-  {
-    "diagnostic": "[emitter kotlin-gradle-plugin] The Configuration.setVisible(boolean) method has been deprecated. This is scheduled to be removed in Gradle 11. Consult the upgrading guide for further information: https://docs.gradle.org/<gradle-version>/userguide/upgrading_version_9.html#deprecate-visible-property [origin org.jetbrains.kotlin.gradle.plugin.mpp.compilationImpl.factory.KotlinCompilationDependencyConfigurationsFactoriesKt.KotlinCompilationDependencyConfigurationsContainer(KotlinCompilationDependencyConfigurationsFactories.kt:182)]",
-    "owner": "gvy build and CI maintainers",
-    "issue": "https://github.com/albertocavalcante/gvy/issues/1603",
-    "reason": "Kotlin Gradle Plugin 2.3.0 sets obsolete configuration visibility at these traced call sites on Gradle 9.8.2; Gradle 11 removes the API. Inspected 2.3.20 source removes the compilation-factory and Native setup calls, but gvy has not integrated it; this is not a claim that later Kotlin releases are affected.",
-    "nextAction": "Kotlin/build maintainers must test released 2.3.20 across gvy JVM, KMP, Compose, generation, lint and publication paths, plus Native unit/process tests and actual-JAR CLI/LSP parity, before adopting it. The standalone JetBrains build pins its own kotlin(\"jvm\") 2.3.0 in editors/jetbrains/build.gradle.kts and emits the JVM ones among these call sites too: validate it against both supported IDE lines and the standalone plugin, or move its remaining identities to gradle-jetbrains-diagnostics.json.",
-    "acceptance": "The adopted plugin passes those checks without these exact visibility warnings in every producer that emits them, including the JetBrains build for its JVM call sites; remove each exception verified obsolete.",
-    "expires": "2027-01-05"
-  },
-  {
-    "diagnostic": "[emitter kotlin-gradle-plugin] The Configuration.setVisible(boolean) method has been deprecated. This is scheduled to be removed in Gradle 11. Consult the upgrading guide for further information: https://docs.gradle.org/<gradle-version>/userguide/upgrading_version_9.html#deprecate-visible-property [origin org.jetbrains.kotlin.gradle.targets.CreateTargetConfigurationsSideEffectKt$CreateTargetConfigurationsSideEffect$1.invoke(CreateTargetConfigurationsSideEffect.kt:41)]",
-    "owner": "gvy build and CI maintainers",
-    "issue": "https://github.com/albertocavalcante/gvy/issues/1603",
-    "reason": "Kotlin Gradle Plugin 2.3.0 sets obsolete configuration visibility at these traced call sites on Gradle 9.8.2; Gradle 11 removes the API. Inspected 2.3.20 source removes the compilation-factory and Native setup calls, but gvy has not integrated it; this is not a claim that later Kotlin releases are affected.",
-    "nextAction": "Kotlin/build maintainers must test released 2.3.20 across gvy JVM, KMP, Compose, generation, lint and publication paths, plus Native unit/process tests and actual-JAR CLI/LSP parity, before adopting it. The standalone JetBrains build pins its own kotlin(\"jvm\") 2.3.0 in editors/jetbrains/build.gradle.kts and emits the JVM ones among these call sites too: validate it against both supported IDE lines and the standalone plugin, or move its remaining identities to gradle-jetbrains-diagnostics.json.",
-    "acceptance": "The adopted plugin passes those checks without these exact visibility warnings in every producer that emits them, including the JetBrains build for its JVM call sites; remove each exception verified obsolete.",
-    "expires": "2027-01-05"
-  },
-  {
-    "diagnostic": "[emitter kotlin-gradle-plugin] The Configuration.setVisible(boolean) method has been deprecated. This is scheduled to be removed in Gradle 11. Consult the upgrading guide for further information: https://docs.gradle.org/<gradle-version>/userguide/upgrading_version_9.html#deprecate-visible-property [origin org.jetbrains.kotlin.gradle.targets.CreateTargetConfigurationsSideEffectKt$CreateTargetConfigurationsSideEffect$1.invoke(CreateTargetConfigurationsSideEffect.kt:77)]",
-    "owner": "gvy build and CI maintainers",
-    "issue": "https://github.com/albertocavalcante/gvy/issues/1603",
-    "reason": "Kotlin Gradle Plugin 2.3.0 sets obsolete configuration visibility at these traced call sites on Gradle 9.8.2; Gradle 11 removes the API. Inspected 2.3.20 source removes the compilation-factory and Native setup calls, but gvy has not integrated it; this is not a claim that later Kotlin releases are affected.",
-    "nextAction": "Kotlin/build maintainers must test released 2.3.20 across gvy JVM, KMP, Compose, generation, lint and publication paths, plus Native unit/process tests and actual-JAR CLI/LSP parity, before adopting it. The standalone JetBrains build pins its own kotlin(\"jvm\") 2.3.0 in editors/jetbrains/build.gradle.kts and emits the JVM ones among these call sites too: validate it against both supported IDE lines and the standalone plugin, or move its remaining identities to gradle-jetbrains-diagnostics.json.",
-    "acceptance": "The adopted plugin passes those checks without these exact visibility warnings in every producer that emits them, including the JetBrains build for its JVM call sites; remove each exception verified obsolete.",
-    "expires": "2027-01-05"
-  },
-  {
-    "diagnostic": "[emitter kotlin-gradle-plugin] The Configuration.setVisible(boolean) method has been deprecated. This is scheduled to be removed in Gradle 11. Consult the upgrading guide for further information: https://docs.gradle.org/<gradle-version>/userguide/upgrading_version_9.html#deprecate-visible-property [origin org.jetbrains.kotlin.gradle.targets.native.internal.CInteropConfigurationsKt.locateOrCreateCInteropDependencyConfiguration(CInteropConfigurations.kt:54)]",
-    "owner": "gvy build and CI maintainers",
-    "issue": "https://github.com/albertocavalcante/gvy/issues/1603",
-    "reason": "Kotlin Gradle Plugin 2.3.0 sets obsolete configuration visibility at these traced call sites on Gradle 9.8.2; Gradle 11 removes the API. Inspected 2.3.20 source removes the compilation-factory and Native setup calls, but gvy has not integrated it; this is not a claim that later Kotlin releases are affected.",
-    "nextAction": "Kotlin/build maintainers must test released 2.3.20 across gvy JVM, KMP, Compose, generation, lint and publication paths, plus Native unit/process tests and actual-JAR CLI/LSP parity, before adopting it. The standalone JetBrains build pins its own kotlin(\"jvm\") 2.3.0 in editors/jetbrains/build.gradle.kts and emits the JVM ones among these call sites too: validate it against both supported IDE lines and the standalone plugin, or move its remaining identities to gradle-jetbrains-diagnostics.json.",
-    "acceptance": "The adopted plugin passes those checks without these exact visibility warnings in every producer that emits them, including the JetBrains build for its JVM call sites; remove each exception verified obsolete.",
-    "expires": "2027-01-05"
-  },
-  {
-    "diagnostic": "[emitter kotlin-gradle-plugin] The archives configuration has been deprecated for artifact declaration. This will fail with an error in Gradle 10. Add artifacts as direct task dependencies of the 'assemble' task instead of declaring them in the archives configuration. Consult the upgrading guide for further information: https://docs.gradle.org/<gradle-version>/userguide/upgrading_version_9.html#sec:archives-configuration [origin org.jetbrains.kotlin.gradle.artifacts.KotlinNativeHostSpecificMetadataArtifactKt$KotlinNativeHostSpecificMetadataArtifact$1.createArtifact(KotlinNativeHostSpecificMetadataArtifact.kt:76)]",
-    "owner": "gvy build and CI maintainers",
-    "issue": "https://github.com/albertocavalcante/gvy/issues/1603",
-    "reason": "Kotlin Gradle Plugin 2.3.0 registers KMP and Native artifacts through the deprecated archives configuration on Gradle 9.8.2; Gradle 10 rejects it. Inspected released 2.3.20 source removes these registrations, but gvy integration is pending.",
-    "nextAction": "Kotlin/build maintainers must evaluate released 2.3.20 with KMP and Native artifact creation, publication and JVM consumers, plus Native unit/process tests and actual-JAR CLI/LSP parity.",
-    "acceptance": "KMP and Native artifacts, publication and consumer tests pass on the adopted plugin without these exact archives diagnostics; remove each exception verified obsolete.",
-    "expires": "2027-01-05"
-  },
-  {
-    "diagnostic": "[emitter kotlin-gradle-plugin] The archives configuration has been deprecated for artifact declaration. This will fail with an error in Gradle 10. Add artifacts as direct task dependencies of the 'assemble' task instead of declaring them in the archives configuration. Consult the upgrading guide for further information: https://docs.gradle.org/<gradle-version>/userguide/upgrading_version_9.html#sec:archives-configuration [origin org.jetbrains.kotlin.gradle.artifacts.KotlinTargetArtifactKt.createPublishArtifact(KotlinTargetArtifact.kt:48)]",
-    "owner": "gvy build and CI maintainers",
-    "issue": "https://github.com/albertocavalcante/gvy/issues/1603",
-    "reason": "Kotlin Gradle Plugin 2.3.0 registers KMP and Native artifacts through the deprecated archives configuration on Gradle 9.8.2; Gradle 10 rejects it. Inspected released 2.3.20 source removes these registrations, but gvy integration is pending.",
-    "nextAction": "Kotlin/build maintainers must evaluate released 2.3.20 with KMP and Native artifact creation, publication and JVM consumers, plus Native unit/process tests and actual-JAR CLI/LSP parity.",
-    "acceptance": "KMP and Native artifacts, publication and consumer tests pass on the adopted plugin without these exact archives diagnostics; remove each exception verified obsolete.",
-    "expires": "2027-01-05"
-  },
-  {
-    "diagnostic": "[emitter kotlin-gradle-plugin] The archives configuration has been deprecated for artifact declaration. This will fail with an error in Gradle 10. Add artifacts as direct task dependencies of the 'assemble' task instead of declaring them in the archives configuration. Consult the upgrading guide for further information: https://docs.gradle.org/<gradle-version>/userguide/upgrading_version_9.html#sec:archives-configuration [origin org.jetbrains.kotlin.gradle.plugin.mpp.KotlinSoftwareComponent$_usages$1.invokeSuspend(KotlinSoftwareComponent.kt:89)]",
-    "owner": "gvy build and CI maintainers",
-    "issue": "https://github.com/albertocavalcante/gvy/issues/1603",
-    "reason": "Kotlin Gradle Plugin 2.3.0 registers KMP and Native artifacts through the deprecated archives configuration on Gradle 9.8.2; Gradle 10 rejects it. Inspected released 2.3.20 source removes these registrations, but gvy integration is pending.",
-    "nextAction": "Kotlin/build maintainers must evaluate released 2.3.20 with KMP and Native artifact creation, publication and JVM consumers, plus Native unit/process tests and actual-JAR CLI/LSP parity.",
-    "acceptance": "KMP and Native artifacts, publication and consumer tests pass on the adopted plugin without these exact archives diagnostics; remove each exception verified obsolete.",
-    "expires": "2027-01-05"
-  },
-  {
-    "diagnostic": "[emitter kotlin-gradle-plugin] Using the enum type KotlinNativeBundleArtifactsTypes as an attribute value type has been deprecated. This will fail with an error in Gradle 10. This enum does not implement Named. All Enums used as Attribute values should implement Named. This enum type is used by Kotlin Gradle Plugin 2.0.0 through 2.4.x. Upgrade to KGP 2.5.0 or later, in which the plugin no longer uses a plain enum for this attribute. Consult the upgrading guide for further information: https://docs.gradle.org/<gradle-version>/userguide/upgrading_version_9.html#kgp_native_bundle_attribute_enum [origin org.jetbrains.kotlin.gradle.targets.native.toolchain.KotlinNativeBundleArtifactFormat.<clinit>(KotlinNativeBundleArtifactFormat.kt:26)]",
-    "owner": "gvy build and CI maintainers",
-    "issue": "https://github.com/albertocavalcante/gvy/issues/1603",
-    "reason": "Kotlin Gradle Plugin 2.3.0 declares its Native bundle attribute as a plain enum, which Gradle 10 rejects. Its initializer and each configuration-cache reader that decodes the attribute log separately. Inspected released 2.3.20 and 2.4.21 sources keep the enum.",
-    "nextAction": "Kotlin/build maintainers must verify a fix for this enum with JVM/KMP consumers, Native configuration cache, Native unit/process tests and actual-JAR CLI/LSP parity before adoption.",
-    "acceptance": "The adopted plugin uses a supported attribute type and those checks pass with none of these diagnostics; remove every exception for this enum.",
-    "expires": "2027-01-05"
-  },
-  {
-    "diagnostic": "[emitter kotlin-native bundle configuration] Declaring dependencies using multi-string notation has been deprecated. This will fail with an error in Gradle 10. Please use single-string notation (\"org.jetbrains.kotlin:kotlin-native-prebuilt:2.3.0:windows-x86_64@zip\") or DependencyFactory instead. Consult the upgrading guide for further information: https://docs.gradle.org/<gradle-version>/userguide/upgrading_version_9.html#dependency_multi_string_notation [origin org.jetbrains.kotlin.gradle.targets.native.toolchain.KotlinNativeBundleArtifactFormat$addKotlinNativeBundleConfiguration$1$1.execute(KotlinNativeBundleArtifactFormat.kt:79)]",
-    "owner": "gvy build and CI maintainers",
-    "issue": "https://github.com/albertocavalcante/gvy/issues/1603",
-    "reason": "Kotlin Gradle Plugin 2.3.0 creates each host's Native compiler dependency from multi-string notation at KotlinNativeBundleArtifactFormat:79; Gradle 10 rejects it. The log header does not identify the owning project. Inspected released 2.3.20 NativeCompilerDownloader returns String instead, but gvy adoption is pending.",
-    "nextAction": "Kotlin/build maintainers must evaluate released 2.3.20 on every Native CI host with Native toolchain resolution, configuration cache, unit/process tests and actual-JAR CLI/LSP parity.",
-    "acceptance": "Each Native host resolves its intended compiler and keeps its tests and JAR parity without its exact notation diagnostic; remove that host's exception after verification.",
     "expires": "2027-01-05"
   }
 ]

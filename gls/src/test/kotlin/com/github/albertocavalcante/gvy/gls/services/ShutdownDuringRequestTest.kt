@@ -90,7 +90,7 @@ class ShutdownDuringRequestTest {
         requests.cancel()
         compilation.shutdown()
         released.countDown()
-        runCatching { request.await() }
+        runCatching { request.await() }.let {}
 
         assertTrue(request.isCancelled, "the request must end cancelled")
         val errors = logs.list.filter { it.level.isGreaterOrEqual(Level.ERROR) }
@@ -110,7 +110,7 @@ class ShutdownDuringRequestTest {
         // instead of re-resolving into the stopped service until it reports ContentModified as an error.
         compilation.shutdown()
         released.countDown()
-        runCatching { request.await() }
+        runCatching { request.await() }.let {}
         requests.cancel()
 
         assertTrue(request.isCancelled, "the request must end cancelled, not with an answer or an error")

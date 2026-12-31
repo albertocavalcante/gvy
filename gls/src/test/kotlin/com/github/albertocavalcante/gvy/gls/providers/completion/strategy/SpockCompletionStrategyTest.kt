@@ -39,7 +39,7 @@ class SpockCompletionStrategyTest {
         result.fold(
             ifLeft = { throw AssertionError("Expected data completion: $it") },
             ifRight = { items -> assertThat(items.map { it.label }).containsExactly("b") },
-        )
+        ).let {}
     }
 
     @Test
@@ -69,7 +69,7 @@ class SpockCompletionStrategyTest {
         result.fold(
             ifLeft = { throw AssertionError("Expected data completion: $it") },
             ifRight = { items -> assertThat(items.map { it.label }).contains("value") },
-        )
+        ).let {}
     }
 
     @Test
@@ -117,7 +117,7 @@ class SpockCompletionStrategyTest {
                     assertThat(item.sortText).startsWith("0-")
                 }
             },
-        )
+        ).let {}
     }
 
     @Test
@@ -196,7 +196,7 @@ class SpockCompletionStrategyTest {
                     assertThat(item.sortText).isEqualTo("0-${item.label}")
                 }
             },
-        )
+        ).let {}
     }
 
     @Test
@@ -248,7 +248,7 @@ class SpockCompletionStrategyTest {
         elsewhere.fold(
             ifLeft = { throw AssertionError("Expected block labels away from the suppressed offset: $it") },
             ifRight = { items -> assertThat(items.map { it.label }).contains("given:") },
-        )
+        ).let {}
     }
 
     @Test
@@ -351,7 +351,7 @@ class SpockCompletionStrategyTest {
                 assertThat(whereItem).isNotNull
                 assertThat(whereItem?.documentation?.left).isEqualTo("Spock data-driven block")
             },
-        )
+        ).let {}
     }
 
     // Activation from the AST source context (#974): confident verdicts decide, UNCERTAIN keeps the heuristic.

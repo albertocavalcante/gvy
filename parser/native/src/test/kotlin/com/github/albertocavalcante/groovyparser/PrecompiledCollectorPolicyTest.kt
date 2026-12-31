@@ -144,7 +144,7 @@ class PrecompiledCollectorPolicyTest {
         }
         val loader = GroovyClassLoader(GroovyClassLoader::class.java.classLoader)
         loader.addClasspath(jar.toString())
-        runCatching { GroovyShell(loader).evaluate("@probe.ControlProcColl\nclass A {}") }
+        runCatching { GroovyShell(loader).evaluate("@probe.ControlProcColl\nclass A {}") }.let {}
         assertTrue(ControlProbeProcessor::class.java.name in initialisedProcessors, "control: processor not loaded")
     }
 

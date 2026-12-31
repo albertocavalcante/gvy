@@ -224,7 +224,7 @@ class OpenRewritePipelineFailureTest {
                                 val source = if (syntaxError) "def x = " else text.replace("healthy", "altered")
                                 val parsed = super.parse(source, context)
                                 // Model an engine that catches an error callback but still returns a parse result.
-                                runCatching { context.onError.accept(failure) }
+                                runCatching { context.onError.accept(failure) }.let {}
                                 return parsed
                             }
                         }

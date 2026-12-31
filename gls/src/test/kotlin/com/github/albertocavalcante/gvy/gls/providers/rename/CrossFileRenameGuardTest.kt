@@ -557,7 +557,7 @@ class CrossFileRenameGuardTest {
             block()
         } finally {
             dirs.forEach {
-                runCatching { Files.setPosixFilePermissions(it, PosixFilePermissions.fromString("rwxr-xr-x")) }
+                runCatching { Files.setPosixFilePermissions(it, PosixFilePermissions.fromString("rwxr-xr-x")) }.let {}
             }
         }
     }

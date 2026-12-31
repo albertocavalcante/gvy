@@ -180,7 +180,6 @@ class SnapshotWaiterContractTest {
                     }
                 }
             }
-            Unit
         } finally {
             service.shutdown()
         }

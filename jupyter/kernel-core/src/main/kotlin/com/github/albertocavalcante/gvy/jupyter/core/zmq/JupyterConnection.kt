@@ -87,7 +87,7 @@ class JupyterConnection(private val config: ConnectionFile, val signer: HmacSign
         val socketsToClose = synchronized(socketLock) {
             createdSockets.asReversed().toList().also { createdSockets.clear() }
         }
-        socketsToClose.forEach { runCatching { it.close() } }
+        socketsToClose.forEach { runCatching { it.close() }.let {} }
 
         context.close()
         logger.info { "All sockets closed" }

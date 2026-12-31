@@ -35,7 +35,7 @@ class CompletionStrategyTest {
                 assertThat(items).hasSize(2)
                 assertThat(items.map { it.label }).containsExactlyInAnyOrder("item1", "item2")
             },
-        )
+        ).let {}
     }
 
     @Test
@@ -60,7 +60,7 @@ class CompletionStrategyTest {
                 assertThat(items).hasSize(1)
                 assertThat(items.first().label).isEqualTo("item1")
             },
-        )
+        ).let {}
     }
 
     @Test
@@ -79,7 +79,7 @@ class CompletionStrategyTest {
         result.fold(
             ifLeft = { throw AssertionError("Expected Right, got Left: $it") },
             ifRight = { items -> assertThat(items).isEmpty() },
-        )
+        ).let {}
     }
 
     @Test
@@ -105,7 +105,7 @@ class CompletionStrategyTest {
                 assertThat(items).hasSize(1)
                 assertThat(items.first().label).isEqualTo("item1")
             },
-        )
+        ).let {}
     }
 
     @Test
@@ -150,7 +150,7 @@ class CompletionStrategyTest {
         result.fold(
             ifLeft = { throw AssertionError("Expected Right, got Left: $it") },
             ifRight = { items -> assertThat(items).isEmpty() },
-        )
+        ).let {}
     }
 
     @Test
@@ -178,7 +178,7 @@ class CompletionStrategyTest {
                 assertThat(items).hasSize(3)
                 assertThat(items.map { it.label }).containsExactly("item1", "item2", "item3")
             },
-        )
+        ).let {}
     }
 
     @Test
@@ -213,7 +213,7 @@ class CompletionStrategyTest {
                 assertThat(items).hasSize(4)
                 assertThat(items.map { it.label }).containsExactly("a1", "a2", "b1", "b2")
             },
-        )
+        ).let {}
     }
 
     @Test
@@ -227,7 +227,7 @@ class CompletionStrategyTest {
                 assertThat(error.source).isEqualTo("TestStrategy")
             },
             ifRight = { throw AssertionError("Expected Left, got Right: $it") },
-        )
+        ).let {}
     }
 
     @Test
@@ -241,7 +241,7 @@ class CompletionStrategyTest {
                 assertThat(error.source).isEqualTo("unknown")
             },
             ifRight = { throw AssertionError("Expected Left, got Right: $it") },
-        )
+        ).let {}
     }
 
     @Test
@@ -260,7 +260,7 @@ class CompletionStrategyTest {
                 assertThat(actualItems).hasSize(2)
                 assertThat(actualItems).isEqualTo(items)
             },
-        )
+        ).let {}
     }
 
     @Test
@@ -271,7 +271,7 @@ class CompletionStrategyTest {
         result.fold(
             ifLeft = { throw AssertionError("Expected Right, got Left: $it") },
             ifRight = { items -> assertThat(items).isEmpty() },
-        )
+        ).let {}
     }
 
     @Test
@@ -285,7 +285,7 @@ class CompletionStrategyTest {
                 assertThat(error.source).isEqualTo("MyStrategy")
             },
             ifRight = { throw AssertionError("Expected Right, got Right: $it") },
-        )
+        ).let {}
     }
 
     @Test
@@ -299,7 +299,7 @@ class CompletionStrategyTest {
                 assertThat(error.source).isEqualTo("unknown")
             },
             ifRight = { throw AssertionError("Expected Right, got Right: $it") },
-        )
+        ).let {}
     }
 
     @Test
@@ -321,7 +321,7 @@ class CompletionStrategyTest {
                 assertThat(items).hasSize(1)
                 assertThat(items.first().label).isEqualTo("async-item")
             },
-        )
+        ).let {}
     }
 
     @Test
@@ -349,6 +349,6 @@ class CompletionStrategyTest {
                 assertThat(items).hasSize(2)
                 assertThat(items.map { it.label }).containsExactlyInAnyOrder("success1", "success2")
             },
-        )
+        ).let {}
     }
 }

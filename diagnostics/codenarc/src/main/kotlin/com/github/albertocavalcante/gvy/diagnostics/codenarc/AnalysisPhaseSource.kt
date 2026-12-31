@@ -159,7 +159,7 @@ internal class AnalysisPhaseSource(
 
         val parsed = parser().parse(request.copy(compilePhase = Phases.CONVERSION))
         // The throwaway parse is only asked whether it succeeded; failing to release it must not fail the file.
-        runCatching { (parsed.compilationUnit.classLoader as? AutoCloseable)?.close() }
+        runCatching { (parsed.compilationUnit.classLoader as? AutoCloseable)?.close() }.let {}
         return parsed.isSuccessful
     }
 

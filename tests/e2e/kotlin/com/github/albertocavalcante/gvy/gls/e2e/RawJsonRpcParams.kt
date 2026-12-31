@@ -17,7 +17,7 @@ private val rawJsonValidator = GsonBuilder().setStrictness(Strictness.STRICT).cr
 internal data class RawJsonRpcParams(val json: JsonElement) {
     val encodedJson: String = json.toString().also { text ->
         // Validate without re-encoding: encoding a JSON tree can normalize authored numeric literals.
-        rawJsonValidator.fromJson(text, GsonJsonElement::class.java)
+        rawJsonValidator.fromJson(text, GsonJsonElement::class.java).let {}
     }
 }
 

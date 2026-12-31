@@ -86,7 +86,7 @@ class SocketTransport private constructor(
                     }
                 }
             } catch (@Suppress("TooGenericExceptionCaught") e: Throwable) {
-                runCatching { socket.close() }
+                runCatching { socket.close() }.let {}
                 throw e
             }
 
@@ -128,7 +128,7 @@ class SocketTransport private constructor(
                     }
                 }
             } catch (@Suppress("TooGenericExceptionCaught") e: Throwable) {
-                runCatching { channel.close() }
+                runCatching { channel.close() }.let {}
                 throw e
             }
 

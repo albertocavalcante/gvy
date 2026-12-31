@@ -39,7 +39,7 @@ class WorkspaceRulesetExecutionTest {
         val resolved = HierarchicalRulesetResolver().resolve(context(workspace))
         runCatching {
             DefaultCodeAnalyzer().analyze("class A {}\n", "A.groovy", resolved.rulesetContent, resolved.propertiesFile)
-        }
+        }.let {}
     }
 
     private fun marker(name: String): Pair<Path, String> {

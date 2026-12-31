@@ -463,7 +463,9 @@ class GroovyLanguageServer(
     private val shutdownRun: CompletableFuture<Any?> by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
         val run = CompletableFuture<Any?>()
         runCatching {
-            shutdownExecutor.execute { runCatching { doShutdown() }.fold(run::complete, run::completeExceptionally) }
+            shutdownExecutor.execute {
+                runCatching { doShutdown() }.fold(run::complete, run::completeExceptionally).let {}
+            }
         }.onFailure(run::completeExceptionally)
         run
     }

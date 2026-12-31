@@ -206,7 +206,7 @@ class LspCommand internal constructor(
     }
 
     private fun removeShutdownHookQuietly(hook: Thread) {
-        runCatching { Runtime.getRuntime().removeShutdownHook(hook) }
+        runCatching { Runtime.getRuntime().removeShutdownHook(hook) }.let {}
     }
 
     private fun acceptConnections(serverSocket: ServerSocket, clientExecutor: ExecutorService) {
@@ -242,7 +242,7 @@ class LspCommand internal constructor(
             }
         } catch (e: RejectedExecutionException) {
             logger.warn(e) { "Rejected client connection (at capacity or shutting down); closing socket" }
-            runCatching { socket.close() }
+            runCatching { socket.close() }.let {}
         }
     }
 

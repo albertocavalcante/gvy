@@ -17,7 +17,7 @@ bazel_dep(name = "platforms", version = "1.1.0")
 bazel_dep(name = "buildifier_prebuilt", version = "8.5.1.4", dev_dependency = True)
 
 bazel_dep(name = "rules_java", version = "9.9.0")
-bazel_dep(name = "rules_kotlin", version = "2.3.0")
+bazel_dep(name = "rules_kotlin", version = "2.5.0")
 
 # Register custom Kotlin toolchain
 register_toolchains("//tools:kotlin_toolchain")
@@ -137,16 +137,16 @@ maven.install(
         "ui=awt",  # skiko: select AWT variant over Android
     ],
     artifacts = [
-        # Kotlin - versions aligned with rules_kotlin 2.3.0 (Kotlin 2.3.0)
-        "org.jetbrains.kotlin:kotlin-stdlib:2.3.0",
+        # Kotlin - versions aligned with rules_kotlin 2.5.0 (Kotlin 2.5.0)
+        "org.jetbrains.kotlin:kotlin-stdlib:2.5.0",
         # Note: kotlin-stdlib-common is filtered by HACK_rules_jvm_external_kmp_bom_cycle_workarounds.patch
         "org.jetbrains.kotlinx:kotlinx-coroutines-core:1.11.0",
         "org.jetbrains.kotlinx:kotlinx-coroutines-test:1.11.0",
         "org.jetbrains.kotlinx:kotlinx-collections-immutable-jvm:0.5.2",
         "org.jetbrains.kotlinx:kotlinx-serialization-json:1.13.0",
-        "org.jetbrains.kotlin:kotlin-serialization-compiler-plugin-embeddable:2.3.0",
-        "org.jetbrains.kotlin:kotlin-test:2.3.0",
-        "org.jetbrains.kotlin:kotlin-test-junit5:2.3.0",
+        "org.jetbrains.kotlin:kotlin-serialization-compiler-plugin-embeddable:2.5.0",
+        "org.jetbrains.kotlin:kotlin-test:2.5.0",
+        "org.jetbrains.kotlin:kotlin-test-junit5:2.5.0",
 
         # Groovy
         "org.apache.groovy:groovy:4.0.33",
@@ -272,7 +272,7 @@ maven.install(
         "org.jetbrains.compose.desktop:desktop-jvm:1.7.3",
         "org.jetbrains.compose.material3:material3-desktop:1.7.3",
         "org.jetbrains.compose.material:material-icons-extended-desktop:1.7.3",
-        "org.jetbrains.kotlin:kotlin-compose-compiler-plugin-embeddable:2.3.0",
+        "org.jetbrains.kotlin:kotlin-compose-compiler-plugin-embeddable:2.5.0",
     ],
     duplicate_version_warning = "error",
     # Global equivalent of Gradle's `exclude(group = "org.codehaus.groovy")` (gls/build.gradle.kts).
