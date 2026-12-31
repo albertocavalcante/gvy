@@ -62,8 +62,7 @@ class GroovySemanticsTest {
         val decl = findNode<DeclarationExpression>(module)!!
         val constantExpr = decl.rightExpression as ConstantExpression
 
-        @Suppress("DEPRECATION")
-        val type = semantics.resolveType(constantExpr)
+        val type = semantics.resolveType(constantExpr, module)
         assertEquals(TypeConstants.STRING, type)
     }
 
@@ -85,8 +84,7 @@ class GroovySemanticsTest {
         val rhs = secondDecl.rightExpression
         assertTrue(rhs is VariableExpression)
 
-        @Suppress("DEPRECATION")
-        val type = semantics.resolveType(rhs)
+        val type = semantics.resolveType(rhs, module)
         assertEquals(TypeConstants.STRING, type, "Variable 'x' should resolve to String inferred from initializer")
     }
 
@@ -102,8 +100,7 @@ class GroovySemanticsTest {
 
         val decl = findNode<DeclarationExpression>(module)!!
 
-        @Suppress("DEPRECATION")
-        val type = semantics.resolveType(decl)
+        val type = semantics.resolveType(decl, module)
 
         // String x ... explicit type is String
         assertEquals(TypeConstants.STRING, type)
@@ -481,7 +478,7 @@ class GroovySemanticsTest {
     }
 
     @Test
-    fun `deprecated lookup rebuilds a collected context for a live injected module`() {
+    fun `resolveType rebuilds a collected context for a live injected module`() {
         val semantics = GroovySemantics(stubSolver)
         val module = parse("def x = 'value'")
         semantics.inject(module)
@@ -490,8 +487,7 @@ class GroovySemanticsTest {
         val cache = field.get(semantics) as Map<*, *>
         (cache[module] as WeakReference<*>).clear()
         val expression = findNode<DeclarationExpression>(module)!!.rightExpression
-        @Suppress("DEPRECATION")
-        assertEquals(TypeConstants.STRING, semantics.resolveType(expression))
+        assertEquals(TypeConstants.STRING, semantics.resolveType(expression, module))
         Reference.reachabilityFence(module)
     }
 

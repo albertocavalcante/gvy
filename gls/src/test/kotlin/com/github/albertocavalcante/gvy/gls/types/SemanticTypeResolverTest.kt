@@ -202,14 +202,14 @@ class SemanticTypeResolverTest {
     }
 
     @Test
-    fun `resolves type with null moduleNode uses fallback`() {
+    fun `resolves type with null moduleNode returns Unknown`() {
         val node = ConstantExpression(42)
 
         // Should not throw when moduleNode is null
         val type = resolver.resolveType(node, null)
 
-        // Returns Unknown because no module context is available for injection
-        assertThat(type).isInstanceOf(SemanticType::class.java)
+        // Returns Unknown because no module context is available
+        assertThat(type).isInstanceOf(SemanticType.Unknown::class.java)
     }
 
     @Test

@@ -3,12 +3,10 @@
 
 package com.github.albertocavalcante.gvy.semantics.native
 
-import arrow.core.left
 import com.github.albertocavalcante.groovyparser.resolution.TypeSolver
 import com.github.albertocavalcante.gvy.semantics.SemanticType
 import com.github.albertocavalcante.gvy.semantics.TypeLub
 import com.github.albertocavalcante.gvy.semantics.calculator.TypeCalculatorRegistry
-import com.github.albertocavalcante.gvy.semantics.calculator.TypeInferenceError
 import com.github.albertocavalcante.gvy.semantics.calculator.TypeResult
 import com.github.albertocavalcante.gvy.semantics.workspace.MemberLookup
 import org.codehaus.groovy.ast.ASTNode
@@ -16,7 +14,6 @@ import org.codehaus.groovy.ast.CodeVisitorSupport
 import org.codehaus.groovy.ast.ModuleNode
 import org.codehaus.groovy.ast.expr.ClosureExpression
 import org.codehaus.groovy.ast.expr.DeclarationExpression
-import org.codehaus.groovy.ast.expr.Expression
 import org.codehaus.groovy.ast.expr.VariableExpression
 import java.lang.ref.SoftReference
 import java.lang.ref.WeakReference
@@ -58,9 +55,6 @@ class GroovySemantics(
     // The workspace version each cached context was built at; guarded by the contextCache lock. Locals typed from
     // other files are baked into a context, so it is rebuilt once the workspace has changed (never served stale).
     private val contextVersions = WeakHashMap<ModuleNode, Long>()
-
-    // Thread-local current module for single-parameter API compatibility (avoids sharing this state across threads)
-    private val currentModule = ThreadLocal<ModuleNode?>()
 
     /**
      * Inject semantics into a parsed module.
@@ -170,82 +164,18 @@ class GroovySemantics(
 
     /**
      * Resolve the type of an AST node using the specified module's context.
-     * This is the preferred API for multi-document workspaces.
      */
     fun resolveType(node: ASTNode, module: ModuleNode): SemanticType {
-        val previous = currentModule.get()
-        currentModule.set(module)
-        try {
-            val context = acquireContext(module)
-            return calculatorRegistry.calculate(node, context)
-        } finally {
-            restoreCurrentModule(previous)
-        }
-    }
-
-    /**
-     * Resolve the type of an AST node.
-     * @deprecated Use resolveType(node, module) for multi-document safety
-     */
-    @Deprecated(
-        "Use resolveType(node, module) for multi-document safety",
-        ReplaceWith("resolveType(node, module)"),
-    )
-    fun resolveType(node: ASTNode): SemanticType {
-        // Legacy API cannot identify the node's module, so it keeps its original first-module behavior.
-        val module = currentModule.get()
-            ?: synchronized(contextCache) { contextCache.keys.firstOrNull() }
-            ?: return SemanticType.Unknown("Node not in injected module")
         val context = acquireContext(module)
         return calculatorRegistry.calculate(node, context)
-    }
-
-    /**
-     * Resolve the type of an expression.
-     * @deprecated Use resolveType(expression, module) for multi-document safety
-     */
-    @Deprecated(
-        "Use resolveType(expression, module) for multi-document safety",
-        ReplaceWith("resolveType(expression, module)"),
-    )
-    @Suppress("DEPRECATION")
-    fun resolveType(expression: Expression): SemanticType = resolveType(expression as ASTNode)
-
-    /**
-     * Resolve the type of an AST node, returning Either for explicit error handling.
-     *
-     * @param node The AST node to resolve type for
-     * @return Either a TypeInferenceError or the resolved SemanticType
-     */
-    fun resolveTypeResult(node: ASTNode): TypeResult {
-        val module = currentModule.get()
-            ?: synchronized(contextCache) { contextCache.keys.firstOrNull() }
-            ?: return TypeInferenceError.InternalError("No module injected").left()
-
-        val context = acquireContext(module)
-        return calculatorRegistry.calculateResult(node, context)
     }
 
     /**
      * Resolve the type of an AST node with explicit module, returning Either.
      */
     fun resolveTypeResult(node: ASTNode, module: ModuleNode): TypeResult {
-        val previous = currentModule.get()
-        currentModule.set(module)
-        try {
-            val context = acquireContext(module)
-            return calculatorRegistry.calculateResult(node, context)
-        } finally {
-            restoreCurrentModule(previous)
-        }
-    }
-
-    private fun restoreCurrentModule(previous: ModuleNode?) {
-        if (previous != null) {
-            currentModule.set(previous)
-        } else {
-            currentModule.remove()
-        }
+        val context = acquireContext(module)
+        return calculatorRegistry.calculateResult(node, context)
     }
 
     /**
