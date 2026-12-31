@@ -109,7 +109,7 @@ execution receipt; historical native evidence remains bound to its original sour
 
 `--verify-only` fetches/verifies source metadata without compiling or certifying native execution.
 
-The primary uses `dekobon/tree-sitter-groovy` with tree-sitter/highlight 0.27.2. The secondary uses
+The primary uses `dekobon/tree-sitter-groovy` with tree-sitter/highlight 0.27.3. The secondary uses
 `murtaza64/tree-sitter-groovy` with 0.26.8. These intentionally differ in grammar and runtime; their receipts must not
 be used to attribute an isolated grammar effect. The JSON includes actual Rust/Cargo versions, OS/architecture, source
 identities, query digests, lock/manifest/binary digests and control outcomes. It omits local cache paths and environment
