@@ -149,7 +149,7 @@ class JenkinsVarsResolutionStrategy(
             !isJenkinsModeEnabled(context.documentUri) -> "Document is not in Jenkins mode"
             type != null && !type.isScriptSafe() -> "Enclosing class ${type.name} is not dispatched through the script"
             method != null && method.isStatic -> "Static method ${method.name} has no script instance"
-            scope != null && scope.declares(reference.name, context.targetNode is MethodCallExpression) ->
+            scope != null && scope.declares(reference.name, context.targetNode) ->
                 "'${reference.name}' is declared in the script class and shadows vars/"
             else -> null
         }

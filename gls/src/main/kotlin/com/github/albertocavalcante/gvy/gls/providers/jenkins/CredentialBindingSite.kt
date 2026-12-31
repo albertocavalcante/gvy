@@ -126,16 +126,20 @@ private fun GroovyAstModel.hasUnshadowedScope(
     if (capabilities.getGlobalVariables().any { it.name == name || it.name == "withCredentials" }) return false
     val scope = findEnclosingScope(this, site.call, uri)
     val scripts = getAllClassNodes().filter { it.isScriptSafe() && getUri(it) == uri }
-    return scope.hasRegisteredOwner(scripts, name) && hasUnshadowedAncestors(site, uri, name)
+    return scope.hasRegisteredOwner(scripts, site, name) && hasUnshadowedAncestors(site, uri, name)
 }
 
-private fun EnclosingScriptScope.hasRegisteredOwner(scripts: List<ClassNode>, name: String): Boolean {
+private fun EnclosingScriptScope.hasRegisteredOwner(
+    scripts: List<ClassNode>,
+    site: CredentialCall,
+    name: String,
+): Boolean {
     val owner = type ?: return false
-    return scripts.any { it === owner } && method?.isStatic != true && hasNoMemberShadow(name)
+    return scripts.any { it === owner } && method?.isStatic != true && hasNoMemberShadow(site, name)
 }
 
-private fun EnclosingScriptScope.hasNoMemberShadow(name: String): Boolean =
-    !declares(name, includeMethods = true) && !declares("withCredentials", includeMethods = true)
+private fun EnclosingScriptScope.hasNoMemberShadow(site: CredentialCall, name: String): Boolean =
+    !declares(name, site.call) && !declares("withCredentials", site.outer)
 
 private enum class ScopeEvidence { NOT_SCOPE, CLEAR, INVALID }
 

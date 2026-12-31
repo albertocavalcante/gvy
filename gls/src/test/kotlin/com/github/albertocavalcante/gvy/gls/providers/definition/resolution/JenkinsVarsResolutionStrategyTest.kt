@@ -27,8 +27,10 @@ import org.codehaus.groovy.ast.expr.ConstructorCallExpression
 import org.codehaus.groovy.ast.expr.DeclarationExpression
 import org.codehaus.groovy.ast.expr.EmptyExpression
 import org.codehaus.groovy.ast.expr.Expression
+import org.codehaus.groovy.ast.expr.MapEntryExpression
 import org.codehaus.groovy.ast.expr.MapExpression
 import org.codehaus.groovy.ast.expr.MethodCallExpression
+import org.codehaus.groovy.ast.expr.NamedArgumentListExpression
 import org.codehaus.groovy.ast.expr.PropertyExpression
 import org.codehaus.groovy.ast.expr.VariableExpression
 import org.codehaus.groovy.ast.stmt.BlockStatement
@@ -553,6 +555,57 @@ class JenkinsVarsResolutionStrategyTest {
         val call = MethodCallExpression(VariableExpression(field), "deploy", ArgumentListExpression())
 
         assertNotResolved(strategy, call, URI.create("file:///workspace/src/org/x/Foo.groovy"))
+    }
+
+    @Test
+    fun `Jenkins vars strategy resolves calls whose arguments do not fit inherited Object or Script overloads`() {
+        val script = scriptClass()
+
+        fun strategyFor(name: String, call: MethodCallExpression): JenkinsVarsResolutionStrategy {
+            val astModel = mockk<GroovyAstModel> {
+                every { getParent(call) } returns script
+                every { getParent(script) } returns null
+            }
+            return JenkinsVarsResolutionStrategy(capabilitiesWith(name), astModel = astModel)
+        }
+
+        val notifyZeroArgs = MethodCallExpression(VariableExpression("this"), "notify", ArgumentListExpression())
+        val notifyOneArg = MethodCallExpression(
+            VariableExpression("this"),
+            "notify",
+            ArgumentListExpression(ConstantExpression("a")),
+        )
+        val notifyNamedArg = MethodCallExpression(
+            VariableExpression("this"),
+            "notify",
+            ArgumentListExpression(
+                NamedArgumentListExpression(
+                    listOf(MapEntryExpression(ConstantExpression("channel"), ConstantExpression("c"))),
+                ),
+            ),
+        )
+        val evaluateOneArg = MethodCallExpression(
+            VariableExpression("this"),
+            "evaluate",
+            ArgumentListExpression(ConstantExpression("a")),
+        )
+        val evaluateTwoArgs = MethodCallExpression(
+            VariableExpression("this"),
+            "evaluate",
+            ArgumentListExpression(ConstantExpression("a"), ConstantExpression("b")),
+        )
+        val printOneArg = MethodCallExpression(
+            VariableExpression("this"),
+            "print",
+            ArgumentListExpression(ConstantExpression("a")),
+        )
+
+        assertNotResolved(strategyFor("notify", notifyZeroArgs), notifyZeroArgs, JENKINSFILE)
+        assertResolved(strategyFor("notify", notifyOneArg), notifyOneArg, JENKINSFILE)
+        assertResolved(strategyFor("notify", notifyNamedArg), notifyNamedArg, JENKINSFILE)
+        assertNotResolved(strategyFor("evaluate", evaluateOneArg), evaluateOneArg, JENKINSFILE)
+        assertResolved(strategyFor("evaluate", evaluateTwoArgs), evaluateTwoArgs, JENKINSFILE)
+        assertNotResolved(strategyFor("print", printOneArg), printOneArg, JENKINSFILE)
     }
 
     private class CallOnLocal(val strategy: JenkinsVarsResolutionStrategy, val call: MethodCallExpression)

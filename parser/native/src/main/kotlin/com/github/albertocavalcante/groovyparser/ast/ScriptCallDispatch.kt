@@ -98,7 +98,7 @@ private fun classifyScriptThisCall(
         enclosingMethod?.isStatic == true
     if (invalidOwner) return ScriptCallDispatch.OTHER
     val candidateScripts = enclosingType?.let(::listOf) ?: scriptClassesOf(astModel, uri)
-    val shadowedByMember = candidateScripts.any { it.declaresCallableMember(methodName) }
+    val shadowedByMember = candidateScripts.any { it.declaresScriptMember(methodName, call) }
     val shadowedByLocal = call.isImplicitThis && (
         ancestors.any { it.declaresLexicalVariableBefore(methodName, call) } ||
             isShadowedByScriptBodyLocal(enclosingMethod, candidateScripts, methodName, call)
@@ -225,9 +225,6 @@ private fun ASTNode.declaringClassOrSelf(): ClassNode? = when (this) {
     is PropertyNode -> declaringClass
     else -> null
 }
-
-private fun ClassNode.declaresCallableMember(name: String): Boolean =
-    methodsSafe(name).isNotEmpty() || getDeclaredField(name) != null || getProperty(name) != null
 
 private fun ASTNode.declaresLexicalVariableBefore(name: String, site: ASTNode): Boolean = when (this) {
     is ClosureExpression -> parameters?.any { it.name == name } == true
