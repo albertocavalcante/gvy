@@ -5,16 +5,14 @@ package com.github.albertocavalcante.gvy.gls.providers.ast
 
 import com.github.albertocavalcante.groovyparser.GroovyParserFacade
 import com.github.albertocavalcante.groovyparser.api.AnalysisCompilerPolicy
+import com.github.albertocavalcante.groovyparser.ast.NativeAstNode
+import com.github.albertocavalcante.groovyparser.ast.NativeAstTreeConverter
 import com.github.albertocavalcante.groovyparser.ast.NodeRelationshipTracker
 import com.github.albertocavalcante.groovyparser.ast.SymbolTable
 import com.github.albertocavalcante.groovyparser.ast.visitor.RecursiveAstVisitor
 import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
 import com.github.albertocavalcante.gvy.gls.services.DocumentProvider
 import com.github.albertocavalcante.gvy.source.DocumentVersion
-import com.github.albertocavalcante.gvy.viz.converters.CoreAstConverter
-import com.github.albertocavalcante.gvy.viz.converters.NativeAstConverter
-import com.github.albertocavalcante.gvy.viz.model.AstNodeDto
-import com.github.albertocavalcante.gvy.viz.model.CoreAstNodeDto
 import com.github.albertocavalcante.nativeapi.ParseOutcome
 import com.github.albertocavalcante.nativeapi.ParseRequest
 import com.github.albertocavalcante.nativeapi.ParseResult
@@ -56,14 +54,13 @@ import kotlin.test.assertTrue
 class AstRequestHandlerTest {
 
     private val compilationService = mockk<GroovyCompilationService>()
-    private val coreConverter = mockk<CoreAstConverter>()
-    private val nativeConverter = mockk<NativeAstConverter>()
+    private val nativeConverter = mockk<NativeAstTreeConverter>()
     private val documents = DocumentProvider()
 
     @Test
-    fun `getAst returns Core AST when requested`(): Unit = runTest {
+    fun `getAst returns Native AST when requested`(): Unit = runTest {
         val uri = "file:///test.groovy"
-        val params = AstParams(uri, "core")
+        val params = AstParams(uri, "native")
 
         val source = "class Example {}"
         val parseResult = GroovyParserFacade().parse(
@@ -79,24 +76,19 @@ class AstRequestHandlerTest {
                 parseResult
             val handler = AstRequestHandler(
                 compilationService,
-                coreConverter,
                 nativeConverter,
                 documents,
                 supervisedScope(),
             )
 
-            // Mock converter
-            val astDto = CoreAstNodeDto("node-1", "CompilationUnit", null, emptyList(), emptyMap())
-            // We are testing that the handler calls the converter.
-            // Note: GroovyParser.convertFromNative is a static call that runs on the real implementation.
-            // We mock the injected converter to return our expected DTO.
-            coEvery { coreConverter.convert(any(), source) } returns astDto
+            val astNode = NativeAstNode("node-1", "ModuleNode", null, emptyList(), emptyMap())
+            every { nativeConverter.convert(any(), source) } returns astNode
 
             val result = handler.getAst(params).await()
 
             assertNotNull(result)
-            assertEquals("core", result.parser)
-            val expectedJson = "{\"dtoKind\":\"core\", \"id\":\"node-1\", \"type\":\"CompilationUnit\", " +
+            assertEquals("native", result.parser)
+            val expectedJson = "{\"dtoKind\":\"native\", \"id\":\"node-1\", \"type\":\"ModuleNode\", " +
                 "\"range\":null, \"children\":[], \"properties\":{}}"
             val expectedElement = Json.parseToJsonElement(expectedJson)
             val actualElement = Json.parseToJsonElement(result.ast)
@@ -104,6 +96,24 @@ class AstRequestHandlerTest {
         } finally {
             parseResult.compilationUnit.classLoader.close()
         }
+    }
+
+    @Test
+    fun `getAst rejects legacy core parser with InvalidParams`(): Unit = runTest {
+        val uri = URI("file:///test.groovy")
+        documents.put(uri, "class Example {}", DocumentVersion.of(1))
+        val handler = AstRequestHandler(
+            compilationService,
+            nativeConverter,
+            documents,
+            supervisedScope(),
+        )
+
+        val error = assertFailsWith<ResponseErrorException> {
+            handler.getAst(AstParams(uri.toString(), "core")).await()
+        }
+        assertEquals(ResponseErrorCode.InvalidParams.value, error.responseError.code)
+        assertEquals("Unsupported AST parser: core", error.responseError.message)
     }
 
     @Test
@@ -119,21 +129,18 @@ class AstRequestHandlerTest {
         val realHandler =
             AstRequestHandler(
                 compilationService,
-                CoreAstConverter(),
-                NativeAstConverter(),
+                NativeAstTreeConverter(),
                 documents,
                 supervisedScope(),
             )
 
-        listOf("native", "core").forEach { parser ->
-            val result = realHandler.getAst(AstParams(uri.toString(), parser)).await()
-            val dto = Json.decodeFromString<AstNodeDto>(result.ast)
-            val cls = dto.children.single { it.properties["name"] == "Example" }
-            val after = cls.children.single {
-                it.properties["name"] == "after" && it.type in setOf("FieldNode", "FieldDeclaration")
-            }
-            assertEquals(null, after.range, parser)
+        val result = realHandler.getAst(AstParams(uri.toString(), "native")).await()
+        val dto = Json.decodeFromString<AstNodeDto>(result.ast)
+        val cls = dto.children.single { it.properties["name"] == "Example" }
+        val after = cls.children.single {
+            it.properties["name"] == "after" && it.type == "FieldNode"
         }
+        assertEquals(null, after.range, "native")
     }
 
     @Test
@@ -147,20 +154,17 @@ class AstRequestHandlerTest {
         coEvery { compilationService.compileTransient(uri, source, Phases.CANONICALIZATION) } returns parsed
         val handler = AstRequestHandler(
             compilationService,
-            CoreAstConverter(),
-            NativeAstConverter(),
+            NativeAstTreeConverter(),
             documents,
             supervisedScope(),
         )
         val hash = "ffde05cbe9db6557f55bd0d9388b9d60650c6ec0db82ce7c4fea0d7515ae943e"
 
-        for (parser in listOf("native", "core")) {
-            val result = handler.getAst(AstParams(uri.toString(), parser, hash)).await()
-            assertEquals(7, result.documentVersion)
-            assertEquals(hash, result.sourceHash)
-            val tree = Json.decodeFromString<AstNodeDto>(result.ast)
-            assertEquals("Fresh", tree.children.single { it.properties["name"] == "Fresh" }.properties["name"])
-        }
+        val result = handler.getAst(AstParams(uri.toString(), "native", hash)).await()
+        assertEquals(7, result.documentVersion)
+        assertEquals(hash, result.sourceHash)
+        val tree = Json.decodeFromString<AstNodeDto>(result.ast)
+        assertEquals("Fresh", tree.children.single { it.properties["name"] == "Fresh" }.properties["name"])
     }
 
     @Test
@@ -178,8 +182,7 @@ class AstRequestHandlerTest {
         }
         val handler = AstRequestHandler(
             compilationService,
-            CoreAstConverter(),
-            NativeAstConverter(),
+            NativeAstTreeConverter(),
             documents,
             supervisedScope(),
         )
@@ -195,13 +198,13 @@ class AstRequestHandlerTest {
         documents.put(uri, "class Fresh {}", DocumentVersion.of(1))
         val handler = AstRequestHandler(
             compilationService,
-            coreConverter,
             nativeConverter,
             documents,
             supervisedScope(),
         )
         val cases = listOf(
             AstParams(uri.toString(), "native", "wrong") to ResponseErrorCode.ContentModified,
+            AstParams(uri.toString(), "core") to ResponseErrorCode.InvalidParams,
             AstParams(uri.toString(), "unknown") to ResponseErrorCode.InvalidParams,
             AstParams("not a uri", "native") to ResponseErrorCode.InvalidParams,
             AstParams("file:relative.groovy", "native") to ResponseErrorCode.InvalidParams,
@@ -235,7 +238,6 @@ class AstRequestHandlerTest {
         }
         val handler = AstRequestHandler(
             compilationService,
-            coreConverter,
             nativeConverter,
             documents,
             supervisedScope(),
@@ -263,13 +265,12 @@ class AstRequestHandlerTest {
         }
         val handler = AstRequestHandler(
             compilationService,
-            CoreAstConverter(),
-            NativeAstConverter(),
+            NativeAstTreeConverter(),
             documents,
             supervisedScope(),
         )
         val error = assertFailsWith<ResponseErrorException> {
-            handler.getAst(AstParams(uri.toString(), "core")).await()
+            handler.getAst(AstParams(uri.toString(), "native")).await()
         }
         assertEquals(ResponseErrorCode.ContentModified.value, error.responseError.code)
     }
@@ -283,14 +284,13 @@ class AstRequestHandlerTest {
         )
         documents.put(uri, source, DocumentVersion.of(1))
         coEvery { compilationService.compileTransient(uri, source, Phases.CANONICALIZATION) } returns parsed
-        val dto = CoreAstNodeDto("node", "Module", null, emptyList(), emptyMap())
+        val node = NativeAstNode("node", "ModuleNode", null, emptyList(), emptyMap())
         every { nativeConverter.convert(any(), source) } answers {
             documents.update(uri, "class Newer {}", DocumentVersion.of(2))
-            dto
+            node
         }
         val handler = AstRequestHandler(
             compilationService,
-            coreConverter,
             nativeConverter,
             documents,
             supervisedScope(),
@@ -313,7 +313,6 @@ class AstRequestHandlerTest {
         documents.put(uri, source, DocumentVersion.of(1))
         val handler = AstRequestHandler(
             compilationService,
-            coreConverter,
             nativeConverter,
             documents,
             supervisedScope(),
@@ -327,12 +326,10 @@ class AstRequestHandlerTest {
             )
             for (result in unavailable) {
                 coEvery { compilationService.compileTransient(uri, source, Phases.CANONICALIZATION) } returns result
-                for (projection in listOf("native", "core")) {
-                    val error = assertFailsWith<ResponseErrorException> {
-                        handler.getAst(AstParams(uri.toString(), projection)).await()
-                    }
-                    assertEquals(ResponseErrorCode.RequestFailed.value, error.responseError.code, projection)
+                val error = assertFailsWith<ResponseErrorException> {
+                    handler.getAst(AstParams(uri.toString(), "native")).await()
                 }
+                assertEquals(ResponseErrorCode.RequestFailed.value, error.responseError.code, "native")
             }
         } finally {
             parsed.compilationUnit.classLoader.close()
@@ -375,11 +372,16 @@ class AstRequestHandlerTest {
                 parsed
             }
             val conversionFailure = IllegalStateException("controlled projection failure")
-            every { coreConverter.convert(any(), source) } throws conversionFailure
+            val converter = if (completion == LoaderCompletion.CONVERTER_FAILURE) {
+                mockk<NativeAstTreeConverter> {
+                    every { convert(any(), source) } throws conversionFailure
+                }
+            } else {
+                NativeAstTreeConverter()
+            }
             val handler = AstRequestHandler(
                 compilationService,
-                coreConverter,
-                NativeAstConverter(),
+                converter,
                 documents,
                 CoroutineScope(coroutineContext + requestOwner),
             )
@@ -399,7 +401,7 @@ class AstRequestHandlerTest {
         uri: URI,
         conversionFailure: IllegalStateException,
     ) {
-        val projection = if (completion == LoaderCompletion.CONVERTER_FAILURE) "core" else "native"
+        val projection = "native"
         when (completion) {
             LoaderCompletion.SUCCESS -> assertTrue(
                 handler.getAst(AstParams(uri.toString(), projection)).await().ast.isNotBlank(),

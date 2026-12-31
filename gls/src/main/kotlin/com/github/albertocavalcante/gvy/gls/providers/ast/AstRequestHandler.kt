@@ -3,13 +3,10 @@
 
 package com.github.albertocavalcante.gvy.gls.providers.ast
 
-import com.github.albertocavalcante.groovyparser.GroovyParser
+import com.github.albertocavalcante.groovyparser.ast.NativeAstTreeConverter
 import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
 import com.github.albertocavalcante.gvy.gls.services.DocumentProvider
 import com.github.albertocavalcante.gvy.gls.services.DocumentSnapshot
-import com.github.albertocavalcante.gvy.viz.converters.CoreAstConverter
-import com.github.albertocavalcante.gvy.viz.converters.NativeAstConverter
-import com.github.albertocavalcante.gvy.viz.model.AstNodeDto
 import com.github.albertocavalcante.nativeapi.ParseResult
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.currentCoroutineContext
@@ -37,8 +34,7 @@ data class AstResult(
 
 class AstRequestHandler(
     private val compilationService: GroovyCompilationService,
-    private val coreConverter: CoreAstConverter,
-    private val nativeConverter: NativeAstConverter,
+    private val nativeConverter: NativeAstTreeConverter,
     private val documents: DocumentProvider,
     private val coroutineScope: CoroutineScope,
 ) {
@@ -47,7 +43,7 @@ class AstRequestHandler(
         val uri = parseUri(params.uri)
         val requestedParser = params.parser ?: fail(ResponseErrorCode.InvalidParams, "Missing AST parser")
         val parser = requestedParser.lowercase()
-        if (parser != "core" && parser != "native") {
+        if (parser != "native") {
             fail(ResponseErrorCode.InvalidParams, "Unsupported AST parser: $requestedParser")
         }
         val snapshot = documents.getSnapshot(uri)
@@ -61,10 +57,7 @@ class AstRequestHandler(
             currentCoroutineContext().ensureActive()
             requireCurrent(uri, snapshot)
             val nativeAst = requireCanonicalAst(parsed, uri)
-            val astDto: AstNodeDto = when (parser) {
-                "core" -> coreConverter.convert(GroovyParser.convertFromNative(nativeAst), snapshot.content)
-                else -> nativeConverter.convert(nativeAst, snapshot.content)
-            }
+            val astDto: AstNodeDto = nativeConverter.convert(nativeAst, snapshot.content).toDto()
             val result = AstResult(
                 ast = Json.encodeToString<AstNodeDto>(astDto),
                 parser = requestedParser,

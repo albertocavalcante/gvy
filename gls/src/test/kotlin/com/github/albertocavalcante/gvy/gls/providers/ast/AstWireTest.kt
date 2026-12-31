@@ -45,6 +45,9 @@ class AstWireTest {
             """.trimMargin().replace("\n", ""),
             """{"jsonrpc":"2.0","id":7,"method":"groovy/ast","params":null}""",
             """{"jsonrpc":"2.0","id":8,"method":"groovy/ast"}""",
+            """{"jsonrpc":"2.0","id":9,"method":"groovy/ast",
+                |"params":{"uri":"file:///Wire.groovy","parser":"core"}}
+            """.trimMargin().replace("\n", ""),
         )
         val input = messages.joinToString("") { body ->
             "Content-Length: ${body.toByteArray(Charsets.UTF_8).size}\r\n\r\n$body"
@@ -64,7 +67,7 @@ class AstWireTest {
             val result = assertNotNull(responses[1]).getAsJsonObject("result")
             assertEquals(2, result.get("documentVersion").asInt)
             assertTrue(result.get("ast").asString.contains("Current"))
-            for (id in 2..8) {
+            for (id in 2..9) {
                 val error = assertNotNull(responses[id]).getAsJsonObject("error")
                 assertEquals(ResponseErrorCode.InvalidParams.value, error.get("code").asInt, "request $id")
             }
@@ -76,13 +79,13 @@ class AstWireTest {
     private fun readResponses(output: ByteArrayOutputStream): Map<Int, com.google.gson.JsonObject> {
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
         var responses = emptyMap<Int, com.google.gson.JsonObject>()
-        while (responses.size < 8 && System.nanoTime() < deadline) {
+        while (responses.size < 9 && System.nanoTime() < deadline) {
             val wire = output.toString(Charsets.UTF_8)
             val bodies = wire.split(Regex("Content-Length: \\d+\\r\\n\\r\\n"))
             responses = bodies.mapNotNull { body ->
                 runCatching { JsonParser.parseString(body).asJsonObject }.getOrNull()
             }.filter { it.has("id") && !it.get("id").isJsonNull }.associateBy { it.get("id").asInt }
-            if (responses.size < 8) Thread.sleep(10)
+            if (responses.size < 9) Thread.sleep(10)
         }
         return responses
     }

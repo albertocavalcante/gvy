@@ -3,12 +3,10 @@
 
 package com.github.albertocavalcante.gvy.gls.providers.ast
 
+import com.github.albertocavalcante.groovyparser.ast.NativeAstTreeConverter
 import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
 import com.github.albertocavalcante.gvy.gls.services.DocumentProvider
 import com.github.albertocavalcante.gvy.source.DocumentVersion
-import com.github.albertocavalcante.gvy.viz.converters.CoreAstConverter
-import com.github.albertocavalcante.gvy.viz.converters.NativeAstConverter
-import com.github.albertocavalcante.gvy.viz.model.AstNodeDto
 import kotlinx.coroutines.future.await
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.decodeFromString
@@ -31,31 +29,23 @@ class AstSnapshotIntegrationTest {
         val source = "class Current { String face = '😀' }\r\n"
         val documents = DocumentProvider().apply { put(uri, source, DocumentVersion.of(7)) }
         val compiler = GroovyCompilationService(documentProvider = documents)
-        val handler = AstRequestHandler(compiler, CoreAstConverter(), NativeAstConverter(), documents, this)
+        val handler = AstRequestHandler(compiler, NativeAstTreeConverter(), documents, this)
         try {
-            val cold = listOf("native", "core").associateWith { parser ->
-                handler.getAst(AstParams(uri.toString(), parser)).await()
-            }
+            val first = handler.getAst(AstParams(uri.toString(), "native")).await()
             assertNull(compiler.getCompiledSnapshot(uri))
             assertTrue(compiler.getWorkspaceSymbolIndex()?.implementationSnapshot?.containsKey(uri) != true)
             documents.put(uri, old, DocumentVersion.of(6))
             compiler.compile(uri, old)
             assertEquals(old, assertNotNull(compiler.getCompiledSnapshot(uri)).sourceText)
             documents.update(uri, source, DocumentVersion.of(7))
-            val warm = listOf("native", "core").associateWith { parser ->
-                handler.getAst(AstParams(uri.toString(), parser)).await()
-            }
+            val second = handler.getAst(AstParams(uri.toString(), "native")).await()
             assertEquals(old, assertNotNull(compiler.getCompiledSnapshot(uri)).sourceText)
-            for (parser in listOf("native", "core")) {
-                val first = cold.getValue(parser)
-                val second = warm.getValue(parser)
-                assertEquals(first.sourceHash, second.sourceHash)
-                assertEquals(7, second.documentVersion)
-                for (result in listOf(first, second)) {
-                    val tree = Json.decodeFromString<AstNodeDto>(result.ast)
-                    assertTrue(tree.children.any { it.properties["name"] == "Current" }, parser)
-                    assertTrue(tree.children.none { it.properties["name"] == "Old" }, parser)
-                }
+            assertEquals(first.sourceHash, second.sourceHash)
+            assertEquals(7, second.documentVersion)
+            for (result in listOf(first, second)) {
+                val tree = Json.decodeFromString<AstNodeDto>(result.ast)
+                assertTrue(tree.children.any { it.properties["name"] == "Current" }, "native")
+                assertTrue(tree.children.none { it.properties["name"] == "Old" }, "native")
             }
         } finally {
             compiler.clearCaches()
@@ -73,18 +63,16 @@ class AstSnapshotIntegrationTest {
             val compiler = GroovyCompilationService(documentProvider = documents)
             compiler.updateWorkspaceModel(root, emptyList(), listOf(root))
             assertTrue(path in compiler.workspaceManager.current().sources)
-            val handler = AstRequestHandler(compiler, CoreAstConverter(), NativeAstConverter(), documents, this)
+            val handler = AstRequestHandler(compiler, NativeAstTreeConverter(), documents, this)
             try {
                 val parsed = compiler.compileTransient(uri, source)
                 assertTrue(parsed.isSuccessful)
                 assertTrue(!parsed.outcome.isDegraded, parsed.outcome.toString())
-                for (parser in listOf("native", "core")) {
-                    val result = handler.getAst(AstParams(uri.toString(), parser)).await()
-                    val tree = Json.decodeFromString<AstNodeDto>(result.ast)
-                    val cls = tree.children.single { it.properties["name"] == "Alias" }
-                    assertTrue(cls.children.any { it.properties["name"] == "bufferOnly" }, parser)
-                    assertTrue(cls.children.none { it.properties["name"] == "diskOnly" }, parser)
-                }
+                val result = handler.getAst(AstParams(uri.toString(), "native")).await()
+                val tree = Json.decodeFromString<AstNodeDto>(result.ast)
+                val cls = tree.children.single { it.properties["name"] == "Alias" }
+                assertTrue(cls.children.any { it.properties["name"] == "bufferOnly" }, "native")
+                assertTrue(cls.children.none { it.properties["name"] == "diskOnly" }, "native")
             } finally {
                 compiler.clearCaches()
             }
