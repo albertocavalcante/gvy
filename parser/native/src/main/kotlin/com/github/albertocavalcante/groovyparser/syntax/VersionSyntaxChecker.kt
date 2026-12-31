@@ -83,7 +83,10 @@ object VersionSyntaxChecker {
         detect(module, source).mapNotNull { it.findingFor(target) }
 
     /** Every construct from the table found in [module], whatever the target, in source order. */
-    internal fun detect(module: ModuleNode, source: String): List<SyntaxOccurrence> {
+    internal fun detect(module: ModuleNode, source: String): List<SyntaxOccurrence> =
+        detect(module, source, lexSyntaxTokens(source))
+
+    internal fun detect(module: ModuleNode, source: String, tokens: List<SyntaxToken>): List<SyntaxOccurrence> {
         val lines = SourceLines(source)
         val findings = LinkedHashSet<SyntaxOccurrence>()
         val sink = { feature: GroovySyntaxFeature, range: SourceRange ->
@@ -96,7 +99,6 @@ object VersionSyntaxChecker {
             )
         }
         AstSyntaxScan.scan(module, lines, sink)
-        val tokens = lexSyntaxTokens(source)
         ShapeSyntaxScan(source, tokens, lines, sink).scan()
         TokenSyntaxScan(tokens, lines, sink).apply {
             scanTokens()
