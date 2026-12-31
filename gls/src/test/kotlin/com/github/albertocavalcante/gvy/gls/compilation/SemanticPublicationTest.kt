@@ -116,4 +116,17 @@ class SemanticPublicationTest {
         }
         assertTrue(indexer.isCurrent(uri, "class Example { def fresh() {} }"), "later work still publishes")
     }
+
+    @Test
+    fun `isRetired reports publications superseded by retireAllPublications`() {
+        indexer.begin(uri).use { before ->
+            assertFalse(indexer.isRetired(before))
+            indexer.retireAllPublications()
+            assertTrue(indexer.isRetired(before))
+            indexer.begin(uri).use { after ->
+                assertFalse(indexer.isRetired(after))
+                assertTrue(indexer.isRetired(before))
+            }
+        }
+    }
 }

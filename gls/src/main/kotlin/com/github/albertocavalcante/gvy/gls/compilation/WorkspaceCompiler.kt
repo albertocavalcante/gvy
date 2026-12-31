@@ -165,7 +165,8 @@ class WorkspaceCompiler(
         // Before its turn, so that a file that is gone loses its document at once.
         val stale = uris.filter(::needsRefresh)
         inTurn {
-            compileStale(stale.filter { workspaceCompiled.isSet || it in semanticIndexer })
+            // Re-check once it holds [turn]: while waiting, a file may have been refreshed, deleted, or opened.
+            compileStale(stale.filter { (workspaceCompiled.isSet || it in semanticIndexer) && needsRefresh(it) })
         }
     }
 
@@ -274,9 +275,11 @@ class WorkspaceCompiler(
     /**
      * Compiles [sources] in parallel, each in its own unit.
      *
-     * That can take minutes, and files may change meanwhile. One that was compiled before a file it needs changed, or
-     * with a list of classes that did not have that file's new ones, is compiled again: its own text is the same, so
-     * no later refresh would repair it. The snapshot returned is the one the last documents were built with.
+     * That can take minutes, and files may change meanwhile. One that was compiled before a file it needs changed,
+     * with a list of classes that did not have that file's new ones, or whose semantic publication was retired by a
+     * newer generation, is compiled again: its own text is the same, so no later refresh would repair it. The snapshot
+     * returned is the one the last documents were built with, omitting any file whose publication was still retired
+     * after [MAX_REPEATS] so the next refresh compiles it.
      */
     private suspend fun compileFiles(
         sources: List<Path>,
@@ -289,8 +292,9 @@ class WorkspaceCompiler(
         }
         var snapshot = start
         val results = compileAll(sources, workspace, snapshot.references, again).toMutableMap()
+        fun refused(): Set<Path> = results.filterValues { it.retired }.keys
         var now = references(workspace, snapshot)
-        var outdated = now.outdatedSince(snapshot, sources)
+        var outdated = (now.outdatedSince(snapshot, sources) + refused()).distinct()
         var round = 0
         while (outdated.isNotEmpty() && round < MAX_REPEATS) {
             round++
@@ -298,8 +302,9 @@ class WorkspaceCompiler(
             results += compileAll(outdated, workspace, now.references, again = true)
             snapshot = now
             now = references(workspace, snapshot)
-            outdated = now.outdatedSince(snapshot, sources)
+            outdated = (now.outdatedSince(snapshot, sources) + refused()).distinct()
         }
+        val stillRefused = refused()
         if (outdated.isNotEmpty()) {
             logger.warn { "Files keep changing: ${outdated.size} of ${sources.size} compiled are out of date" }
         }
@@ -311,7 +316,7 @@ class WorkspaceCompiler(
             errors = errors,
             success = errors.isEmpty(),
         )
-        return result to snapshot
+        return result to snapshot.without(stillRefused)
     }
 
     private suspend fun compileAll(
@@ -395,7 +400,13 @@ class WorkspaceCompiler(
             val errors = parseResult.diagnostics.filter { it.severity == ParserSeverity.ERROR }.map {
                 CompilationError(uri, it.message, "SEMANTIC_ANALYSIS")
             }
-            FileCompilationResult(uri, compiled = true, errors, parseResult.outcome.typesUnresolved)
+            FileCompilationResult(
+                uri,
+                compiled = true,
+                errors,
+                parseResult.outcome.typesUnresolved,
+                retired = semanticIndexer.isRetired(publication),
+            )
         } else {
             val errorMessage = if (parseResult.diagnostics.isNotEmpty()) {
                 parseResult.diagnostics.joinToString("; ") { it.message }
@@ -413,12 +424,13 @@ class WorkspaceCompiler(
         listOf(CompilationError(uri = uri, message = message, phase = "SEMANTIC_ANALYSIS")),
     )
 
-    /** One file's outcome: whether it produced an AST, and its errors. The AST itself is not kept. */
+    /** One file's outcome: whether it produced an AST, its errors, and whether a newer generation retired it. */
     private class FileCompilationResult(
         val uri: URI,
         val compiled: Boolean,
         val errors: List<CompilationError>,
         val typesUnresolved: Boolean = false,
+        val retired: Boolean = false,
     )
 
     /** File stat stamp used to avoid re-reading and hashing unchanged files across refreshes. */
@@ -452,6 +464,10 @@ class WorkspaceCompiler(
         /** What [source] declared, if it held the text with [hash]. */
         fun declaredIn(source: Path, hash: String): DeclaredClasses? =
             facts[source]?.takeIf { it.contentHash == hash }?.declared
+
+        /** Copy without [omitted] so the next refresh compiles them even when their text did not change. */
+        fun without(omitted: Set<Path>): WorkspaceSnapshot =
+            if (omitted.isEmpty()) this else WorkspaceSnapshot(facts - omitted)
 
         /** Those of [among] that changed since [earlier], or need or needed a file that did, or came or went. */
         fun outdatedSince(earlier: WorkspaceSnapshot, among: List<Path>): List<Path> {
