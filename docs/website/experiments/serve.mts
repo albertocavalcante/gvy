@@ -1,16 +1,30 @@
 // SPDX-FileCopyrightText: Alberto Cavalcante and the gvy contributors
 // SPDX-License-Identifier: Apache-2.0
-import { createServer } from 'node:http';
+import { createServer, type Server } from 'node:http';
 import { constants } from 'node:fs';
 import { open } from 'node:fs/promises';
 import { resolve, extname, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.wasm': 'application/wasm', '.pf_index': 'application/octet-stream' };
+const types: Readonly<Record<string, string>> = {
+  '.html': 'text/html',
+  '.js': 'text/javascript',
+  '.css': 'text/css',
+  '.json': 'application/json',
+  '.wasm': 'application/wasm',
+  '.pf_index': 'application/octet-stream',
+};
+
+export interface StaticAsset {
+  file: string;
+  bytes: Buffer;
+}
+
+export type AfterOpenHook = (file: string) => void | Promise<void>;
 
 // The built artifact and its parent directories are trusted; never follow a leaf symlink.
 // The optional callback lets the regression test replace a path after it has been opened.
-async function readLeaf(file, afterOpen) {
+async function readLeaf(file: string, afterOpen?: AfterOpenHook): Promise<Buffer | null> {
   const handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
     const info = await handle.stat();
@@ -23,7 +37,7 @@ async function readLeaf(file, afterOpen) {
   }
 }
 
-export async function readAsset(file, afterOpen) {
+export async function readAsset(file: string, afterOpen?: AfterOpenHook): Promise<StaticAsset> {
   let bytes = await readLeaf(file, afterOpen);
   if (bytes === null) {
     file = resolve(file, 'index.html');
@@ -33,10 +47,11 @@ export async function readAsset(file, afterOpen) {
   return { file, bytes };
 }
 
-export function staticServer(directory) {
+export function staticServer(directory: string): Server {
   const root = resolve(directory);
   return createServer(async (req, res) => {
     try {
+      if (!req.url) throw new Error('missing url');
       const pathname = decodeURIComponent(new URL(req.url, 'http://localhost').pathname);
       if (!pathname.startsWith('/gvy/')) throw new Error('outside base');
       const file = resolve(root, `.${pathname.slice(4)}`);
@@ -58,5 +73,7 @@ export function staticServer(directory) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
-  staticServer(process.argv[2]).listen(4321, '127.0.0.1');
+  const directory = process.argv[2];
+  if (!directory) throw new Error('Usage: node serve.mts <directory>');
+  staticServer(directory).listen(4321, '127.0.0.1');
 }

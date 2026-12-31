@@ -32,7 +32,7 @@ export default defineConfig({
   webServer: external
     ? undefined
     : {
-        command: "node tests/e2e/host.mjs",
+        command: "node tests/e2e/host.mts",
         url: "http://127.0.0.1:43219/gvy/",
         reuseExistingServer: false,
         timeout: 30000,

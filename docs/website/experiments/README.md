@@ -19,7 +19,7 @@ bun run build:astro
 bun run test
 ```
 
-`generate.mjs` projects canonical Markdown from `docs/user` into ignored Astro route files. Edit guides at their
+`generate.mts` projects canonical Markdown from `docs/user` into ignored Astro route files. Edit guides at their
 canonical sources, and the neutral home or 404 under `shared/`. Its AST link adapter follows the production projection
 policy: selected routes remain local and other relative links point to source files on GitHub. The reference edit link
 points to the extension manifest. Satteri supplies Markdown rendering and a static focusable-region adapter; Shiki's

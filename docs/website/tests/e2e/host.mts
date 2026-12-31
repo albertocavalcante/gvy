@@ -3,8 +3,9 @@
 import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
+
 const root = path.resolve("dist");
-const mime = {
+const mime: Readonly<Record<string, string>> = {
   ".html": "text/html",
   ".js": "text/javascript",
   ".css": "text/css",
@@ -14,8 +15,10 @@ const mime = {
   ".png": "image/png",
   ".woff2": "font/woff2",
 };
+
 createServer(async (req, res) => {
   try {
+    if (!req.url) throw new Error("missing url");
     const pathname = new URL(req.url, "http://localhost").pathname;
     if (!pathname.startsWith("/gvy/")) throw new Error("outside base");
     const relative = decodeURIComponent(pathname.slice(5));

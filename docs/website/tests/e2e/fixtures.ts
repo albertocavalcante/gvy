@@ -8,7 +8,7 @@ import {
   type Request,
 } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
-import { cancellationDisposition, requestKey } from "./cancellation.mjs";
+import { cancellationDisposition, requestKey } from "./cancellation.mts";
 
 export const test = base.extend({
   page: async ({ page, baseURL, browser }, use, testInfo) => {

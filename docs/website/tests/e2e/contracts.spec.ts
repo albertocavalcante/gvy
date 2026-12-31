@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Alberto Cavalcante and the gvy contributors
 // SPDX-License-Identifier: Apache-2.0
 import { test, expect } from "./fixtures";
-import { pages } from "../../content-map.mjs";
+import { pages } from "../../content-map.mts";
 import { readFileSync } from "node:fs";
 const inventory = JSON.parse(
   readFileSync(new URL("../../route-inventory.json", import.meta.url), "utf8"),

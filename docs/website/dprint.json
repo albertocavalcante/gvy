@@ -15,8 +15,8 @@
     "astro.config.ts",
     "playwright.config.ts",
     "tests/e2e/*.ts",
-    "tests/e2e/*.mjs",
-    "src/components/*.mjs"
+    "tests/e2e/*.mts",
+    "src/components/*.mts"
   ],
   "excludes": [
     "node_modules",
@@ -33,7 +33,7 @@
       "**/*.yml",
       "**/*.yaml",
       "**/*.ts",
-      "**/*.mjs"
+      "**/*.mts"
     ]
   },
   "plugins": [
