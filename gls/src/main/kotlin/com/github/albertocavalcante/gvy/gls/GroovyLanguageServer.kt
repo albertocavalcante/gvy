@@ -77,6 +77,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.future.future
+import kotlinx.coroutines.isActive
 import org.eclipse.lsp4j.ClientCapabilities
 import org.eclipse.lsp4j.InitializeParams
 import org.eclipse.lsp4j.InitializeResult
@@ -161,6 +162,9 @@ class GroovyLanguageServer(
     /** True once the client has requested `shutdown` (or the parent died and we shut down). */
     internal val shutdownRequested: Boolean
         get() = shutdownStarted.isSet
+
+    internal val isCoroutineScopeActive: Boolean
+        get() = coroutineScope.isActive
 
     private fun handleParentExit() {
         shutdownThenExit(reason = "parent exit")
@@ -470,33 +474,49 @@ class GroovyLanguageServer(
         run
     }
 
-    private fun doShutdown(): Any? {
+    internal fun doShutdown(
+        shutdownStartup: () -> Unit = startupManager::shutdown,
+        shutdownSharedPool: () -> Unit = ::shutdownGradleConnectionPool,
+        cancelRequests: () -> Unit = { coroutineScope.cancel() },
+        shutdownCompilation: () -> Unit = compilationService::shutdown,
+    ): Any? {
         logger.info { "Shutting down Groovy Language Server..." }
-        try {
-            startupManager.shutdown()
-
-            if (shutdownSharedPools) {
-                val poolShutdown = CompletableFuture.runAsync { GradleConnectionPool.shutdown() }
-                try {
-                    poolShutdown.get(GRADLE_POOL_SHUTDOWN_TIMEOUT_SECONDS, TimeUnit.SECONDS)
-                } catch (e: TimeoutException) {
-                    logger.warn {
-                        "Gradle connection pool shutdown exceeded $GRADLE_POOL_SHUTDOWN_TIMEOUT_SECONDS seconds; " +
-                            "continuing shutdown"
-                    }
-                    poolShutdown.cancel(true)
-                }
-            }
-
-            // Requests first, so none sees the compilation shutdown as a retirement to report.
-            coroutineScope.cancel()
-            compilationService.shutdown()
-        } catch (e: CancellationException) {
-            logger.debug(e) { "Coroutine scope cancelled during shutdown" }
-        } catch (e: Exception) {
-            logger.warn(e) { "Error during shutdown" }
+        runShutdownStep("startup manager", shutdownStartup)
+        if (shutdownSharedPools) {
+            runShutdownStep("Gradle connection pool", shutdownSharedPool)
         }
+        // Requests first, so none sees the compilation shutdown as a retirement to report.
+        runShutdownStep("coroutine scope", cancelRequests)
+        runShutdownStep("compilation service", shutdownCompilation)
         return null
+    }
+
+    private fun shutdownGradleConnectionPool() {
+        val poolShutdown = CompletableFuture.runAsync { GradleConnectionPool.shutdown() }
+        try {
+            poolShutdown.get(GRADLE_POOL_SHUTDOWN_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+        } catch (e: TimeoutException) {
+            logger.warn(e) {
+                "Gradle connection pool shutdown exceeded $GRADLE_POOL_SHUTDOWN_TIMEOUT_SECONDS seconds; " +
+                    "continuing shutdown"
+            }
+            poolShutdown.cancel(true)
+        } catch (e: InterruptedException) {
+            poolShutdown.cancel(true)
+            Thread.currentThread().interrupt()
+            throw e
+        }
+    }
+
+    @Suppress("TooGenericExceptionCaught")
+    private fun runShutdownStep(stepName: String, action: () -> Unit) {
+        try {
+            action()
+        } catch (e: CancellationException) {
+            logger.debug(e) { "Shutdown step '$stepName' cancelled" }
+        } catch (e: Exception) {
+            logger.error(e) { "Shutdown step '$stepName' failed; continuing shutdown" }
+        }
     }
 
     /** LSP: the server process exits with 0 if `shutdown` was requested first, otherwise 1. */

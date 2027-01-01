@@ -415,13 +415,17 @@ class SourceNavigationService(
      * - ~/.m2/repository/group/artifact/version/artifact-version.jar
      * - ~/.gradle/caches/.../group/artifact/version/.../artifact-version.jar
      */
-    private fun deriveCoordinates(jarPath: Path): MavenCoordinates? {
-        val pathStr = jarPath.toString()
-        val fileName = jarPath.fileName.toString()
+    internal fun deriveCoordinates(jarPath: Path): MavenCoordinates? {
+        val normalized = jarPath.normalize()
+        val fileName = normalized.fileName?.toString() ?: return null
+        val parts = normalized.map { it.toString() }
+        val pairIndex = parts.zipWithNext().indexOfLast {
+            it == ".m2" to "repository" || it == ".gradle" to "caches"
+        }
 
-        // Try to extract from Maven repository path
-        if (pathStr.contains(".m2/repository") || pathStr.contains(".gradle/caches")) {
-            return extractFromMavenPath(jarPath, fileName)
+        // Try to extract from Maven/Gradle repository path
+        if (pairIndex >= 0) {
+            return extractFromMavenPath(parts, pairIndex + 1, fileName)
         }
 
         // Try to extract from filename pattern: name-version.jar
@@ -431,11 +435,8 @@ class SourceNavigationService(
     /**
      * Extract coordinates from Maven repository path structure.
      */
-    private fun extractFromMavenPath(jarPath: Path, fileName: String): MavenCoordinates? {
-        val parts = jarPath.normalize().map { it.toString() }
-        val repoIndex = parts.indexOfLast { it == "repository" || it == "caches" }
-
-        if (repoIndex == -1 || repoIndex + MIN_MAVEN_COORDINATE_PARTS >= parts.size) {
+    private fun extractFromMavenPath(parts: List<String>, repoIndex: Int, fileName: String): MavenCoordinates? {
+        if (repoIndex + MIN_MAVEN_COORDINATE_PARTS >= parts.size) {
             return extractFromFilename(fileName)
         }
 

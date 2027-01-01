@@ -3,6 +3,7 @@
 
 package com.github.albertocavalcante.gvy.gls
 
+import kotlinx.coroutines.CancellationException
 import org.junit.jupiter.api.Test
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executor
@@ -90,5 +91,65 @@ class ShutdownWaitersTest {
         assertTrue(second.isDone)
         assertNull(second.get())
         assertTrue(executor.tasks.isEmpty(), "cleanup must not be queued twice")
+    }
+
+    @Test
+    fun `doShutdown runs remaining cleanup steps when startup manager shutdown throws`() {
+        val server = GroovyLanguageServer(exitProcess = {}, shutdownSharedPools = false)
+        val executed = mutableListOf<String>()
+        var compilationClosed = false
+
+        server.doShutdown(
+            shutdownStartup = {
+                executed += "startup"
+                error("startup shutdown failed")
+            },
+            shutdownCompilation = {
+                executed += "compilation"
+                compilationClosed = true
+            },
+        )
+
+        assertEquals(listOf("startup", "compilation"), executed)
+        assertTrue(compilationClosed, "compilationService.shutdown must still run after startupManager throws")
+        assertFalse(server.isCoroutineScopeActive, "coroutineScope must still be cancelled after startupManager throws")
+    }
+
+    @Test
+    fun `doShutdown isolates failures across all steps and still runs compilation shutdown`() {
+        val server = GroovyLanguageServer(exitProcess = {}, shutdownSharedPools = true)
+        val executed = mutableListOf<String>()
+
+        server.doShutdown(
+            shutdownStartup = {
+                executed += "startup"
+                error("startup failed")
+            },
+            shutdownSharedPool = {
+                executed += "pool"
+                error("pool failed")
+            },
+            cancelRequests = {
+                executed += "cancel"
+                throw CancellationException("scope cancelled")
+            },
+            shutdownCompilation = {
+                executed += "compilation"
+            },
+        )
+
+        assertEquals(listOf("startup", "pool", "cancel", "compilation"), executed)
+    }
+
+    @Test
+    fun `doShutdown does not swallow JVM Error`() {
+        val server = GroovyLanguageServer(exitProcess = {}, shutdownSharedPools = false)
+
+        assertFailsWith<AssertionError> {
+            server.doShutdown(
+                shutdownStartup = { throw AssertionError("fatal error") },
+                shutdownCompilation = {},
+            )
+        }
     }
 }

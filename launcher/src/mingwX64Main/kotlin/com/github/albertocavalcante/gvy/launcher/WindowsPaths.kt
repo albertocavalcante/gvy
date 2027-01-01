@@ -196,6 +196,8 @@ private fun windowsShortPath(path: String): ShortPathLookup = memScoped {
 
 internal fun windowsFail(message: String, status: UInt = 1u): Nothing {
     fputs("gvy launcher: $message\n", stderr)
+    // Piped stderr is fully buffered; flush before Win32 ExitProcess bypasses CRT stream teardown.
+    fflush(stderr)
     ExitProcess(status)
     error("ExitProcess returned")
 }
