@@ -76,7 +76,6 @@ object RuleRangeCalculator {
     )
 
     private val CHAR_RULES = mapOf(
-        "SpaceBeforeOpeningBrace" to '{',
         "SpaceAfterOpeningBrace" to '{',
         "SpaceBeforeClosingBrace" to '}',
         "SpaceAfterClosingBrace" to '}',

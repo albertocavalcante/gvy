@@ -644,6 +644,44 @@ class ConventionFixHandlersTest {
         assertConventionEdit("UnnecessarySetter", "obj.setFoo([1, 2])", 4, 18, "foo = [1, 2]")
     }
 
+    @Test
+    fun `setter handler refuses named arguments, chained calls, and value-context calls`() {
+        val handler = requireNotNull(FixHandlerRegistry.getHandler("UnnecessarySetter"))
+        val unsafeCases = listOf(
+            "a.setOpts(k: 1)" to "setOpts(k: 1)",
+            "a.setOpts('k': 1)" to "setOpts('k': 1)",
+            "a.setOpts(k: cond ? 1 : 2)" to "setOpts(k: cond ? 1 : 2)",
+            "b.setN(2).setN(3)" to "setN(2)",
+            "b.setN(2)?.toString()" to "setN(2)",
+            "b.setN(2)\n    .setN(3)" to "setN(2)",
+            "def x = b.setN(2)" to "setN(2)",
+            "return b.setN(2)" to "setN(2)",
+        )
+        for ((content, call) in unsafeCases) {
+            val firstLine = content.lines().first()
+            val start = firstLine.indexOf(call)
+            val diagnostic = TestDiagnosticFactory.createCodeNarcDiagnostic(
+                code = "UnnecessarySetter",
+                message = "Unnecessary setter call. Use property assignment instead.",
+                line = 0,
+                startChar = start,
+                endChar = start + call.length,
+            )
+            val edit = handler(FixContext(diagnostic, content, content.lines(), "file:///test.groovy"))
+            assertNull(edit, "Should refuse unsafe setter rewrite: $content")
+        }
+    }
+
+    @Test
+    fun `setter handler rewrites ternary, elvis, map literal, method reference, and safe index arguments`() {
+        assertConventionEdit("UnnecessarySetter", "a.setVal(cond ? 1 : 2)", 2, 22, "val = cond ? 1 : 2")
+        assertConventionEdit("UnnecessarySetter", "a.setVal(x ?: 'default')", 2, 24, "val = x ?: 'default'")
+        assertConventionEdit("UnnecessarySetter", "a.setMap([k: 1])", 2, 16, "map = [k: 1]")
+        assertConventionEdit("UnnecessarySetter", "a.setFn(String::valueOf)", 2, 24, "fn = String::valueOf")
+        assertConventionEdit("UnnecessarySetter", "a.setIdx(x?[0])", 2, 15, "idx = x?[0]")
+        assertConventionEdit("UnnecessarySetter", "a.setName('foo')", 2, 16, "name = 'foo'")
+    }
+
     // ========================================================================
     // End-to-end tests through real CodeNarc diagnostics and RuleRangeCalculator
     // ========================================================================

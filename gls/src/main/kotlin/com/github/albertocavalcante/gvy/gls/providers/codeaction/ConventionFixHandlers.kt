@@ -4,6 +4,7 @@
 package com.github.albertocavalcante.gvy.gls.providers.codeaction
 
 import com.github.albertocavalcante.groovyparser.tokens.GroovyTokenIndex
+import com.github.albertocavalcante.groovyparser.tokens.isStandaloneSingleArgSetterCall
 import com.github.albertocavalcante.gvy.diagnostics.codenarc.DotClassRangeCalculator
 import com.github.albertocavalcante.gvy.diagnostics.codenarc.ModifierRangeCalculator
 import com.github.albertocavalcante.gvy.source.Utf16LineIndex
@@ -104,59 +105,16 @@ internal fun fixUnnecessarySetter(context: FixContext): TextEdit? {
     val argument = match.groupValues[2]
     if (propertyPart.isEmpty() || argument.isBlank()) return null
 
-    val lineStart = Utf16LineIndex(context.content).lineStart(lineNumber)
-    val openOffset = lineStart + startChar + SET_PREFIX.length + propertyPart.length
+    val lineIndex = Utf16LineIndex(context.content)
+    if (lineIndex.lineLength(lineNumber) != line.length) return null
+    val lineStart = lineIndex.lineStart(lineNumber)
+    val callStartOffset = lineStart + startChar
+    val openOffset = callStartOffset + SET_PREFIX.length + propertyPart.length
     val closeOffset = lineStart + endChar - 1
     val tokens = GroovyTokenIndex.build(context.content)
-    if (!hasSingleArgument(context.content, openOffset, closeOffset, tokens)) return null
+    if (!tokens.isStandaloneSingleArgSetterCall(callStartOffset, openOffset, closeOffset)) return null
 
     return TextEdit(range, "${toPropertyName(propertyPart)} = $argument")
-}
-
-private class DelimiterBalance {
-    private var parens = 0
-    private var brackets = 0
-    private var braces = 0
-
-    fun accept(ch: Char, isFinal: Boolean): Boolean = when (ch) {
-        '(' -> {
-            parens++
-            true
-        }
-        ')' -> {
-            parens--
-            parens > 0 || (parens == 0 && isFinal)
-        }
-        '[' -> {
-            brackets++
-            true
-        }
-        ']' -> {
-            brackets--
-            brackets >= 0
-        }
-        '{' -> {
-            braces++
-            true
-        }
-        '}' -> {
-            braces--
-            braces >= 0
-        }
-        ',' -> !(parens == 1 && brackets == 0 && braces == 0)
-        else -> true
-    }
-
-    fun isBalanced(): Boolean = parens == 0 && brackets == 0 && braces == 0
-}
-
-private fun hasSingleArgument(content: String, openOffset: Int, closeOffset: Int, tokens: GroovyTokenIndex): Boolean {
-    if (!tokens.isCodeAt(openOffset) || !tokens.isCodeAt(closeOffset)) return false
-    val balance = DelimiterBalance()
-    val valid = (openOffset..closeOffset).all { offset ->
-        !tokens.isCodeAt(offset) || balance.accept(content[offset], offset == closeOffset)
-    }
-    return valid && balance.isBalanced()
 }
 
 /**

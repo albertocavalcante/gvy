@@ -5,6 +5,9 @@ package com.github.albertocavalcante.gvy.gls.providers.codeaction
 
 import com.github.albertocavalcante.groovyparser.tokens.GroovyTokenIndex
 import com.github.albertocavalcante.groovyparser.tokens.TokenContext
+import com.github.albertocavalcante.groovyparser.tokens.isControlFlowEmptyBodySemicolon
+import com.github.albertocavalcante.groovyparser.tokens.isGStringInterpolationBrace
+import com.github.albertocavalcante.groovyparser.tokens.overlapsString
 import com.github.albertocavalcante.gvy.source.Utf16LineIndex
 import com.github.albertocavalcante.gvy.source.Utf16Offset
 import org.eclipse.lsp4j.Position
@@ -17,15 +20,20 @@ private const val PACKAGE_KEYWORD = "package"
  * Fix handler for TrailingWhitespace rule.
  * Removes trailing whitespace from the affected line.
  */
+@Suppress("ReturnCount") // Multiple validation checks require early returns
 internal fun fixTrailingWhitespace(context: FixContext): TextEdit? {
     val lineNumber = context.diagnostic.range.start.line
-    if (lineNumber < 0 || lineNumber >= context.lines.size) {
-        return null
-    }
-
-    val line = context.lines[lineNumber]
+    val line = context.lines.getOrNull(lineNumber) ?: return null
     val trimmedLine = line.trimEnd()
-    if (line == trimmedLine) {
+    if (line == trimmedLine) return null
+
+    val lineIndex = Utf16LineIndex(context.content)
+    if (lineIndex.lineLength(lineNumber) != line.length) return null
+    val lineStart = lineIndex.lineStart(lineNumber)
+    val tokens = GroovyTokenIndex.build(context.content)
+    if (!tokens.hasCompleteLexicalCoverage ||
+        tokens.overlapsString(lineStart + trimmedLine.length, lineStart + line.length)
+    ) {
         return null
     }
 
@@ -47,6 +55,7 @@ internal fun fixUnnecessarySemicolon(context: FixContext): TextEdit? {
     val lineStart = lineIndex.lineStart(lineNumber)
     val tokens = GroovyTokenIndex.build(context.content)
     val semicolonIndex = findTrailingCodeSemicolon(context.content, lineStart, lineLength, tokens)
+        ?.takeUnless { tokens.isControlFlowEmptyBodySemicolon(lineStart + it) }
 
     return semicolonIndex?.let {
         TextEdit(Range(Position(lineNumber, it), Position(lineNumber, it + 1)), "")
@@ -69,6 +78,14 @@ internal fun fixConsecutiveBlankLines(context: FixContext): TextEdit? {
     // diagnostic can sit on the blank run or on the line just above it. Accept both conventions.
     val run = blankRunAt(lines, diagnosticLine) ?: blankRunAt(lines, diagnosticLine + 1) ?: return null
     if (run.last - run.first + 1 <= 1) {
+        return null
+    }
+
+    val lineIndex = Utf16LineIndex(context.content)
+    val editStart = lineIndex.offsetOf(run.first + 1, 0)
+    val editEnd = lineIndex.offsetOf(run.last + 1, 0)
+    val tokens = GroovyTokenIndex.build(context.content)
+    if (!tokens.hasCompleteLexicalCoverage || tokens.overlapsString(editStart, editEnd)) {
         return null
     }
 
@@ -113,15 +130,20 @@ internal fun fixBlankLineBeforePackage(context: FixContext): TextEdit? {
 internal fun fixSpaceBeforeOpeningBrace(context: FixContext): TextEdit? {
     val range = context.diagnostic.range
     val lineNumber = range.start.line
-    if (lineNumber < 0 || lineNumber >= context.lines.size) return null
+    val line = context.lines.getOrNull(lineNumber) ?: return null
 
-    val line = context.lines[lineNumber]
     val braceIndex = range.start.character
-    if (braceIndex < 0 || braceIndex >= line.length || line[braceIndex] != '{') {
-        return null
-    }
+    if (braceIndex <= 0 || braceIndex >= line.length) return null
+    if (line[braceIndex] != '{' || line[braceIndex - 1].isWhitespace()) return null
 
-    if (braceIndex > 0 && line[braceIndex - 1].isWhitespace()) {
+    val lineIndex = Utf16LineIndex(context.content)
+    if (lineIndex.lineLength(lineNumber) != line.length) return null
+    val braceOffset = lineIndex.lineStart(lineNumber) + braceIndex
+    val tokens = GroovyTokenIndex.build(context.content)
+    if (!tokens.hasCompleteLexicalCoverage ||
+        !tokens.isCodeAt(braceOffset) ||
+        tokens.isGStringInterpolationBrace(braceOffset)
+    ) {
         return null
     }
 

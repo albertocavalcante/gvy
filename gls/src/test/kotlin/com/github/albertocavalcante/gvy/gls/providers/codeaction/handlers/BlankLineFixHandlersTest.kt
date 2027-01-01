@@ -444,6 +444,31 @@ class BlankLineFixHandlersTest {
     }
 
     @Test
+    fun `consecutive blank lines handler refuses edits inside multi-line string literals`() {
+        val cases = listOf(
+            "def s = '''a\n\n\n\nb'''",
+            "def s = \"\"\"a\n\n\n\nb\"\"\"",
+            "def s = \"\"\"\${a}\n\n\n\${b}\"\"\"",
+            "def s = /a\n\n\n\nb/",
+            "def s = \$/a\n\n\n\nb/\$",
+            "def s = '''unclosed\n\n\n",
+        )
+        for (content in cases) {
+            for (line in 0..2) {
+                assertNull(
+                    runWhitespaceHandler("ConsecutiveBlankLines", content, line),
+                    "ConsecutiveBlankLines must not mutate multi-line string literal at line $line: $content",
+                )
+            }
+        }
+
+        val beforeString = "def x = 1\n\n\n'''hello'''"
+        val edit = assertNotNull(runWhitespaceHandler("ConsecutiveBlankLines", beforeString, 1))
+        assertEquals(Range(Position(2, 0), Position(3, 0)), edit.range)
+        assertEquals("", edit.newText)
+    }
+
+    @Test
     fun `blank line before package single blank works on blank line, line above and package line`() {
         val content = "// header\n\npackage foo" // blank at 1, package at 2
         for (line in 0..2) {

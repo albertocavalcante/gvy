@@ -70,6 +70,51 @@ class TokenAwareRuleRangeCalculatorTest {
     }
 
     @Test
+    fun `SpaceBeforeOpeningBrace - skips GString interpolation braces and already-spaced braces`() {
+        val gstringLine = "stage(\"deploy \${env}\"){ println 1 }"
+        val gstringViolation = createViolation(
+            "SpaceBeforeOpeningBrace",
+            "The opening brace should be preceded by a space",
+            gstringLine,
+        )
+        val gstringRange = RuleRangeCalculator.calculateRange(gstringViolation, gstringLine)
+        assertEquals(22 to 23, gstringRange)
+        assertRangeHighlights(gstringLine, gstringRange, "{")
+
+        val multiBraceLine = "xs.each { x -> if (x > 0){ println x } }"
+        val multiBraceViolation = createViolation(
+            "SpaceBeforeOpeningBrace",
+            "The opening brace should be preceded by a space",
+            multiBraceLine,
+        )
+        val multiBraceRange = RuleRangeCalculator.calculateRange(multiBraceViolation, multiBraceLine)
+        assertEquals(25 to 26, multiBraceRange)
+        assertRangeHighlights(multiBraceLine, multiBraceRange, "{")
+
+        val dollarSlashyLine = "stage \$/hello \${env}/\${ println 1 }"
+        val dollarSlashyViolation = createViolation(
+            "SpaceBeforeOpeningBrace",
+            "The opening brace should be preceded by a space",
+            dollarSlashyLine,
+        )
+        val dollarSlashyRange = RuleRangeCalculator.calculateRange(dollarSlashyViolation, dollarSlashyLine)
+        assertEquals(22 to 23, dollarSlashyRange)
+        assertRangeHighlights(dollarSlashyLine, dollarSlashyRange, "{")
+
+        val onlyInterpolation = "stage(\"deploy \${env}\")"
+        val onlyInterpolationViolation = createViolation(
+            "SpaceBeforeOpeningBrace",
+            "The opening brace should be preceded by a space",
+            onlyInterpolation,
+        )
+        assertRangeHighlights(
+            onlyInterpolation,
+            RuleRangeCalculator.calculateRange(onlyInterpolationViolation, onlyInterpolation),
+            "stage",
+        )
+    }
+
+    @Test
     fun `SpaceInsideParentheses - skips opening paren inside string literal`() {
         val sourceLine = "def s = \"(\"; foo( x )"
         val violation = createViolation(
