@@ -275,35 +275,17 @@ class LocalSymbolResolutionStrategy(private val astVisitor: GroovyAstModel, priv
      * should be resolved by SemanticDB or GlobalClass strategies.
      */
     private fun isLocallyDefinedClass(classNode: ClassNode, currentUri: URI): Boolean {
-        // Get the URI where this ClassNode is defined
         val classUri = astVisitor.getUri(classNode)
-
         logger.info { "=== isLocallyDefinedClass check ===" }
         logger.info { "ClassNode: ${classNode.name} at ${classNode.lineNumber}:${classNode.columnNumber}" }
         logger.info { "ClassNode URI from astVisitor: $classUri" }
         logger.info { "Current document URI: $currentUri" }
         logger.info { "ClassNode identity hash: ${System.identityHashCode(classNode)}" }
 
-        // CRITICAL: If we can't find the URI, it means this ClassNode is not tracked in our AST model.
-        // This could mean:
-        // 1. It's an external class (from classpath/JRT) - NOT locally defined
-        // 2. It's a class reference that hasn't been fully resolved yet
-        //
-        // We should check if there's a class with this name defined in the current document by searching
-        // getAllClassNodes(), but ONLY if we can find it by instance identity (not just by name).
+        // If untracked in AST model (external or unresolved reference), match by instance identity only.
         if (classUri == null) {
-            logger.debug {
-                "ClassNode ${classNode.name} has no URI in AST model"
-            }
-            // Try to find this class by checking if it (or its redirect) matches any class definition
-            // by instance identity. Name matching alone is insufficient because it would match references.
-            val redirectedClassNode = classNode.redirect()
-            val allClassNodes = astVisitor.getAllClassNodes()
-            val foundByIdentity = allClassNodes.any { localClass ->
-                val matchesCurrent = astVisitor.getUri(localClass) == currentUri
-                val matchesIdentity = localClass === classNode || localClass === redirectedClassNode
-                matchesCurrent && matchesIdentity
-            }
+            logger.debug { "ClassNode ${classNode.name} has no URI in AST model" }
+            val foundByIdentity = matchesLocalClassDefinitionByIdentity(classNode, currentUri)
             logger.debug {
                 "ClassNode ${classNode.name} foundByIdentity=$foundByIdentity in $currentUri (fallback search)"
             }
@@ -311,50 +293,53 @@ class LocalSymbolResolutionStrategy(private val astVisitor: GroovyAstModel, priv
         }
 
         if (classUri != currentUri) {
-            // Class is defined in a different file - not local
             logger.debug {
                 "ClassNode ${classNode.name} is defined in $classUri (current: $currentUri), not local"
             }
             return false
         }
 
-        // CRITICAL FIX: Even if the URI matches, we must verify this is an actual class DEFINITION
-        // (from ModuleNode.classes), not just a ClassNode reference from a constructor call or variable declaration.
-        // The RecursiveAstVisitor tracks ClassNode references (e.g., `new Calculator(10)`) with the current URI,
-        // but these are NOT class definitions.
-        //
-        // The issue: When `new Calculator(10)` is in Main.groovy, astVisitor.getUri(classNode) returns Main.groovy
-        // (the location of the REFERENCE), not Calculator.groovy (where Calculator is DEFINED).
-        // So we can't trust that classUri == currentUri means the class is defined here.
-        //
-        // Solution: Check if there's a class with this name in getAllClassNodes() that:
-        // 1. Is tracked with the current URI (meaning it's defined in this file)
-        // 2. Matches by instance identity (to ensure it's the actual definition, not a reference)
-        //
-        // But wait - the ClassNode from `new Calculator(10)` should NOT have currentUri if Calculator
-        // is defined in Calculator.groovy. If it does, that's the bug we're trying to fix.
-        //
-        // Actually, the real fix is simpler: We should check if this ClassNode is from ModuleNode.classes
-        // of the current document. Since getAllClassNodes() returns classes from all ModuleNodes, we need
-        // to filter to only those from the current document.
+        // Even if the URI matches, verify this is an actual class definition in the current document,
+        // not a ClassNode reference tracked with the reference site's URI (e.g., `new Calculator(10)`).
+        if (!isActualLocalDefinition(classNode, currentUri, classUri)) {
+            return false
+        }
+
+        if (!hasValidPosition(classNode)) {
+            logger.debug { "ClassNode ${classNode.name} has URI $classUri but no valid position" }
+            return false
+        }
+
+        if (redirectsToExternalDocument(classNode, currentUri)) {
+            return false
+        }
+
+        logger.debug { "ClassNode ${classNode.name} is local to $currentUri with valid position" }
+        return true
+    }
+
+    private fun matchesLocalClassDefinitionByIdentity(classNode: ClassNode, currentUri: URI): Boolean {
+        val redirectedClassNode = classNode.redirect()
+        return astVisitor.getAllClassNodes().any { localClass ->
+            astVisitor.getUri(localClass) == currentUri &&
+                (localClass === classNode || localClass === redirectedClassNode)
+        }
+    }
+
+    private fun isActualLocalDefinition(classNode: ClassNode, currentUri: URI, classUri: URI): Boolean {
         val allClassNodes = astVisitor.getAllClassNodes()
         logger.info { "All class nodes in AST model: ${allClassNodes.map { it.name }}" }
 
-        // Find all class definitions that are actually in the current document
         val classesInCurrentDoc = allClassNodes.filter { astVisitor.getUri(it) == currentUri }
         logger.info { "Classes in current document: ${classesInCurrentDoc.map { it.name }}" }
 
-        // Get the canonical (redirected) form of the classNode
         val redirectedClassNode = classNode.redirect()
         logger.info { "Checking if classNode or its redirect matches any class definition in current document" }
 
-        // Check if this classNode (or its redirect) matches any class definition in the current document
         val isActualDefinition = classesInCurrentDoc.any { localClass ->
             val match = localClass === classNode || localClass === redirectedClassNode
             if (match) {
-                logger.info {
-                    "Found matching class definition by instance identity: ${localClass.name}"
-                }
+                logger.info { "Found matching class definition by instance identity: ${localClass.name}" }
             }
             match
         }
@@ -363,35 +348,22 @@ class LocalSymbolResolutionStrategy(private val astVisitor: GroovyAstModel, priv
             logger.info {
                 "ClassNode ${classNode.name} has URI $classUri but is not a class definition in $currentUri"
             }
-            return false
         }
+        return isActualDefinition
+    }
 
-        // Verify it has a valid position
-        if (!hasValidPosition(classNode)) {
-            logger.debug {
-                "ClassNode ${classNode.name} has URI $classUri but no valid position"
-            }
-            return false
-        }
-
-        // Also check the redirected class (canonical definition)
+    private fun redirectsToExternalDocument(classNode: ClassNode, currentUri: URI): Boolean {
         val redirected = classNode.redirect()
-        if (redirected !== classNode) {
-            val redirectedUri = astVisitor.getUri(redirected)
-            if (redirectedUri != null && redirectedUri != currentUri) {
-                logger.debug {
-                    "ClassNode ${classNode.name} redirects to ${redirected.name} " +
-                        "in $redirectedUri (current: $currentUri), not local"
-                }
-                return false
+        if (redirected === classNode) return false
+        val redirectedUri = astVisitor.getUri(redirected)
+        val external = redirectedUri != null && redirectedUri != currentUri
+        if (external) {
+            logger.debug {
+                "ClassNode ${classNode.name} redirects to ${redirected.name} " +
+                    "in $redirectedUri (current: $currentUri), not local"
             }
         }
-
-        // Class has URI matching current document AND valid position - it's local
-        logger.debug {
-            "ClassNode ${classNode.name} is local to $currentUri with valid position"
-        }
-        return true
+        return external
     }
 
     private fun resolveLocalClassDefinition(classNode: ClassNode, currentUri: URI): ClassNode? {

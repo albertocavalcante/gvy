@@ -149,6 +149,7 @@ data class GroovyTextDocumentServiceOptions(
         },
 )
 
+@Suppress("TooManyFunctions") // LSP4J TextDocumentService requires 26 overrides plus document-lifecycle APIs
 class GroovyTextDocumentService(
     private val coroutineScope: CoroutineScope,
     private val compilationService: GroovyCompilationService,
@@ -526,11 +527,6 @@ class GroovyTextDocumentService(
         return collected.copy(diagnostics = parserDiagnostics(configuration, result) + collected.diagnostics)
     }
 
-    private fun parserDiagnostics(configuration: ServerConfiguration, result: CompilationResult): List<Diagnostic> {
-        val parserEnabled = configuration.diagnosticConfig.isProviderEnabled("parser", enabledByDefault = true)
-        return if (parserEnabled) result.diagnostics else emptyList()
-    }
-
     fun refreshOpenDocuments(changedSources: Set<URI>? = null) {
         if (changedSources == null || diagnosticsOrchestratorDelegate.isInitialized()) {
             diagnosticsOrchestrator.refreshAll(changedSources)
@@ -818,20 +814,6 @@ class GroovyTextDocumentService(
         }
     }
 
-    private fun executionCodeLenses(uri: URI, module: ModuleNode?): List<CodeLens> =
-        module?.let { discoverEntryPoints(it) }.orEmpty().map { entry ->
-            val position = Position(entry.line, 0)
-            CodeLens(
-                Range(position, position),
-                Command(
-                    "$(play) Run File",
-                    "groovy.runFile",
-                    listOf(mapOf("uri" to uri.toString(), "entryPoint" to entry.id)),
-                ),
-                null,
-            )
-        }
-
     override fun selectionRange(params: SelectionRangeParams): CompletableFuture<List<SelectionRange>?> {
         val request = runCatching { selectionRangeProvider.capture(params) }
         return coroutineScope.future { selectionRangeProvider.provide(request.getOrThrow()) }
@@ -927,3 +909,22 @@ class GroovyTextDocumentService(
         }
     }
 }
+
+private fun parserDiagnostics(configuration: ServerConfiguration, result: CompilationResult): List<Diagnostic> {
+    val parserEnabled = configuration.diagnosticConfig.isProviderEnabled("parser", enabledByDefault = true)
+    return if (parserEnabled) result.diagnostics else emptyList()
+}
+
+private fun executionCodeLenses(uri: URI, module: ModuleNode?): List<CodeLens> =
+    module?.let { discoverEntryPoints(it) }.orEmpty().map { entry ->
+        val position = Position(entry.line, 0)
+        CodeLens(
+            Range(position, position),
+            Command(
+                "$(play) Run File",
+                "groovy.runFile",
+                listOf(mapOf("uri" to uri.toString(), "entryPoint" to entry.id)),
+            ),
+            null,
+        )
+    }

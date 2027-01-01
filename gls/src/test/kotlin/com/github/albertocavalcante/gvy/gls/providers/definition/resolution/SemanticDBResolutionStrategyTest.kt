@@ -378,58 +378,34 @@ class SemanticDBResolutionStrategyTest {
         )
     }
 
+    private fun registerClassDocument(
+        uri: URI,
+        symbol: String,
+        name: String,
+        range: Range,
+        extraOccurrences: List<SymbolOccurrence> = emptyList(),
+    ) {
+        val doc = SemanticDocument(
+            uri = uri,
+            symbols = listOf(SymbolInfo(symbol, SymbolKind.CLASS, range, name, owner = null)),
+            occurrences = listOf(SymbolOccurrence(symbol, range, OccurrenceRole.DEFINITION)) + extraOccurrences,
+        )
+        semanticDb.updateDocument(uri, doc)
+    }
+
     @Test
     fun `should resolve most specific occurrence when ranges overlap`(): Unit = runBlocking {
-        // Given: Target class (Calculator)
-        val targetDoc = SemanticDocument(
-            uri = targetUri,
-            symbols = listOf(
-                SymbolInfo(
-                    symbol = "test/Target#",
-                    kind = SymbolKind.CLASS,
-                    range = Range(0, 0, 0, 12),
-                    name = "Target",
-                    owner = null,
-                ),
-            ),
-            occurrences = listOf(
-                SymbolOccurrence(
-                    symbol = "test/Target#",
-                    range = Range(0, 0, 0, 12),
-                    role = OccurrenceRole.DEFINITION,
-                ),
+        // Given: Target class and a Source file whose broad class occurrence overlaps a nested constructor call
+        registerClassDocument(targetUri, symbol = "test/Target#", name = "Target", range = Range(0, 0, 0, 12))
+        registerClassDocument(
+            sourceUri,
+            symbol = "test/Source#",
+            name = "Source",
+            range = Range(0, 0, 10, 0),
+            extraOccurrences = listOf(
+                SymbolOccurrence(symbol = "test/Target#", range = Range(5, 4, 5, 20), role = OccurrenceRole.CALL),
             ),
         )
-        semanticDb.updateDocument(targetUri, targetDoc)
-
-        // And: Source file with overlapping occurrences (Class covers Method Call)
-        val sourceDoc = SemanticDocument(
-            uri = sourceUri,
-            symbols = listOf(
-                SymbolInfo(
-                    symbol = "test/Source#",
-                    kind = SymbolKind.CLASS,
-                    range = Range(0, 0, 10, 0),
-                    name = "Source",
-                    owner = null,
-                ),
-            ),
-            occurrences = listOf(
-                // 1. Broad occurrence (Class definition) - covers the whole file
-                SymbolOccurrence(
-                    symbol = "test/Source#",
-                    range = Range(0, 0, 10, 0),
-                    role = OccurrenceRole.DEFINITION,
-                ),
-                // 2. Specific occurrence (Constructor call) - nested inside
-                SymbolOccurrence(
-                    symbol = "test/Target#", // Constructor usually resolves to class symbol or <init>
-                    range = Range(5, 4, 5, 20),
-                    role = OccurrenceRole.CALL,
-                ),
-            ),
-        )
-        semanticDb.updateDocument(sourceUri, sourceDoc)
 
         // When: Resolving at the call site (inside both ranges)
         val context = ResolutionContext(

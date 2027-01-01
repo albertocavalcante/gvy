@@ -648,43 +648,5 @@
     <ID>GroovyCompilerImport:WorkspaceClassLookup.kt$import org.codehaus.groovy.ast.ClassNode</ID>
     <ID>GroovyCompilerImport:WorkspaceClassLookup.kt$import org.codehaus.groovy.ast.ModuleNode</ID>
     <ID>GroovyCompilerImport:WorkspaceCompiler.kt$import org.codehaus.groovy.control.Phases</ID>
-    <ID>LargeClass:ConventionFixHandlersTest.kt$ConventionFixHandlersTest</ID>
-    <ID>LargeClass:FullCrossFileResolutionTest.kt$FullCrossFileResolutionTest</ID>
-    <ID>LargeClass:GroovySemanticTokenProviderTest.kt$GroovySemanticTokenProviderTest</ID>
-    <ID>LargeClass:HoverProviderTest.kt$HoverProviderTest</ID>
-    <ID>LargeClass:WhitespaceFixHandlersTest.kt$WhitespaceFixHandlersTest</ID>
-    <ID>LongMethod:CompletionProvider.kt$CompletionProvider$private suspend fun buildCompletionsList(ctx: CompletionContext): List&lt;CompletionItem></ID>
-    <ID>LongMethod:CompletionProvider.kt$CompletionProvider$suspend fun getContextualCompletions( uri: String, line: Int, character: Int, compilationService: GroovyCompilationService, semantics: GroovySemantics, content: String, ): List&lt;CompletionItem></ID>
-    <ID>LongMethod:CrossFileMemberCompletionTest.kt$CrossFileMemberCompletionTest.InheritedMemberCompletionTests$@Test @Disabled("Test infrastructure - needs WorkspaceSymbolIndex integration and inheritance support") fun `should show inherited method from parent class in another file`(): Unit</ID>
-    <ID>LongMethod:CrossFileReferenceProviderTest.kt$CrossFileReferenceProviderTest$@Test fun `test find references to class defined in another file`(): Unit</ID>
-    <ID>LongMethod:CrossFileReferenceProviderTest.kt$CrossFileReferenceProviderTest$@Test fun `test find references to field defined in another file`(): Unit</ID>
-    <ID>LongMethod:CrossFileReferenceProviderTest.kt$CrossFileReferenceProviderTest$@Test fun `test find references to method defined in another file`(): Unit</ID>
-    <ID>LongMethod:JavaSourceInspectorTest.kt$JavaSourceInspectorTest.RealWorldJavaSourceTest$@Test fun `parses realistic JDK Date class with full Javadoc`()</ID>
-    <ID>LongMethod:JavaSourceInspectorTest.kt$JavaSourceInspectorTest.RealWorldJavaSourceTest$@Test fun `parses realistic SimpleDateFormat class with pattern documentation`()</ID>
-    <ID>LongMethod:LintFixAction.kt$LintFixAction$@Suppress("ReturnCount") // Multiple early returns for clarity in validation chain private fun isValidRange(diagnostic: Diagnostic, lines: List&lt;String>, ruleName: String): Boolean</ID>
-    <ID>LongMethod:LocalSymbolResolutionStrategy.kt$LocalSymbolResolutionStrategy$private fun isLocallyDefinedClass(classNode: ClassNode, currentUri: URI): Boolean</ID>
-    <ID>LongMethod:LocalSymbolResolutionStrategyTest.kt$LocalSymbolResolutionStrategyTest$@Test fun `should NOT resolve cross-file constructor call - defer to other strategies`(): Unit</ID>
-    <ID>LongMethod:SemanticDBResolutionStrategyTest.kt$SemanticDBResolutionStrategyTest$@Test fun `should resolve most specific occurrence when ranges overlap`(): Unit</ID>
-    <ID>LongMethod:WorkspaceSymbolIndexTest.kt$WorkspaceSymbolIndexTest.ExtractParameterCountTests$@Test fun `findMethod with exact arity matches correct overload among many`()</ID>
-    <ID>LoopWithTooManyJumpStatements:SourceNavigationService.kt$SourceNavigationService$for</ID>
-    <ID>MagicNumber:LspCommand.kt$LspCommand$10</ID>
-    <ID>MagicNumber:LspCommand.kt$LspCommand$5</ID>
-    <ID>MaxLineLength:GroovyLanguageServer.kt$GroovyLanguageServer$"Gradle connection pool shutdown exceeded $GRADLE_POOL_SHUTDOWN_TIMEOUT_SECONDS seconds; continuing shutdown"</ID>
-    <ID>MaxLineLength:GroovyLanguageServer.kt$GroovyLanguageServer$"Sent status notification: health=${notification.health}, quiescent=${notification.quiescent}, message=${notification.message}"</ID>
-    <ID>MaximumLineLength:GroovyLanguageServer.kt$GroovyLanguageServer$ </ID>
-    <ID>ReturnCount:SourceNavigationService.kt$SourceNavigationService$private fun extractFromMavenPath(jarPath: Path, fileName: String): MavenCoordinates?</ID>
-    <ID>SwallowedException:GroovyLanguageServer.kt$GroovyLanguageServer$e: TimeoutException</ID>
-    <ID>SwallowedException:GroovyWorkspaceService.kt$GroovyWorkspaceService$e: Exception</ID>
-    <ID>SwallowedException:SourceNavigationService.kt$SourceNavigationService$e: Exception</ID>
-    <ID>TooGenericExceptionCaught:GroovyLanguageServer.kt$GroovyLanguageServer$e: Exception</ID>
-    <ID>TooGenericExceptionCaught:GroovyWorkspaceService.kt$GroovyWorkspaceService$e: Exception</ID>
-    <ID>TooGenericExceptionCaught:SourceNavigationService.kt$SourceNavigationService$e: Exception</ID>
-    <ID>TooManyFunctions:CompletionProvider.kt$CompletionProvider</ID>
-    <ID>TooManyFunctions:DocFormatter.kt$DocFormatter</ID>
-    <ID>TooManyFunctions:GroovyCompilationService.kt$GroovyCompilationService</ID>
-    <ID>TooManyFunctions:GroovyLanguageServer.kt$GroovyLanguageServer : LanguageServerLanguageClientAware</ID>
-    <ID>TooManyFunctions:GroovyTextDocumentService.kt$GroovyTextDocumentService : TextDocumentService</ID>
-    <ID>TooManyFunctions:InlineTagRenderer.kt$InlineTagRenderer</ID>
-    <ID>TooManyFunctions:ProjectStartupManager.kt$ProjectStartupManager</ID>
   </CurrentIssues>
 </SmellBaseline>

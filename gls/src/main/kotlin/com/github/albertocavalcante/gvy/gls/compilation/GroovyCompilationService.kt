@@ -49,7 +49,10 @@ import java.util.concurrent.ConcurrentHashMap
  * Facade service for Groovy compilation, delegating to specialized services for caching,
  * symbol indexing, AST access, classloader lifecycle, and orchestration.
  */
-@Suppress("LongParameterList") // all defaulted; the session decorator is a test seam for compile timing
+@Suppress(
+    "LongParameterList", // all defaulted; the session decorator is a test seam for compile timing
+    "TooManyFunctions", // compilation facade preserving 39 public and 23 internal delegation APIs
+)
 class GroovyCompilationService internal constructor(
     parentClassLoader: ClassLoader = ClassLoader.getPlatformClassLoader(),
     ioDispatcher: CoroutineDispatcher = Dispatchers.IO,

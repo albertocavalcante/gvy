@@ -1223,6 +1223,14 @@ class WorkspaceSymbolIndexTest {
             )
         }
 
+        private fun computeOverload(signature: String, line: Int, endColumn: Int): SymbolInfo = SymbolInfo(
+            symbol = "com/example/MyClass#compute($signature).",
+            kind = SymbolKind.METHOD,
+            range = Range(line, 4, line, endColumn),
+            name = "compute",
+            owner = "com/example/MyClass#",
+        )
+
         @Test
         fun `findMethod with exact arity matches correct overload among many`() {
             val classSymbol = SymbolInfo(
@@ -1232,57 +1240,22 @@ class WorkspaceSymbolIndexTest {
                 name = "MyClass",
                 owner = null,
             )
-            // Create 5 overloads with different arities
-            val method0 = SymbolInfo(
-                symbol = "com/example/MyClass#compute().",
-                kind = SymbolKind.METHOD,
-                range = Range(2, 4, 2, 20),
-                name = "compute",
-                owner = "com/example/MyClass#",
+            val symbols = listOf(
+                classSymbol,
+                computeOverload("", line = 2, endColumn = 20),
+                computeOverload("String", line = 4, endColumn = 30),
+                computeOverload("Map<String,Integer>", line = 6, endColumn = 50),
+                computeOverload("String,int", line = 8, endColumn = 40),
+                computeOverload("String,int,boolean", line = 10, endColumn = 50),
             )
-            val method1 = SymbolInfo(
-                symbol = "com/example/MyClass#compute(String).",
-                kind = SymbolKind.METHOD,
-                range = Range(4, 4, 4, 30),
-                name = "compute",
-                owner = "com/example/MyClass#",
-            )
-            val method2Generic = SymbolInfo(
-                symbol = "com/example/MyClass#compute(Map<String,Integer>).",
-                kind = SymbolKind.METHOD,
-                range = Range(6, 4, 6, 50),
-                name = "compute",
-                owner = "com/example/MyClass#",
-            )
-            val method2Simple = SymbolInfo(
-                symbol = "com/example/MyClass#compute(String,int).",
-                kind = SymbolKind.METHOD,
-                range = Range(8, 4, 8, 40),
-                name = "compute",
-                owner = "com/example/MyClass#",
-            )
-            val method3 = SymbolInfo(
-                symbol = "com/example/MyClass#compute(String,int,boolean).",
-                kind = SymbolKind.METHOD,
-                range = Range(10, 4, 10, 50),
-                name = "compute",
-                owner = "com/example/MyClass#",
-            )
-            val doc = SemanticDocument(
-                testUri1,
-                listOf(classSymbol, method0, method1, method2Generic, method2Simple, method3),
-                emptyList(),
-            )
-            index.updateDocument(testUri1, doc)
+            index.updateDocument(testUri1, SemanticDocument(testUri1, symbols, emptyList()))
 
-            // Test each arity
             val found0 = index.findMethod("com/example/MyClass", "compute", 0)
             assertNotNull(found0, "Should find arity 0")
             assertEquals("com/example/MyClass#compute().", found0?.symbolId)
 
             val found1 = index.findMethod("com/example/MyClass", "compute", 1)
             assertNotNull(found1, "Should find arity 1")
-            // Should match either the String or Map<String,Integer> version (first match)
             assertTrue(
                 found1?.symbolId == "com/example/MyClass#compute(String)." ||
                     found1?.symbolId == "com/example/MyClass#compute(Map<String,Integer>).",
@@ -1291,7 +1264,6 @@ class WorkspaceSymbolIndexTest {
 
             val found2 = index.findMethod("com/example/MyClass", "compute", 2)
             assertNotNull(found2, "Should find arity 2")
-            // Should match String,int version
             assertTrue(
                 found2?.symbolId == "com/example/MyClass#compute(String,int)." ||
                     found2?.symbolId == "com/example/MyClass#compute(Map<String,Integer>).",
@@ -1302,7 +1274,6 @@ class WorkspaceSymbolIndexTest {
             assertNotNull(found3, "Should find arity 3")
             assertEquals("com/example/MyClass#compute(String,int,boolean).", found3?.symbolId)
 
-            // Arity 4 should not exist
             assertNull(
                 index.findMethod("com/example/MyClass", "compute", 4),
                 "Should not find non-existent arity 4",

@@ -55,6 +55,7 @@ import java.nio.file.Path
 import java.nio.file.Paths
 
 private const val MILLIS_PER_SECOND = 1000L
+private val startupLogger = KotlinLogging.logger {}
 
 /**
  * Callback type for status updates.
@@ -191,7 +192,7 @@ class ProjectStartupManager(
 
         if (initParams == null) {
             logger.warn { "No saved initialization parameters - skipping dependency resolution" }
-            skipPhasesFrom(StartupPhase.WORKSPACE_SETUP)
+            skipPhasesFrom(startupPhases, StartupPhase.WORKSPACE_SETUP)
             selectGroovyRuntime(config, emptyList())
             onStatusUpdate(Health.Ok, true, "Ready (no workspace)", null, null, null, null)
             return
@@ -199,7 +200,7 @@ class ProjectStartupManager(
 
         val workspaceRoot = getWorkspaceRoot(initParams) ?: run {
             logger.info { "No workspace root found - running in light mode without dependencies" }
-            skipPhasesFrom(StartupPhase.WORKSPACE_SETUP)
+            skipPhasesFrom(startupPhases, StartupPhase.WORKSPACE_SETUP)
             selectGroovyRuntime(config, emptyList())
             onStatusUpdate(Health.Ok, true, "Ready (light mode)", null, null, null, null)
             return
@@ -219,7 +220,7 @@ class ProjectStartupManager(
         val jdkValidation = jdkValidator.performPreflightCheck(workspaceRoot, client, onStatusUpdate)
         if (jdkValidation == PreflightResult.Abort) {
             logger.info { "Aborting dependency resolution due to JDK incompatibility" }
-            skipPhasesFrom(StartupPhase.DEPENDENCIES_RESOLVE)
+            skipPhasesFrom(startupPhases, StartupPhase.DEPENDENCIES_RESOLVE)
             return
         }
 
@@ -293,28 +294,6 @@ class ProjectStartupManager(
         },
     )
 
-    /** Marks [first] and every phase after it as skipped; the phases run in [StartupPhase] order. */
-    private fun skipPhasesFrom(first: StartupPhase) {
-        startupPhases.skip(StartupPhase.entries.drop(first.ordinal))
-    }
-
-    /** Tells the client that dependency resolution is starting: a status update and, when connected, a message. */
-    private fun announceResolution(client: LanguageClient?, onStatusUpdate: StatusUpdateCallback) {
-        onStatusUpdate(Health.Ok, false, "Resolving build dependencies...", null, null, null, null)
-
-        if (client != null) {
-            logger.info { "Sending 'Resolving build dependencies' notification to client" }
-            client.showMessage(
-                MessageParams().apply {
-                    type = MessageType.Info
-                    message = "Resolving build dependencies..."
-                },
-            )
-        } else {
-            logger.warn { "Cannot send showMessage - client is null" }
-        }
-    }
-
     private fun initializeWorkspaces(workspaceRoot: Path, config: ServerConfiguration) {
         compilationService.initializeWorkspace(workspaceRoot)
         sourceRootWatchers.sync(compilationService.workspaceManager.getSourceRoots(), workspaceRoot)
@@ -386,24 +365,6 @@ class ProjectStartupManager(
         val newDependencyManager = DependencyManager(newBuildToolManager, coroutineScope, authority, targetObserver)
         dependencyManager = newDependencyManager
         return newDependencyManager
-    }
-
-    private fun createProgressCallback(
-        progressReporter: ProgressReporter,
-        client: LanguageClient?,
-        onStatusUpdate: StatusUpdateCallback,
-    ): (Int, String) -> Unit = { percentage, message ->
-        progressReporter.updateProgress(message, percentage)
-        // Send status update for dependency resolution progress
-        onStatusUpdate(Health.Ok, false, message, null, null, null, null)
-        if (message.contains("Downloading Gradle distribution")) {
-            client?.showMessage(
-                MessageParams().apply {
-                    type = MessageType.Info
-                    this.message = message
-                },
-            )
-        }
     }
 
     private data class CompletionCallbackContext(
@@ -501,7 +462,7 @@ class ProjectStartupManager(
         //   early, and the later phases record their real run once it happens.
         //   See: https://github.com/albertocavalcante/gvy/issues/2514
         context.dependencyPhase?.fail()
-        skipPhasesFrom(StartupPhase.WORKSPACE_MODEL_PUBLISH)
+        skipPhasesFrom(startupPhases, StartupPhase.WORKSPACE_MODEL_PUBLISH)
         selectGroovyRuntime(context.config, emptyList())
         context.textDocumentServiceRefresh()
         context.progressReporter.completeWithError("Failed to load dependencies: ${error.message}")
@@ -522,7 +483,7 @@ class ProjectStartupManager(
     private fun handleFailedResolution(context: CompletionCallbackContext, status: ResolutionStatus.Failed) {
         logger.error { "Dependency resolution failed: ${status.code} - ${status.message}" }
         context.dependencyPhase?.fail()
-        skipPhasesFrom(StartupPhase.WORKSPACE_MODEL_PUBLISH)
+        skipPhasesFrom(startupPhases, StartupPhase.WORKSPACE_MODEL_PUBLISH)
 
         // Select the Groovy version for no dependencies, together with its worker
         selectGroovyRuntime(context.config, emptyList())
@@ -565,17 +526,10 @@ class ProjectStartupManager(
         config: ServerConfiguration,
         requiredFeatures: Set<WorkerFeature> = emptySet(),
     ) {
-        val router = resolveWorkerRouter(config)
+        val router = resolveWorkerRouter(config, workerRouter)
         val selected = router.select(info, requiredFeatures)
         // One call for the version and its worker, so a racing selection cannot pair them with another's
         compilationService.updateGroovySelection(info, selected)
-    }
-
-    private fun resolveWorkerRouter(config: ServerConfiguration): WorkerRouter {
-        if (config.workerDescriptors.isEmpty()) {
-            return workerRouter
-        }
-        return WorkerRouterFactory.fromConfig(config)
     }
 
     /**
@@ -588,41 +542,7 @@ class ProjectStartupManager(
      * @param params The initialization parameters from the client.
      * @return The resolved [Path] to the workspace root, or null if it cannot be determined.
      */
-    fun getWorkspaceRoot(params: InitializeParams): Path? {
-        val workspaceFolders = params.workspaceFolders
-        if (!workspaceFolders.isNullOrEmpty()) {
-            return parseUri(workspaceFolders.first().uri, "workspace folder URI")
-        }
-
-        @Suppress("DEPRECATION")
-        val rootUri = params.rootUri
-
-        @Suppress("DEPRECATION")
-        val rootPath = params.rootPath
-
-        return when {
-            rootUri != null -> parseUri(rootUri, "root URI")
-            rootPath != null -> parsePath(rootPath, "root path")
-            else -> null
-        }
-    }
-
-    private fun parseUri(uriString: String, description: String): Path? = try {
-        Paths.get(URI.create(uriString))
-    } catch (e: IllegalArgumentException) {
-        logger.error(e) { "Invalid $description format: $uriString" }
-        null
-    } catch (e: FileSystemNotFoundException) {
-        logger.error(e) { "File system not found for $description: $uriString" }
-        null
-    }
-
-    private fun parsePath(pathString: String, description: String): Path? = try {
-        Paths.get(pathString)
-    } catch (e: InvalidPathException) {
-        logger.error(e) { "Invalid $description: $pathString" }
-        null
-    }
+    fun getWorkspaceRoot(params: InitializeParams): Path? = resolveWorkspaceRoot(params)
 
     fun waitForDependencies(timeoutSeconds: Long = 60): Boolean = when (waitForDependencyStatus(timeoutSeconds)) {
         ResolutionStatus.Success, is ResolutionStatus.Warning -> true
@@ -645,4 +565,80 @@ class ProjectStartupManager(
         workspaceIndexer.cancel()
         strategyRegistry.shutdown()
     }
+}
+
+private fun skipPhasesFrom(startupPhases: StartupPhaseRecorder, first: StartupPhase) {
+    startupPhases.skip(StartupPhase.entries.drop(first.ordinal))
+}
+
+private fun announceResolution(client: LanguageClient?, onStatusUpdate: StatusUpdateCallback) {
+    onStatusUpdate(Health.Ok, false, "Resolving build dependencies...", null, null, null, null)
+
+    if (client != null) {
+        startupLogger.info { "Sending 'Resolving build dependencies' notification to client" }
+        client.showMessage(
+            MessageParams().apply {
+                type = MessageType.Info
+                message = "Resolving build dependencies..."
+            },
+        )
+    } else {
+        startupLogger.warn { "Cannot send showMessage - client is null" }
+    }
+}
+
+private fun createProgressCallback(
+    progressReporter: ProgressReporter,
+    client: LanguageClient?,
+    onStatusUpdate: StatusUpdateCallback,
+): (Int, String) -> Unit = { percentage, message ->
+    progressReporter.updateProgress(message, percentage)
+    onStatusUpdate(Health.Ok, false, message, null, null, null, null)
+    if (message.contains("Downloading Gradle distribution")) {
+        client?.showMessage(
+            MessageParams().apply {
+                type = MessageType.Info
+                this.message = message
+            },
+        )
+    }
+}
+
+private fun resolveWorkerRouter(config: ServerConfiguration, defaultRouter: WorkerRouter): WorkerRouter =
+    if (config.workerDescriptors.isEmpty()) defaultRouter else WorkerRouterFactory.fromConfig(config)
+
+private fun resolveWorkspaceRoot(params: InitializeParams): Path? {
+    val workspaceFolders = params.workspaceFolders
+    if (!workspaceFolders.isNullOrEmpty()) {
+        return parseUri(workspaceFolders.first().uri, "workspace folder URI")
+    }
+
+    @Suppress("DEPRECATION")
+    val rootUri = params.rootUri
+
+    @Suppress("DEPRECATION")
+    val rootPath = params.rootPath
+
+    return when {
+        rootUri != null -> parseUri(rootUri, "root URI")
+        rootPath != null -> parsePath(rootPath, "root path")
+        else -> null
+    }
+}
+
+private fun parseUri(uriString: String, description: String): Path? = try {
+    Paths.get(URI.create(uriString))
+} catch (e: IllegalArgumentException) {
+    startupLogger.error(e) { "Invalid $description format: $uriString" }
+    null
+} catch (e: FileSystemNotFoundException) {
+    startupLogger.error(e) { "File system not found for $description: $uriString" }
+    null
+}
+
+private fun parsePath(pathString: String, description: String): Path? = try {
+    Paths.get(pathString)
+} catch (e: InvalidPathException) {
+    startupLogger.error(e) { "Invalid $description: $pathString" }
+    null
 }
