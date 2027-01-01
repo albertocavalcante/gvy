@@ -26,8 +26,8 @@ class JenkinsScenarioAssertionsTest {
         fixture.accepts(hover())
         fixture.rejects(null)
         fixture.rejects(hover("Groovy method echo(String message)"))
-        fixture.rejects(hover("## Jenkins Step: `error`\n\nSignal an error."))
-        fixture.rejects(hover("## Jenkins Step: `error`\n\n$ECHO_DOC"))
+        fixture.rejects(hover("$ERROR_TITLE\n\nSignal an error."))
+        fixture.rejects(hover("$ERROR_TITLE\n\n$ECHO_DOC"))
         fixture.rejects(hover(ECHO_TITLE))
     }
 
@@ -73,7 +73,8 @@ class JenkinsScenarioAssertionsTest {
     )
 
     private companion object {
-        const val ECHO_TITLE = "## Jenkins Step: `echo`"
+        const val ECHO_TITLE = "Jenkins Step\n\n```groovy\necho(message: String)\n```"
+        const val ERROR_TITLE = "Jenkins Step\n\n```groovy\nerror(message: String)\n```"
         const val ECHO_DOC = "Print a message to the build log."
     }
 }

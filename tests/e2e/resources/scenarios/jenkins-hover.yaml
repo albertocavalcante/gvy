@@ -24,9 +24,12 @@ steps:
   - assert:
       source: echoHover
       checks:
+        - id: echo.kind
+          jsonPath: $.contents.value
+          expect: { type: CONTAINS, value: "Jenkins Step" }
         - id: echo.step
           jsonPath: $.contents.value
-          expect: { type: CONTAINS, value: "Jenkins Step: `echo`" }
+          expect: { type: CONTAINS, value: "echo(" }
         - id: echo.documentation
           jsonPath: $.contents.value
           expect: { type: CONTAINS, value: "Print a message to the build log." }
