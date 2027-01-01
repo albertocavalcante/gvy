@@ -14,6 +14,7 @@
 
 # Snapshot files are compared byte for byte after CRLF normalization; keep them LF on every platform.
 tests/e2e/resources/snapshots/** text eol=lf
+gls/src/test/resources/hover/golden/** text eol=lf
 
 # License checks and distributed artifacts use the approved file bytes on every platform.
 /LICENSE text eol=lf

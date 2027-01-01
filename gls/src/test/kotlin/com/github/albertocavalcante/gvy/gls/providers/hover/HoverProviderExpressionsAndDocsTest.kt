@@ -19,6 +19,7 @@ import java.net.URI
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
@@ -200,53 +201,42 @@ class HoverProviderExpressionsAndDocsTest {
     }
 
     @Test
-    fun `provideHover returns hover for GString expressions`(): Unit = runTest {
-        val groovyCode = """
-        def name = "Alice"
-        def age = 30
-        def message = "Hello ${'$'}{name}, you are ${'$'}{age} years old"
-        def simple = "Welcome ${'$'}name!"
+    fun `provideHover stays quiet on plain GStrings while still hovering interpolated variables and map keys`(): Unit =
+        runTest {
+            val groovyCode = """
+            def name = "Alice"
+            def age = 30
+            def message = "Hello ${'$'}{name}, you are ${'$'}{age} years old"
+            def map = ["key_${'$'}name": 1]
 
-        println message
-        """.trimIndent()
+            println message
+            """.trimIndent()
 
-        val uri = URI.create("file:///gstring-test.groovy")
-        val result = compilationService.compile(uri, groovyCode)
-        assertTrue(result.isSuccess, "Compilation should succeed for GString test")
+            val uri = URI.create("file:///gstring-test.groovy")
+            documentProvider.put(uri, groovyCode)
+            val result = compilationService.compile(uri, groovyCode)
+            assertTrue(result.isSuccess, "Compilation should succeed for GString test")
 
-        // Test hovering over the GString itself
-        val hover1 = assertNotNull(
-            hoverProvider.provideHover(uri.toString(), Position(2, 15)), // On GString
-            "Expected hover for GString expression",
-        )
-        val content1 = hover1.contents.right.value
-        assertTrue(
-            content1.contains("GString") ||
-                content1.contains("Hello") ||
-                content1.contains("String"),
-            "Expected GString-related content but got: $content1",
-        )
+            // Plain GString literal text stays quiet (no AST noise)
+            val plainGStringHover = hoverProvider.provideHover(uri.toString(), Position(2, 15))
+            assertNull(plainGStringHover, "Expected null hover on plain GString literal")
 
-        // Test hovering over variable inside GString
-        val hover2 = assertNotNull(
-            hoverProvider.provideHover(uri.toString(), Position(2, 25)), // On "name" inside GString
-            "Expected hover for variable inside GString",
-        )
-        assertTrue(hover2.contents.right.value.isNotBlank())
+            // Hovering over an interpolated variable inside a GString still resolves to the variable
+            val varHover = assertNotNull(
+                hoverProvider.provideHover(uri.toString(), Position(2, 25)), // On "name" inside GString
+                "Expected hover for variable inside GString",
+            )
+            assertTrue(varHover.contents.right.value.contains("name"), varHover.contents.right.value)
 
-        // Test hovering over simple GString
-        val hover3 = assertNotNull(
-            hoverProvider.provideHover(uri.toString(), Position(3, 18)), // On simple GString
-            "Expected hover for simple GString expression",
-        )
-        val content3 = hover3.contents.right.value
-        assertTrue(
-            content3.contains("Welcome") ||
-                content3.contains("GString") ||
-                content3.contains("String"),
-            "Expected simple GString content but got: $content3",
-        )
-    }
+            // GString used as a Map key surfaces the GString map key hazard
+            val mapKeyHover = assertNotNull(
+                hoverProvider.provideHover(uri.toString(), Position(3, 13)), // On "key_" part of map key GString
+                "Expected contextual hazard hover for GString map key",
+            )
+            val mapKeyContent = mapKeyHover.contents.right.value
+            assertTrue(mapKeyContent.contains("GString map key"), mapKeyContent)
+            assertTrue(mapKeyContent.contains(".toString()"), mapKeyContent)
+        }
 
     @Test
     fun `provideHover handles enhanced method call with closures`(): Unit = runTest {

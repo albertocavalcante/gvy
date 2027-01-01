@@ -93,6 +93,12 @@ class GvyRuleSetProviderTest {
             Severity.Defect,
             Debt.TWENTY_MINS,
         ),
+        "HoverBoundary" to Expected(
+            "package com.github.albertocavalcante.gvy.gls.providers.hover.strategies\n" +
+                "import org.eclipse.lsp4j.Hover",
+            Severity.Maintainability,
+            Debt.TEN_MINS,
+        ),
     )
 
     /** More findings, by rule id, whose messages are worded or assembled differently from the snippets above. */
@@ -120,6 +126,20 @@ class GvyRuleSetProviderTest {
         "SwallowedCancellationInSuspend" to "fun f(s: Any) { launch { try { } catch (t: Throwable) { } } }",
         "UnclosedDirectoryStream" to "fun f(d: Any) = java.nio.file.Files.walk(d).forEach { }",
         "GlobalScopeUsage" to "fun f() { kotlinx.coroutines.GlobalScope.async { 1 } }",
+        "HoverBoundary" to
+            "package com.github.albertocavalcante.gvy.gls.providers.hover\nfun f() = Class.forName(\"x\")",
+        "HoverBoundary" to
+            "package com.github.albertocavalcante.gvy.gls.providers.hover\nfun f(n: Any) = n.getTypeClass()",
+        "HoverBoundary" to
+            "package com.github.albertocavalcante.gvy.gls.providers.hover\n" +
+            "fun f() = ClassHelper.make(String::class.java)",
+        "HoverBoundary" to
+            "package com.github.albertocavalcante.gvy.gls.providers.hover\nfun f(n: Any) = n.typeClass",
+        "HoverBoundary" to
+            "package com.github.albertocavalcante.gvy.gls.providers.hover\nval ref = Class::forName",
+        "HoverBoundary" to
+            "package com.github.albertocavalcante.gvy.gls.providers.hover\n" +
+            "import java.lang.Class.forName\nfun f() = forName(\"x\")",
     )
 
     /** Every rule, as the provider builds it from the `gvy` section of the YAML config at [resource]. */

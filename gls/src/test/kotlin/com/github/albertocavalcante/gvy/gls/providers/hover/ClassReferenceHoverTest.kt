@@ -19,8 +19,8 @@ class ClassReferenceHoverTest {
     @Test
     fun `class expression uses the declaring buffer documentation`(): Unit = runTest {
         classHover("    Object run() { Money.of(1) }") { content ->
+            assertContains(content, "demo.money")
             assertContains(content, "class Money")
-            assertContains(content, "demo.money.Money")
             assertContains(content, "An immutable amount of money.")
             assertFalse(content.contains("Caller documentation"), content)
             assertFalse(content.contains("ClassExpression@"), content)

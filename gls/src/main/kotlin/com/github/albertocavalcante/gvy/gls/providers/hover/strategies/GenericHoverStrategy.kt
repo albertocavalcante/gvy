@@ -5,8 +5,8 @@ package com.github.albertocavalcante.gvy.gls.providers.hover.strategies
 
 import com.github.albertocavalcante.gvy.gls.providers.hover.HoverContext
 import com.github.albertocavalcante.gvy.gls.providers.hover.HoverStrategy
+import com.github.albertocavalcante.gvy.gls.providers.hover.model.HoverModel
 import org.codehaus.groovy.ast.ASTNode
-import org.eclipse.lsp4j.Hover
 
 /**
  * Fallback strategy for generating hover information for any AST node.
@@ -16,7 +16,8 @@ import org.eclipse.lsp4j.Hover
  * all node types rather than a specific type.
  */
 class GenericHoverStrategy : HoverStrategy {
-    override fun canHandle(node: ASTNode): Boolean = true
+    // Plain literals are owned by LiteralHoverStrategy; declining them avoids evaluating HoverContentGenerator twice.
+    override fun canHandle(node: ASTNode): Boolean = !LiteralHoverStrategy.isLiteralNode(node)
 
-    override fun generateHover(node: ASTNode, context: HoverContext): Hover? = context.render(node)
+    override fun generateHover(node: ASTNode, context: HoverContext): HoverModel? = context.render(node)
 }

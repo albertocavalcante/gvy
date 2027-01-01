@@ -523,4 +523,51 @@ class SignatureFormatterTest {
         val formatted = SignatureFormatter.formatField(kindField)
         assertTrue(formatted.contains("KIND = 'final release'"), formatted)
     }
+
+    @Test
+    fun `omitDefaultPublic strips public while preserving non-default modifiers`() {
+        val options = SignatureFormatter.Options(maxLineLength = 56, omitDefaultPublic = true)
+        val owner = ClassNode("demo.Sample", Modifier.PUBLIC or Modifier.ABSTRACT, ClassHelper.OBJECT_TYPE)
+        val publicStaticMethod = MethodNode(
+            "compute",
+            Modifier.PUBLIC or Modifier.STATIC,
+            ClassHelper.int_TYPE,
+            arrayOf(Parameter(ClassHelper.STRING_TYPE, "input")),
+            ClassNode.EMPTY_ARRAY,
+            null,
+        )
+        val privateField = FieldNode(
+            "secret",
+            Modifier.PRIVATE or Modifier.FINAL,
+            ClassHelper.STRING_TYPE,
+            owner,
+            null,
+        )
+        val publicField = FieldNode("count", Modifier.PUBLIC, ClassHelper.int_TYPE, owner, null)
+
+        assertEquals("abstract class Sample", SignatureFormatter.formatClass(owner, options))
+        assertEquals("static int compute(String input)", SignatureFormatter.formatMethod(publicStaticMethod, options))
+        assertEquals("private final String secret", SignatureFormatter.formatField(privateField, options))
+        assertEquals("int count", SignatureFormatter.formatField(publicField, options))
+    }
+
+    @Test
+    fun `maxLineLength 56 wraps method parameters that exceed 56 characters`() {
+        val options = SignatureFormatter.Options(maxLineLength = 56, omitDefaultPublic = true)
+        val method = MethodNode(
+            "transferFunds",
+            Modifier.PUBLIC,
+            ClassHelper.boolean_TYPE,
+            arrayOf(
+                Parameter(ClassHelper.STRING_TYPE, "sourceAccount"),
+                Parameter(ClassHelper.STRING_TYPE, "targetAccount"),
+            ),
+            ClassNode.EMPTY_ARRAY,
+            null,
+        )
+
+        val formatted = SignatureFormatter.formatMethod(method, options)
+        assertTrue(formatted.contains("\n    String sourceAccount,"), formatted)
+        assertTrue(formatted.contains("\n    String targetAccount\n)"), formatted)
+    }
 }

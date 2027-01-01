@@ -3,8 +3,8 @@
 
 package com.github.albertocavalcante.gvy.gls.providers.hover
 
+import com.github.albertocavalcante.gvy.gls.providers.hover.model.HoverModel
 import org.codehaus.groovy.ast.ASTNode
-import org.eclipse.lsp4j.Hover
 import kotlin.reflect.KClass
 
 // TODO(#807): Add test coverage for TypedHoverStrategy base class.
@@ -30,21 +30,21 @@ import kotlin.reflect.KClass
 abstract class TypedHoverStrategy<T : ASTNode>(private val nodeType: KClass<T>) : HoverStrategy {
     override fun canHandle(node: ASTNode): Boolean = nodeType.isInstance(node)
 
-    override fun generateHover(node: ASTNode, context: HoverContext): Hover? {
+    override fun generateHover(node: ASTNode, context: HoverContext): HoverModel? {
         if (!canHandle(node)) return null
         @Suppress("UNCHECKED_CAST")
         return generateTypedHover(node as T, context)
     }
 
     /**
-     * Generate hover content for the strongly-typed node.
+     * Generate hover model for the strongly-typed node.
      * Default implementation delegates to the content generator.
      *
      * Override this method if custom hover generation logic is needed.
      *
      * @param node The AST node (already cast to the correct type)
      * @param context Additional context needed for hover generation
-     * @return Hover information, or null if unable to generate
+     * @return Hover model, or null if unable to generate
      */
-    protected open fun generateTypedHover(node: T, context: HoverContext): Hover? = context.render(node)
+    protected open fun generateTypedHover(node: T, context: HoverContext): HoverModel? = context.render(node)
 }

@@ -4,11 +4,7 @@
 package com.github.albertocavalcante.gvy.gls.providers.hover.model
 
 private val FENCE_OPEN_REGEX = Regex("""^[ ]{0,3}(`{3,}|~{3,})([^\n]*)$""")
-private val RAW_HTML_TAG_REGEX = Regex("""<(/?[a-zA-Z][^>\n]*)>""")
-private val REFERENCE_LINK_DEF_REGEX = Regex(
-    """(?m)^[ ]{0,3}\[([^\]\n]+)]:[ \t]*(?:\n[ \t]*)?(<[^>\n]*>|\S+)""" +
-        """(?:[ \t]+(?:"[^"\n]*"|'[^'\n]*'|\([^)\n]*\)))?[ \t]*$""",
-)
+private val RAW_HTML_TAG_REGEX = Regex("""<(/?[a-zA-Z][^>]*)>""")
 
 /**
  * Compiler-free Markdown sanitizer for untrusted hover text.
@@ -71,12 +67,7 @@ internal object MarkdownSanitizer {
         return out.toString()
     }
 
-    private fun neutralizeReferenceLinkDefinitions(text: String): String =
-        REFERENCE_LINK_DEF_REGEX.replace(text) { match ->
-            if (isEscaped(text, match.range.first)) return@replace match.value
-            val dest = match.groupValues[2]
-            if (isAllowedLinkDestination(dest)) match.value else match.groupValues[1]
-        }
+    private fun neutralizeReferenceLinkDefinitions(text: String): String = neutralizeUnsafeReferenceDefinitions(text)
 
     private fun transformOutsideCodeFences(text: String, transform: (String) -> String): String {
         val result = mutableListOf<String>()
@@ -169,7 +160,7 @@ internal object MarkdownSanitizer {
             parsed.label
         }
         return when {
-            safe && keepSafeAsMarkdown -> "[$safeLabel](${parsed.rawTarget})"
+            safe && keepSafeAsMarkdown -> "[$safeLabel](${sanitizeSafeLinkTarget(parsed.rawTarget, dest)})"
             safe && CodeFence.isSafeExternalUrl(dest) -> "$safeLabel ($dest)"
             else -> safeLabel
         }

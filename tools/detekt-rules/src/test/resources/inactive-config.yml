@@ -33,3 +33,5 @@ gvy:
     active: false
   GlobalScopeUsage:
     active: false
+  HoverBoundary:
+    active: false

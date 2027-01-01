@@ -242,6 +242,18 @@ tasks.test {
     val junitTimeoutProperty = "junit.jupiter.execution.timeout.default"
     systemProperty(junitTimeoutProperty, "300s")
 
+    // Forward -DupdateGolden=true for golden snapshot test regeneration (e.g. HoverGoldenTest).
+    val updateGoldenProperty = providers.systemProperty("updateGolden")
+    jvmArgumentProviders.add(
+        CommandLineArgumentProvider {
+            if (updateGoldenProperty.orNull.equals("true", ignoreCase = true)) {
+                listOf("-DupdateGolden=true")
+            } else {
+                emptyList()
+            }
+        },
+    )
+
     // ============================================================================
     // TEST MONITORING & DEADLOCK DETECTION
     // ============================================================================

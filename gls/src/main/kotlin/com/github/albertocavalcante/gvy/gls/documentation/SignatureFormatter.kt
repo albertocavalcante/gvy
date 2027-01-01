@@ -42,6 +42,7 @@ object SignatureFormatter {
         val maxLineLength: Int = 80,
         // Break params to multiple lines if long
         val multilineParams: Boolean = true,
+        val omitDefaultPublic: Boolean = false,
     )
 
     /**
@@ -62,7 +63,7 @@ object SignatureFormatter {
 
         // Modifiers
         if (options.showModifiers) {
-            val mods = formatModifiers(displayModifiers)
+            val mods = formatModifiers(displayModifiers, options.omitDefaultPublic)
             if (mods.isNotBlank()) {
                 append(mods)
                 append(" ")
@@ -126,7 +127,7 @@ object SignatureFormatter {
 
         // Modifiers
         if (options.showModifiers) {
-            val mods = formatModifiers(classDisplayModifiers(classNode))
+            val mods = formatModifiers(classDisplayModifiers(classNode), options.omitDefaultPublic)
             if (mods.isNotBlank()) {
                 append(mods)
                 append(" ")
@@ -173,7 +174,7 @@ object SignatureFormatter {
 
         // Modifiers
         if (options.showModifiers) {
-            val mods = formatModifiers(field.modifiers)
+            val mods = formatModifiers(field.modifiers, options.omitDefaultPublic)
             if (mods.isNotBlank()) {
                 append(mods)
                 append(" ")
@@ -242,9 +243,9 @@ object SignatureFormatter {
     /**
      * Format modifiers (public, private, static, final, etc.).
      */
-    private fun formatModifiers(modifiers: Int): String {
+    private fun formatModifiers(modifiers: Int, omitDefaultPublic: Boolean = false): String {
         val parts = mutableListOf<String>()
-        if (Modifier.isPublic(modifiers)) parts += "public"
+        if (Modifier.isPublic(modifiers) && !omitDefaultPublic) parts += "public"
         if (Modifier.isPrivate(modifiers)) parts += "private"
         if (Modifier.isProtected(modifiers)) parts += "protected"
         if (Modifier.isStatic(modifiers)) parts += "static"

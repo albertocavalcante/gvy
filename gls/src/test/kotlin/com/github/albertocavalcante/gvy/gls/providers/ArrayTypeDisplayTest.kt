@@ -83,8 +83,8 @@ class ArrayTypeDisplayTest {
             ).provideHover(nestedUri.toString(), position),
         ).contents.right.value
 
+        assertTrue("Outer" in text, text)
         assertTrue("Outer.Inner[] wrap(Outer.Inner[] xs)" in text, text)
-        assertTrue("**Return Type**: Outer.Inner[]" in text, text)
         assertTrue("$" !in text, text)
     }
 

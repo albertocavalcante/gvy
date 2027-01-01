@@ -44,6 +44,7 @@ class GvyRuleSetProvider : RuleSetProvider {
             SwallowedCancellationInSuspend(config),
             UnclosedDirectoryStream(config),
             GlobalScopeUsage(config),
+            HoverBoundary(config),
         ),
     )
 }

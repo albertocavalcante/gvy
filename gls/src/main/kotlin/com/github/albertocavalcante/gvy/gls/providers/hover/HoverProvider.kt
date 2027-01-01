@@ -12,7 +12,6 @@ import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
 import com.github.albertocavalcante.gvy.gls.config.ModeResolver
 import com.github.albertocavalcante.gvy.gls.converters.toGroovyPosition
 import com.github.albertocavalcante.gvy.gls.documentation.DocExtractor
-import com.github.albertocavalcante.gvy.gls.documentation.DocFormatter
 import com.github.albertocavalcante.gvy.gls.documentation.Documentation
 import com.github.albertocavalcante.gvy.gls.documentation.DocumentationProvider
 import com.github.albertocavalcante.gvy.gls.errors.GroovyLspException
@@ -20,8 +19,9 @@ import com.github.albertocavalcante.gvy.gls.errors.InvalidPositionException
 import com.github.albertocavalcante.gvy.gls.errors.NodeNotFoundAtPositionException
 import com.github.albertocavalcante.gvy.gls.errors.SymbolResolutionException
 import com.github.albertocavalcante.gvy.gls.errors.invalidPosition
-import com.github.albertocavalcante.gvy.gls.providers.hover.model.CodeFence
 import com.github.albertocavalcante.gvy.gls.providers.hover.model.HoverRenderProfile
+import com.github.albertocavalcante.gvy.gls.providers.hover.model.HoverRenderer
+import com.github.albertocavalcante.gvy.gls.providers.hover.model.withDocumentation
 import com.github.albertocavalcante.gvy.gls.providers.hover.strategies.ClassDeclarationHoverStrategy
 import com.github.albertocavalcante.gvy.gls.providers.hover.strategies.ClosureHoverStrategy
 import com.github.albertocavalcante.gvy.gls.providers.hover.strategies.ConstructorCallHoverStrategy
@@ -59,10 +59,7 @@ import org.codehaus.groovy.ast.expr.MethodCallExpression
 import org.codehaus.groovy.ast.expr.PropertyExpression
 import org.codehaus.groovy.ast.expr.VariableExpression
 import org.eclipse.lsp4j.Hover
-import org.eclipse.lsp4j.MarkupContent
-import org.eclipse.lsp4j.MarkupKind
 import org.eclipse.lsp4j.Position
-import org.eclipse.lsp4j.jsonrpc.messages.Either
 import java.io.IOException
 import java.net.URI
 
@@ -198,10 +195,13 @@ class HoverProvider(
         } else {
             createHoverContent(
                 node,
-                documentUri,
-                compiled,
-                parseResult?.isSuccessful == true && !parseResult.outcome.isDegraded,
-                renderProfile,
+                HoverRenderRequest(
+                    documentUri = documentUri,
+                    snapshot = compiled,
+                    sourceText = source,
+                    reliableSource = parseResult?.isSuccessful == true && !parseResult.outcome.isDegraded,
+                    renderProfile = renderProfile,
+                ),
             )?.apply {
                 range = range?.let { index.utf16Range(it) } ?: hoverIdentifierRange(index, position)
             }
@@ -363,45 +363,41 @@ class HoverProvider(
     }
 
     /**
-     * Create hover content using the strategy pattern with documentation enhancement.
+     * Create hover content using the strategy pattern with documentation enhancement, rendering once at the boundary.
      */
-    private suspend fun createHoverContent(
-        node: ASTNode,
-        documentUri: URI,
-        snapshot: CompiledDocumentSnapshot?,
-        reliableSource: Boolean,
-        renderProfile: HoverRenderProfile,
-    ): Hover? {
+    private suspend fun createHoverContent(node: ASTNode, request: HoverRenderRequest): Hover? {
+        val documentUri = request.documentUri
+        val snapshot = request.snapshot
         val module = module(documentUri, snapshot)
         val context = HoverContext(
             moduleNode = module,
             contentGenerator = contentGenerator,
             documentUri = documentUri,
             astModel = snapshot?.parseResult?.astModel ?: compilationService.getAstModel(documentUri),
-            reliableSource = reliableSource,
-            renderProfile = renderProfile,
+            reliableSource = request.reliableSource,
+            sourceText = request.sourceText,
         )
 
-        // Use strategy pattern to generate base hover
-        // Iterate through all matching strategies until one returns a non-null hover
-        // This allows fallback when a strategy returns null (e.g., JenkinsStepHoverStrategy
-        // returns null for non-Jenkins files, falling back to MethodCallHoverStrategy)
-        val baseHover = strategies
-            .asSequence()
-            .filter { it.canHandle(node) }
-            .mapNotNull { it.generateHover(node, context) }
-            .firstOrNull()
-            ?: return null
-
-        logger.debug { "Generated base hover for ${node.javaClass.simpleName}:\n${baseHover.contents.right?.value}" }
-
-        // A property access is described by what it reads: the declaration and its documentation.
+        // A property access is described by what it reads: its resolved declaration and documentation.
         val declaration = (node as? PropertyExpression)?.let {
             val symbols = snapshot?.parseResult?.symbolTable ?: compilationService.getSymbolTable(documentUri)
             propertyDeclaration(it, context.astModel, symbols)
         }
+
+        // Use strategy pattern to generate the base HoverModel unless a property access resolved to a declaration.
+        val baseModel = if (node is PropertyExpression && declaration != null) {
+            buildResolvedPropertyHoverModel(node, declaration)
+        } else {
+            strategies
+                .asSequence()
+                .filter { it.canHandle(node) }
+                .mapNotNull { it.generateHover(node, context) }
+                .firstOrNull()
+        } ?: return null
+
+        logger.debug { "Generated base hover model for ${node.javaClass.simpleName}: ${baseModel.kind}" }
+
         val described = declaration ?: node
-        val declarationLine = declaration?.declarationLine()
 
         // Try to get documentation for the node. A property access has none of its own: a comment above its line
         // belongs to the statement it is in.
@@ -422,12 +418,8 @@ class HoverProvider(
         // This handles both ClassNode and ImportNode (which wraps a class reference)
         if (doc.isEmpty()) doc = sourceDocumentation(node) ?: doc
 
-        val finalHover = when {
-            declarationLine != null -> baseHover.ledBy(declarationLine, DocFormatter.formatAsMarkdown(doc))
-            doc.isEmpty() -> baseHover
-            else -> enhanceHoverWithDocumentation(baseHover, doc)
-        }
-        return adaptHoverToRenderProfile(finalHover, renderProfile)
+        val finalModel = if (doc.isEmpty()) baseModel else baseModel.withDocumentation(doc)
+        return HoverRenderer.render(finalModel, request.renderProfile)
     }
 
     private fun documentationFor(node: ASTNode, uri: URI, snapshot: CompiledDocumentSnapshot?): Documentation {
@@ -464,32 +456,6 @@ class HoverProvider(
         }
     }
 
-    /**
-     * Enhance existing hover content with documentation.
-     */
-    private fun enhanceHoverWithDocumentation(baseHover: Hover, doc: Documentation): Hover {
-        val existingMarkup = baseHover.contents?.takeIf { it.isRight }?.right ?: return baseHover
-        val existingContent = existingMarkup.value ?: return baseHover
-        val docMarkdown = DocFormatter.formatAsMarkdown(doc)
-
-        if (docMarkdown.isBlank()) {
-            return baseHover
-        }
-
-        val markupContent = if (existingMarkup.kind == MarkupKind.PLAINTEXT) {
-            val plainDoc = CodeFence.stripMarkdownForPlainText(docMarkdown)
-            if (plainDoc.isBlank()) return baseHover
-            MarkupContent(MarkupKind.PLAINTEXT, "$existingContent\n\n$plainDoc")
-        } else {
-            MarkupContent(MarkupKind.MARKDOWN, "$existingContent\n\n---\n\n$docMarkdown")
-        }
-
-        return Hover().apply {
-            contents = Either.forRight(markupContent)
-            range = baseHover.range
-        }
-    }
-
     private companion object {
         /**
          * The default workspace-independent strategies (order matters: more specific first, fallback last).
@@ -512,6 +478,14 @@ class HoverProvider(
     }
 }
 
+private data class HoverRenderRequest(
+    val documentUri: URI,
+    val snapshot: CompiledDocumentSnapshot?,
+    val sourceText: String,
+    val reliableSource: Boolean,
+    val renderProfile: HoverRenderProfile,
+)
+
 /** Whether this class or member is declared in a module other than [current]. */
 private fun ASTNode.isDeclaredInAnotherModule(current: ModuleNode?): Boolean {
     val owner = when (this) {
@@ -523,16 +497,5 @@ private fun ASTNode.isDeclaredInAnotherModule(current: ModuleNode?): Boolean {
     return when {
         this is ClassNode -> module !== current
         else -> owner?.module.let { it != null && current != null && it !== current }
-    }
-}
-
-private fun adaptHoverToRenderProfile(hover: Hover, renderProfile: HoverRenderProfile): Hover {
-    if (renderProfile != HoverRenderProfile.PLAIN_TEXT) return hover
-    val markup = hover.contents?.takeIf { it.isRight }?.right ?: return hover
-    if (markup.kind != MarkupKind.MARKDOWN) return hover
-    val plainText = CodeFence.stripMarkdownForPlainText(markup.value)
-    return Hover().apply {
-        contents = Either.forRight(MarkupContent(MarkupKind.PLAINTEXT, plainText))
-        range = hover.range
     }
 }

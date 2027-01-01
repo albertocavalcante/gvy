@@ -4,8 +4,11 @@
 package com.github.albertocavalcante.gvy.gls.providers.hover
 
 import com.github.albertocavalcante.gvy.gls.providers.hover.MethodCallDisplayFormatter.displayArguments
+import com.github.albertocavalcante.gvy.gls.providers.hover.MethodCallDisplayFormatter.displayCallOperator
 import com.github.albertocavalcante.gvy.gls.providers.hover.MethodCallDisplayFormatter.displayConstructorArguments
 import com.github.albertocavalcante.gvy.gls.providers.hover.MethodCallDisplayFormatter.displayReceiver
+import com.github.albertocavalcante.gvy.semantics.native.ClasspathTypeLookup
+import com.github.albertocavalcante.gvy.semantics.native.GroovySemantics
 import org.codehaus.groovy.ast.ClassHelper
 import org.codehaus.groovy.ast.ClassNode
 import org.codehaus.groovy.ast.GenericsType
@@ -149,6 +152,19 @@ class MethodCallDisplayFormatterTest {
         val shown = argumentsOf("log(dog.'my-prop', obj.'do-it'(1), dog.\"a b\", dog.plain, obj.\"\${name}\"(2))\n")
 
         assertEquals(listOf("dog.'my-prop', obj.'do-it'(1), dog.'a b', dog.plain, obj.\"\${name}\"(2)"), shown)
+    }
+
+    @Test
+    fun `parsed spread-safe method call renders spread operator rather than safe navigation`() {
+        val unit = CompilationUnit()
+        val source = unit.addSource("Spread.groovy", "dogs*.speak('!')\n")
+        unit.compile(Phases.CONVERSION)
+        val stmt = source.ast.statementBlock.statements.single() as ExpressionStatement
+        val call = stmt.expression as MethodCallExpression
+
+        assertEquals("*.", call.displayCallOperator())
+        val model = HoverContentGenerator(GroovySemantics(ClasspathTypeLookup.jre())).generateHoverModel(call)
+        assertEquals("dogs*.speak('!')", model?.signature?.code)
     }
 
     /** The arguments of each top-level call statement in [script], as the parser builds them. */

@@ -45,6 +45,10 @@ steps:
         - jsonPath: $.contents.value
           expect: { type: NOT_CONTAINS, value: "ClassExpression@" }
         - jsonPath: $.contents.value
-          expect: { type: CONTAINS, value: "demo.money.Money" }
+          expect: { type: CONTAINS, value: "demo.money" }
+        - jsonPath: $.contents.value
+          expect: { type: CONTAINS, value: "class Money" }
+        - jsonPath: $.contents.value
+          expect: { type: CONTAINS, value: "An immutable amount of money." }
   - shutdown: {}
   - exit: {}

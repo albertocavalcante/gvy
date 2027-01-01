@@ -223,8 +223,8 @@ class HoverProviderTest {
         val content = hover.contents.right.value
         assertEquals(1, Regex("Combines input values").findAll(content).count(), content)
         assertTrue(content.contains("`String`"), content)
-        assertTrue(content.contains("#### Parameters"), content)
-        assertTrue(content.contains("#### Returns"), content)
+        assertTrue(content.contains("**Parameters**"), content)
+        assertTrue(content.contains("**Returns**"), content)
         assertFalse(content.contains("/**"), content)
         assertFalse(content.contains("@param"), content)
         assertFalse(content.contains("{@code"), content)
@@ -355,7 +355,7 @@ class Calculator {
     }
 
     @Test
-    fun `provideHover shows proper information for string literals`(): Unit = runTest {
+    fun `provideHover stays quiet for plain string literals`(): Unit = runTest {
         val groovyCode = """
             class TestClass {
                 def hello() {
@@ -366,26 +366,12 @@ class Calculator {
         """.trimIndent()
 
         val uri = URI.create("file:///test.groovy")
-        val result = compilationService.compile(uri, groovyCode)
+        documentProvider.put(uri, groovyCode)
+        compilationService.compile(uri, groovyCode)
 
-        // Test hover at string literal position
+        // Plain string literals produce no hover noise
         val hover = hoverProvider.provideHover(uri.toString(), Position(2, 16)) // Inside "Hello, World!"
-
-        if (hover != null) {
-            assertNotNull(hover)
-            assertTrue(hover.contents.isRight)
-
-            val content = hover.contents.right
-            assertEquals(MarkupKind.MARKDOWN, content.kind)
-
-            // Should show information about the string literal, not class information
-            assertFalse(content.value.contains("class TestClass"))
-            assertTrue(
-                content.value.contains("Hello, World") ||
-                    content.value.contains("String") ||
-                    content.value.contains("Constant"),
-            )
-        }
+        assertNull(hover)
     }
 
     @Test

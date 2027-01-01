@@ -4,6 +4,8 @@
 package com.github.albertocavalcante.gvy.gls.providers.hover
 
 import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
+import com.github.albertocavalcante.gvy.gls.providers.hover.model.HoverRenderProfile
+import com.github.albertocavalcante.gvy.gls.providers.hover.model.HoverRenderer
 import com.github.albertocavalcante.gvy.gls.services.DocumentProvider
 import com.github.albertocavalcante.gvy.semantics.SemanticType
 import com.github.albertocavalcante.gvy.semantics.native.ClasspathTypeLookup
@@ -47,8 +49,8 @@ class PropertyHoverTypeTest {
             )
 
             val content = fixture.hover()
-            assertTrue(content.contains("**Object Type**: Greeter"), content)
-            assertTrue(content.contains("**Property Type**: String"), content)
+            assertTrue(content.contains("Greeter"), content)
+            assertTrue(content.contains("String message"), content)
         }
     }
 
@@ -68,8 +70,10 @@ class PropertyHoverTypeTest {
             assertTrue(fixture.resolver.resolveType(fixture.expression, fixture.module) is SemanticType.Dynamic)
 
             val content = fixture.hover()
-            assertFalse(content.contains("**Property Type**: String"), content)
-            assertFalse(content.contains("**Property Type**: Object"), content)
+            assertTrue(content.contains("Greeter"), content)
+            assertTrue(content.contains("def message"), content)
+            assertFalse(content.contains("String message"), content)
+            assertFalse(content.contains("Object message"), content)
         }
     }
 
@@ -91,9 +95,10 @@ class PropertyHoverTypeTest {
             assertTrue(fixture.resolver.resolveType(fixture.expression, fixture.module) is SemanticType.Unknown)
 
             val content = fixture.hover()
-            assertTrue(content.contains("greeter.message"), content)
-            assertFalse(content.contains("**Property Type**: String"), content)
-            assertFalse(content.contains("**Object Type**: Greeter"), content)
+            assertTrue(content.contains("def message"), content)
+            assertTrue(content.contains("dynamic"), content)
+            assertFalse(content.contains("String message"), content)
+            assertFalse(content.contains("Greeter"), content)
         }
     }
 
@@ -105,11 +110,11 @@ class PropertyHoverTypeTest {
         }
         assertFalse(ClassHelper.isDynamicTyped(expression.type))
 
-        val hover = assertNotNull(HoverContentGenerator(resolver).generateHover(expression).getOrNull())
-        val content = hover.contents.right.value
+        val model = assertNotNull(HoverContentGenerator(resolver).generateHoverModel(expression))
+        val content = HoverRenderer.render(model, HoverRenderProfile.STANDARD_MARKDOWN).contents.right.value
 
-        assertTrue(content.contains("**Property Type**: Object"), content)
-        assertFalse(content.contains("**Property Type**: String"), content)
+        assertTrue(content.contains("Object message"), content)
+        assertFalse(content.contains("String message"), content)
     }
 
     private suspend fun withProperty(source: String, verify: suspend (PropertyFixture) -> Unit) {

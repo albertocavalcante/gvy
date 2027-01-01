@@ -1,0 +1,44 @@
+// SPDX-FileCopyrightText: Alberto Cavalcante and the gvy contributors
+// SPDX-License-Identifier: Apache-2.0
+package com.github.albertocavalcante.gvy.gls.providers.hover.strategies
+
+import org.eclipse.lsp4j.Hover // FLAG
+import org.eclipse.lsp4j.MarkupContent // FLAG
+import com.github.albertocavalcante.groovylsp.markdown.dsl.MarkdownBuilder // FLAG
+import com.github.albertocavalcante.groovylsp.markdown.dsl.markdown // FLAG
+import org.eclipse.lsp4j.Hover as LspHover // FLAG
+import com.github.albertocavalcante.groovylsp.markdown.dsl.* // FLAG
+import org.codehaus.groovy.ast.ClassHelper as CH
+import java.lang.Class.forName
+import org.codehaus.groovy.ast.ClassHelper.makeWithoutCaching as makeRaw
+
+class BrokenStrategy {
+    val qualifiedHover: org.eclipse.lsp4j.Hover? = null // FLAG
+    val qualifiedMarkup: org.eclipse.lsp4j.MarkupContent? = null // FLAG
+    val qualifiedBuilder: com.github.albertocavalcante.groovylsp.markdown.dsl.MarkdownBuilder? = null // FLAG
+
+    fun build(node: Any, name: String) {
+        org.eclipse.lsp4j.Hover() // FLAG
+        com.github.albertocavalcante.groovylsp.markdown.dsl.markdown { } // FLAG
+        Class.forName(name) // FLAG
+        java.lang.Class.forName(name) // FLAG
+        forName(name) // FLAG
+        node.getTypeClass() // FLAG
+        node?.getTypeClass() // FLAG
+        node.typeClass // FLAG
+        node?.typeClass // FLAG
+        ClassHelper.make(String::class.java) // FLAG
+        ClassHelper.make(node.javaClass) // FLAG
+        ClassHelper.makeWithoutCaching(String::class.java) // FLAG
+        ClassHelper.makeCached(String::class.java) // FLAG
+        makeRaw(String::class.java) // FLAG
+        org.codehaus.groovy.ast.ClassHelper.make(Int::class.javaObjectType) // FLAG
+        CH.make(node.javaClass) // FLAG
+        val r1 = Any::getTypeClass // FLAG
+        val r2 = Any::typeClass // FLAG
+        val r3 = Class::forName // FLAG
+        val r4 = ClassHelper::make // FLAG
+        val r5 = ClassHelper::makeWithoutCaching // FLAG
+        val r6 = ClassHelper::makeCached // FLAG
+    }
+}

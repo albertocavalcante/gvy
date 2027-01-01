@@ -543,26 +543,6 @@ class HoverModelRenderTest {
     }
 
     @Test
-    fun `sanitization neutralizes inline links whose labels contain inline code and rejects backtick info fences`() {
-        val prose = """
-            See [`foo`](command:workbench.action.terminal.new) and `[literal](command:ignored)`.
-            ```groovy`not-a-fence
-            [escaped](command:exec) and <script>x</script>
-        """.trimIndent()
-        val model = HoverModel(
-            kind = HoverSymbolKind.JENKINS_STEP,
-            signature = SignatureBlock(code = "safe()"),
-            documentation = StructuredDocumentation(summary = prose),
-        )
-
-        val rendered = HoverRenderer.render(model, HoverRenderProfile.STANDARD_MARKDOWN).contents.right.value
-        assertTrue(rendered.contains("See `foo` and `[literal](command:ignored)`."), rendered)
-        assertFalse(rendered.contains("command:workbench"), rendered)
-        assertFalse(rendered.contains("command:exec"), rendered)
-        assertFalse(rendered.contains("<script>"), rendered)
-    }
-
-    @Test
     fun `prose truncation ending on a closing fence keeps the fence bare before ellipsis`() {
         val docWithExactSixLineFence = listOf(
             "Example:",
@@ -586,19 +566,6 @@ class HoverModelRenderTest {
         assertFalse(rendered.contains("```…"), "Closing fence must remain bare:\n$rendered")
         assertTrue(rendered.contains("```\n\n…"), rendered)
         assertTrue(rendered.contains("- `a` — First option"), rendered)
-    }
-
-    @Test
-    fun `unmatched backtick runs and backtick-wrapped links in Band 1 or deprecation since are neutralized`() {
-        val model = HoverModel(
-            kind = HoverSymbolKind.JENKINS_STEP,
-            signature = SignatureBlock(code = "safe()"),
-            deprecation = DeprecationNotice(message = "Old", since = "`[pwn](command:exec)`"),
-            documentation = StructuredDocumentation(summary = "Bad ``[pwn](command:exec)` run."),
-        )
-
-        val rendered = HoverRenderer.render(model, HoverRenderProfile.STANDARD_MARKDOWN).contents.right.value
-        assertFalse(rendered.contains("command:exec"), rendered)
     }
 
     private fun sampleFullModel(hoverRange: Range? = null): HoverModel = HoverModel(

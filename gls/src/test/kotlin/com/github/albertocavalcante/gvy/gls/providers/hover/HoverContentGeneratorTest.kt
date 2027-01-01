@@ -3,11 +3,15 @@
 
 package com.github.albertocavalcante.gvy.gls.providers.hover
 
+import com.github.albertocavalcante.gvy.gls.providers.hover.model.HoverRenderProfile
+import com.github.albertocavalcante.gvy.gls.providers.hover.model.HoverRenderer
+import com.github.albertocavalcante.gvy.gls.providers.hover.model.HoverSymbolKind
 import com.github.albertocavalcante.gvy.semantics.SemanticType
 import com.github.albertocavalcante.gvy.semantics.native.GroovySemantics
 import io.mockk.every
 import io.mockk.mockk
 import org.codehaus.groovy.ast.ASTNode
+import org.codehaus.groovy.ast.AnnotationNode
 import org.codehaus.groovy.ast.ClassHelper
 import org.codehaus.groovy.ast.ClassNode
 import org.codehaus.groovy.ast.ConstructorNode
@@ -24,6 +28,8 @@ import org.codehaus.groovy.ast.expr.ClassExpression
 import org.codehaus.groovy.ast.expr.ClosureExpression
 import org.codehaus.groovy.ast.expr.ConstantExpression
 import org.codehaus.groovy.ast.expr.DeclarationExpression
+import org.codehaus.groovy.ast.expr.ListExpression
+import org.codehaus.groovy.ast.expr.MapExpression
 import org.codehaus.groovy.ast.expr.MethodCallExpression
 import org.codehaus.groovy.ast.expr.PropertyExpression
 import org.codehaus.groovy.ast.expr.VariableExpression
@@ -32,17 +38,18 @@ import org.codehaus.groovy.control.CompilationUnit
 import org.codehaus.groovy.control.Phases
 import org.codehaus.groovy.syntax.Token
 import org.eclipse.lsp4j.MarkupKind
-import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertFalse
-import org.junit.jupiter.api.Assertions.assertNull
-import org.junit.jupiter.api.Assertions.assertSame
-import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import java.lang.reflect.Modifier
 import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertSame
+import kotlin.test.assertTrue
 
 class HoverContentGeneratorTest {
 
@@ -55,23 +62,25 @@ class HoverContentGeneratorTest {
         generator = HoverContentGenerator(semantics)
     }
 
-    @Test
-    fun `generateHover for VariableExpression returns formatted code`() {
-        val varExpr = VariableExpression("testVar", ClassHelper.STRING_TYPE)
-
-        val result = generator.generateHover(varExpr)
-
-        assertTrue(result.isSuccess)
-        val hover = result.getOrNull()!!
-        val contents = hover.contents.right
-
-        assertEquals(MarkupKind.MARKDOWN, contents.kind)
-        assertTrue(contents.value.contains("```groovy"))
-        assertTrue(contents.value.contains("String testVar"))
+    private fun renderMarkdown(node: ASTNode, moduleNode: ModuleNode? = null, sourceText: String? = null): String {
+        val model = assertNotNull(generator.generateHoverModel(node, moduleNode, sourceText = sourceText))
+        val hover = HoverRenderer.render(model, HoverRenderProfile.STANDARD_MARKDOWN)
+        assertEquals(MarkupKind.MARKDOWN, hover.contents.right.kind)
+        return hover.contents.right.value
     }
 
     @Test
-    fun `generateHover for MethodNode returns details`() {
+    fun `generateHoverModel for typed VariableExpression returns calm code card without Band 1`() {
+        val varExpr = VariableExpression("testVar", ClassHelper.STRING_TYPE)
+
+        val contents = renderMarkdown(varExpr)
+
+        assertEquals("```groovy\nString testVar\n```", contents)
+    }
+
+    @Test
+    fun `generateHoverModel for MethodNode omits default public and shows declaring owner`() {
+        val owner = ClassNode("com.example.Math", Modifier.PUBLIC, ClassHelper.OBJECT_TYPE)
         val methodNode = MethodNode(
             "testMethod",
             Modifier.PUBLIC or Modifier.STATIC,
@@ -79,21 +88,17 @@ class HoverContentGeneratorTest {
             arrayOf(Parameter(ClassHelper.STRING_TYPE, "arg1")),
             null,
             null,
-        )
+        ).apply { declaringClass = owner }
 
-        val result = generator.generateHover(methodNode)
+        val contents = renderMarkdown(methodNode)
 
-        assertTrue(result.isSuccess)
-        val hover = result.getOrNull()!!
-        val contents = hover.contents.right
-
-        assertTrue(contents.value.contains("public static int testMethod(String arg1)"))
-        assertTrue(contents.value.contains("**Return Type**: int"))
-        assertTrue(contents.value.contains("**Modifiers**: public static"))
+        assertEquals("com.example.Math\n\n```groovy\nstatic int testMethod(String arg1)\n```", contents)
+        assertFalse(contents.contains("### Method"), contents)
+        assertFalse(contents.contains("**Return Type**"), contents)
     }
 
     @Test
-    fun `a constructor declaration is a constructor card without a return type`() {
+    fun `a constructor declaration is a constructor card without public or return type`() {
         val constructor = ConstructorNode(
             Modifier.PUBLIC,
             arrayOf(Parameter(ClassHelper.STRING_TYPE, "name")),
@@ -101,41 +106,35 @@ class HoverContentGeneratorTest {
             null,
         ).apply { declaringClass = ClassNode("demo.Dog", Modifier.PUBLIC, ClassHelper.OBJECT_TYPE) }
 
-        val contents = generator.generateHover(constructor).getOrNull()!!.contents.right.value
+        val model = assertNotNull(generator.generateHoverModel(constructor))
+        val contents = HoverRenderer.render(model, HoverRenderProfile.STANDARD_MARKDOWN).contents.right.value
 
-        assertEquals(
-            "### Constructor\n\n```groovy\npublic Dog(String name)\n```\n\n**Modifiers**: public\n**Owner**: Dog",
-            contents.trim(),
-        )
+        assertEquals(HoverSymbolKind.CONSTRUCTOR, model.kind)
+        assertEquals("demo.Dog\n\n```groovy\nDog(String name)\n```", contents)
     }
 
     @Test
-    fun `generateHover for ClassNode returns class structure`() {
+    fun `generateHoverModel for ClassNode shows package provenance, signature, and concise member summary`() {
         val classNode = ClassNode("com.test.MyClass", Modifier.PUBLIC, ClassHelper.OBJECT_TYPE)
         classNode.addField("myField", Modifier.PRIVATE, ClassHelper.STRING_TYPE, null)
         classNode.addMethod("myMethod", Modifier.PUBLIC, ClassHelper.VOID_TYPE, arrayOf<Parameter>(), null, null)
 
-        val result = generator.generateHover(classNode)
+        val contents = renderMarkdown(classNode)
 
-        assertTrue(result.isSuccess)
-        val contents = result.getOrNull()!!.contents.right.value
-
-        assertTrue(contents.contains("class MyClass"))
-        assertTrue(contents.contains("- myMethod()"))
-        assertTrue(contents.contains("- String myField"))
+        assertEquals("com.test\n\n```groovy\nclass MyClass\n```\n\n*1 method · 1 field*", contents)
+        assertFalse(contents.contains("### Class"), contents)
+        assertFalse(contents.contains("- myMethod()"), contents)
+        assertFalse(contents.contains("---"), contents)
     }
 
     @Test
-    fun `class reference shows the referenced class and qualified name without AST details`() {
+    fun `class reference shows the referenced class package and signature without AST details`() {
         val classNode = ClassNode("demo.money.Money", Modifier.PUBLIC, ClassHelper.OBJECT_TYPE)
         val expression = ClassExpression(classNode)
 
-        val result = generator.generateHover(expression)
+        val contents = renderMarkdown(expression)
 
-        assertTrue(result.isSuccess)
-        val contents = result.getOrNull()!!.contents.right.value
-        assertTrue(contents.contains("class Money"), contents)
-        assertTrue(contents.contains("demo.money.Money"), contents)
+        assertEquals("demo.money\n\n```groovy\nclass Money\n```", contents)
         assertFalse(contents.contains("ClassExpression@"), contents)
         assertFalse(contents.contains("AST Node"), contents)
     }
@@ -144,45 +143,54 @@ class HoverContentGeneratorTest {
     fun `JDK nested class reference uses a stable class card`() {
         val expression = ClassExpression(ClassHelper.make("java.util.Map\$Entry"))
 
-        val contents = generator.generateHover(expression).getOrNull()!!.contents.right.value
+        val contents = renderMarkdown(expression)
 
+        assertTrue(contents.contains("java.util"), contents)
         assertTrue(contents.contains("Entry"), contents)
-        assertTrue(contents.contains("java.util.Map\$Entry"), contents)
         assertFalse(contents.contains("ClassExpression@"), contents)
     }
 
     @Test
-    fun `unsupported node fallback never exposes object identity`() {
-        val node = object : ASTNode() {
+    fun `unsupported node fallback never exposes object identity and returns null for blank or unimplemented text`() {
+        val withText = object : ASTNode() {
             override fun getText(): String = "receiver?.value"
             override fun toString(): String = "ASTNode@a683702"
         }
-
-        val contents = generator.generateHover(node).getOrNull()!!.contents.right.value
-
-        assertTrue(contents.contains("receiver?.value"), contents)
+        val contents = renderMarkdown(withText)
+        assertEquals("```groovy\nreceiver?.value\n```", contents)
         assertFalse(contents.contains("ASTNode@"), contents)
+
+        val unimplemented = object : ASTNode() {
+            override fun getText(): String = "<not implemented yet for class: Foo>"
+        }
+        assertNull(generator.generateHoverModel(unimplemented))
+
+        val blank = object : ASTNode() {
+            override fun getText(): String = "   "
+        }
+        assertNull(generator.generateHoverModel(blank))
     }
 
     @Test
-    fun `safe navigation is reported only where the source uses it`() {
+    fun `safe navigation and spread tags are reported only where the source uses them`() {
         val plain = PropertyExpression(VariableExpression("config"), "value")
         val safe = PropertyExpression(VariableExpression("config"), ConstantExpression("value"), true)
+        val spread = PropertyExpression(VariableExpression("dogs"), ConstantExpression("name"), true).apply {
+            isSpreadSafe = true
+        }
 
-        val plainHover = generator.generateHover(plain).getOrNull()!!.contents.right.value
-        val safeHover = generator.generateHover(safe).getOrNull()!!.contents.right.value
+        val plainHover = renderMarkdown(plain)
+        val safeHover = renderMarkdown(safe)
+        val spreadHover = renderMarkdown(spread)
 
-        assertFalse(plainHover.contains("Safe Navigation"), plainHover)
-        assertTrue(safeHover.contains("config?.value"), safeHover)
-        assertTrue(safeHover.contains("**Safe Navigation**: true"), safeHover)
+        assertEquals("dynamic\n\n```groovy\ndef value\n```", plainHover)
+        assertEquals("dynamic · safe (?.)\n\n```groovy\ndef value\n```", safeHover)
+        assertEquals("dynamic · spread (\\*.)\n\n```groovy\ndef name\n```", spreadHover)
+        assertFalse(spreadHover.contains("safe (?.)"), spreadHover)
     }
 
     @Test
-    fun `a property access is echoed with the operator and the receiver the source wrote`() {
-        fun card(expression: PropertyExpression) =
-            generator.generateHover(expression).getOrNull()!!.contents.right.value
-        fun echoed(expression: PropertyExpression) =
-            card(expression).substringAfter("```groovy\n").substringBefore("\n```")
+    fun `displayArgument echoes property access with the operator and receiver the source wrote`() {
         val dogs = VariableExpression("dogs")
         val spread = PropertyExpression(dogs, ConstantExpression("name"), true).apply { isSpreadSafe = true }
         val attribute = AttributeExpression(VariableExpression("dog"), ConstantExpression("name"))
@@ -196,15 +204,14 @@ class HoverContentGeneratorTest {
             ),
             "name",
         )
-
-        assertEquals("dogs*.name", echoed(spread))
-        assertFalse(card(spread).contains("Safe Navigation"), "a spread is not a safe navigation: ${card(spread)}")
-        assertEquals("dog.@name", echoed(attribute))
-        assertEquals("dog?.@name", echoed(safeAttribute))
-        assertEquals("dog.'my-prop'", echoed(quoted))
-        assertEquals("find('Rex').name", echoed(onCall))
         val constant = PropertyExpression(ClassExpression(ClassHelper.make("demo.Dog")), "COUNT")
-        assertEquals("Dog.COUNT", echoed(constant), "a class receiver is written without its package")
+
+        assertEquals("dogs*.name", spread.displayArgument())
+        assertEquals("dog.@name", attribute.displayArgument())
+        assertEquals("dog?.@name", safeAttribute.displayArgument())
+        assertEquals("dog.'my-prop'", quoted.displayArgument())
+        assertEquals("find('Rex').name", onCall.displayArgument())
+        assertEquals("Dog.COUNT", constant.displayArgument())
     }
 
     @Test
@@ -250,10 +257,10 @@ class HoverContentGeneratorTest {
     fun `unresolved property does not claim Object is its inferred type`() {
         val expression = PropertyExpression(VariableExpression("config"), "value")
 
-        val contents = generator.generateHover(expression).getOrNull()!!.contents.right.value
+        val contents = renderMarkdown(expression)
 
-        assertTrue(contents.contains("config.value"), contents)
-        assertFalse(contents.contains("**Property Type**"), contents)
+        assertEquals("dynamic\n\n```groovy\ndef value\n```", contents)
+        assertFalse(contents.contains("Object"), contents)
     }
 
     @Test
@@ -262,9 +269,9 @@ class HoverContentGeneratorTest {
             type = ClassHelper.STRING_TYPE
         }
 
-        val contents = generator.generateHover(expression).getOrNull()!!.contents.right.value
+        val contents = renderMarkdown(expression)
 
-        assertTrue(contents.contains("**Property Type**: String"), contents)
+        assertEquals("```groovy\nString value\n```", contents)
     }
 
     @Test
@@ -273,29 +280,25 @@ class HoverContentGeneratorTest {
             type = ClassNode("demo.Object", Modifier.PUBLIC, ClassHelper.OBJECT_TYPE)
         }
 
-        val contents = generator.generateHover(expression).getOrNull()!!.contents.right.value
+        val contents = renderMarkdown(expression)
 
-        assertTrue(contents.contains("**Property Type**: Object"), contents)
+        assertEquals("```groovy\nObject value\n```", contents)
     }
 
     @Test
-    fun `generateHover handles null type resolution gracefully`() {
+    fun `generateHoverModel handles unresolved dynamic variable with calm two-line card`() {
         val varExpr = VariableExpression("unknownVar")
         val moduleNode = mockk<ModuleNode>(relaxed = true)
 
         every { semantics.resolveType(any(), moduleNode) } returns SemanticType.Unknown("unknown")
 
-        val result = generator.generateHover(varExpr, moduleNode)
+        val contents = renderMarkdown(varExpr, moduleNode)
 
-        assertTrue(result.isSuccess)
-        val contents = result.getOrNull()!!.contents.right.value
-
-        assertTrue(contents.contains("def unknownVar"))
-        assertTrue(contents.contains("**Inferred Type**: unresolved"), contents)
+        assertEquals("local · dynamic\n\n```groovy\ndef unknownVar\n```", contents)
     }
 
     @Test
-    fun `non-declarable types stay in descriptions instead of Groovy snippets`() {
+    fun `non-declarable partial types stay in semantic notes instead of Groovy snippets`() {
         val variable = VariableExpression("item")
         val declaration = DeclarationExpression(
             variable,
@@ -306,7 +309,6 @@ class HoverContentGeneratorTest {
         val unknown = SemanticType.Unknown("internal diagnostic")
         val text = SemanticType.Known("java.lang.String")
         val cases = listOf(
-            unknown to "unresolved",
             SemanticType.Array(unknown) to "unresolved[]",
             SemanticType.Known("java.util.List", listOf(unknown)) to "List<unresolved>",
             SemanticType.Union(setOf(text, unknown)) to "String | unresolved",
@@ -315,16 +317,16 @@ class HoverContentGeneratorTest {
         for ((type, expected) in cases) {
             every { semantics.resolveType(any(), moduleNode) } returns type
             for (node in listOf(variable, declaration)) {
-                val contents = generator.generateHover(node, moduleNode).getOrThrow().contents.right.value
-                assertTrue(contents.contains("def item"), contents)
-                assertTrue(contents.contains("**Inferred Type**: $expected"), contents)
+                val contents = renderMarkdown(node, moduleNode)
+                assertTrue(contents.contains("```groovy\ndef item\n```"), contents)
+                assertTrue(contents.contains("**Inferred:** `$expected`"), contents)
                 assertFalse(contents.contains("internal diagnostic"), contents)
             }
         }
     }
 
     @Test
-    fun `generateHover for DeclarationExpression returns variable declaration details`() {
+    fun `generateHoverModel for DeclarationExpression returns LOCAL_VARIABLE card`() {
         val varExpr = VariableExpression("myVar", ClassHelper.int_TYPE)
         val declExpr = DeclarationExpression(
             varExpr,
@@ -332,21 +334,16 @@ class HoverContentGeneratorTest {
             ConstantExpression(42),
         )
 
-        val result = generator.generateHover(declExpr)
+        val model = assertNotNull(generator.generateHoverModel(declExpr))
+        val contents = HoverRenderer.render(model, HoverRenderProfile.STANDARD_MARKDOWN).contents.right.value
 
-        assertTrue(result.isSuccess)
-        val contents = result.getOrNull()!!.contents.right.value
-
-        // This is expected to FAIL if branch order is wrong (will show "### Binary Expression")
-        assertTrue(
-            contents.contains("### Variable Declaration"),
-            "Expected Variable Declaration section but found: $contents",
-        )
-        assertTrue(contents.contains("int myVar"))
+        assertEquals(HoverSymbolKind.LOCAL_VARIABLE, model.kind)
+        assertEquals("```groovy\nint myVar\n```", contents)
+        assertFalse(contents.contains("### Variable Declaration"), contents)
     }
 
     @Test
-    fun `generateHover for BinaryExpression returns binary expression details`() {
+    fun `generateHoverModel for BinaryExpression returns OPERATOR card`() {
         val left = VariableExpression("a", ClassHelper.int_TYPE)
         val right = VariableExpression("b", ClassHelper.int_TYPE)
         val binaryExpr = BinaryExpression(
@@ -355,99 +352,56 @@ class HoverContentGeneratorTest {
             right,
         )
 
-        val result = generator.generateHover(binaryExpr)
+        val model = assertNotNull(generator.generateHoverModel(binaryExpr))
+        val contents = HoverRenderer.render(model, HoverRenderProfile.STANDARD_MARKDOWN).contents.right.value
 
-        assertTrue(result.isSuccess)
-        val contents = result.getOrNull()!!.contents.right.value
-
-        assertTrue(contents.contains("### Binary Expression"))
-        assertTrue(contents.contains("**Operator**: +"))
+        assertEquals(HoverSymbolKind.OPERATOR, model.kind)
+        assertEquals("operator\n\n```groovy\nint + int\n```", contents)
     }
 
     @Test
-    fun `generateHover for ImportNode returns import details`() {
+    fun `generateHoverModel for ImportNode returns package provenance and formatted import`() {
         val importNode = ImportNode(ClassHelper.make("java.util.List"), "List")
 
-        val result = generator.generateHover(importNode)
+        val contents = renderMarkdown(importNode)
 
-        assertTrue(result.isSuccess)
-        val contents = result.getOrNull()!!.contents.right.value
-
-        assertTrue(contents.contains("### Import"))
-        assertTrue(contents.contains("import java.util.List"))
-        assertTrue(contents.contains("**Class**: java.util.List"))
+        assertEquals("java.util\n\n```groovy\nimport java.util.List\n```", contents)
+        assertFalse(contents.contains("### Import"), contents)
     }
 
     @Test
-    fun `generateHover for package star import displays package`() {
-        val result = generator.generateHover(ImportNode("groovy.transform."))
+    fun `generateHoverModel for package star import displays package and star import tag`() {
+        val contents = renderMarkdown(ImportNode("groovy.transform."))
 
-        assertTrue(result.isSuccess, result.exceptionOrNull()?.toString())
-        val contents = result.getOrThrow().contents.right.value
-        assertTrue(contents.contains("import groovy.transform.*"))
-        assertTrue("**Package**: groovy.transform" in contents.lines())
-        assertTrue("**Class**: none" in contents.lines())
+        assertEquals("groovy.transform · star import\n\n```groovy\nimport groovy.transform.*\n```", contents)
     }
 
     @Test
-    fun `generateHover for static star import displays class`() {
-        val result = generator.generateHover(ImportNode(ClassHelper.make("java.lang.Math")))
+    fun `generateHoverModel for static star import displays static and star import tags`() {
+        val contents = renderMarkdown(ImportNode(ClassHelper.make("java.lang.Math")))
 
-        assertTrue(result.isSuccess, result.exceptionOrNull()?.toString())
-        val contents = result.getOrThrow().contents.right.value
-        assertTrue(contents.contains("import static java.lang.Math.*"))
-        assertTrue(contents.contains("**Class**: java.lang.Math"))
+        assertEquals(
+            "java.lang · static import · star import\n\n```groovy\nimport static java.lang.Math.*\n```",
+            contents,
+        )
     }
 
     @Test
-    fun `generateHover for PropertyNode shows getter and setter availability`() {
+    fun `generateHoverModel for PropertyNode shows declaring owner and property signature`() {
         val classNode = ClassNode("TestClass", Modifier.PUBLIC, ClassHelper.OBJECT_TYPE)
         val fieldNode = FieldNode("myProperty", Modifier.PRIVATE, ClassHelper.STRING_TYPE, classNode, null)
+        val propertyNode = PropertyNode(fieldNode, Modifier.PUBLIC, BlockStatement(), null).apply {
+            declaringClass = classNode
+        }
 
-        // Create PropertyNode with getter but no setter
-        val propertyNode = PropertyNode(
-            fieldNode,
-            Modifier.PUBLIC,
-            BlockStatement(), // getter block present
-            null, // setter block absent
-        )
-        propertyNode.declaringClass = classNode
+        val contents = renderMarkdown(propertyNode)
 
-        val result = generator.generateHover(propertyNode)
-
-        assertTrue(result.isSuccess)
-        val contents = result.getOrNull()!!.contents.right.value
-
-        assertTrue(contents.contains("### Property"), "Should have Property section")
-        assertTrue(contents.contains("String myProperty"), "Should show property type and name")
-        assertTrue(contents.contains("**Getter**: available"), "Should indicate getter is available")
-        assertTrue(contents.contains("**Setter**: none"), "Should indicate setter is not available")
+        assertEquals("TestClass\n\n```groovy\nString myProperty\n```", contents)
+        assertFalse(contents.contains("### Property"), contents)
     }
 
     @Test
-    fun `generateHover for PropertyNode with both getter and setter`() {
-        val classNode = ClassNode("TestClass", Modifier.PUBLIC, ClassHelper.OBJECT_TYPE)
-        val fieldNode = FieldNode("readWriteProp", Modifier.PRIVATE, ClassHelper.int_TYPE, classNode, null)
-
-        val propertyNode = PropertyNode(
-            fieldNode,
-            Modifier.PUBLIC,
-            BlockStatement(), // getter present
-            BlockStatement(), // setter present
-        )
-        propertyNode.declaringClass = classNode
-
-        val result = generator.generateHover(propertyNode)
-
-        assertTrue(result.isSuccess)
-        val contents = result.getOrNull()!!.contents.right.value
-
-        assertTrue(contents.contains("**Getter**: available"))
-        assertTrue(contents.contains("**Setter**: available"))
-    }
-
-    @Test
-    fun `generateHover for FieldNode shows field details`() {
+    fun `generateHoverModel for FieldNode shows declaring owner and field signature with initial value`() {
         val classNode = ClassNode("TestClass", Modifier.PUBLIC, ClassHelper.OBJECT_TYPE)
         val fieldNode = FieldNode(
             "myField",
@@ -457,64 +411,81 @@ class HoverContentGeneratorTest {
             ConstantExpression("default"),
         )
 
-        val result = generator.generateHover(fieldNode)
+        val contents = renderMarkdown(fieldNode)
 
-        assertTrue(result.isSuccess)
-        val contents = result.getOrNull()!!.contents.right.value
-
-        assertTrue(contents.contains("### Field"), "Should have Field section")
-        assertTrue(contents.contains("String myField"), "Should show field type and name")
-        assertTrue(contents.contains("**Modifiers**: private static"), "Should show modifiers")
-        assertTrue(contents.contains("**Initial Value**: default"), "Should show initial value")
+        assertEquals("TestClass\n\n```groovy\nprivate static String myField = 'default'\n```", contents)
+        assertFalse(contents.contains("### Field"), contents)
     }
 
     @Test
     fun `static type hover does not invoke semantic resolution`() {
         val varExpr = VariableExpression("testVar", ClassHelper.STRING_TYPE)
 
-        val result = generator.generateHover(varExpr)
+        val model = generator.generateHoverModel(varExpr)
 
-        assertTrue(result.isSuccess, "Should succeed with static type reference")
+        assertNotNull(model)
+        assertEquals("String testVar", model.signature.code)
     }
 
     @Test
-    fun `generateHover propagates resolveType exception for dynamic variables`() {
-        // Create a dynamic variable (def x = ...) that requires semantic resolution
+    fun `generateHoverModel propagates resolveType exception for dynamic variables`() {
         val varExpr = VariableExpression("testVar", ClassHelper.OBJECT_TYPE)
         val moduleNode = mockk<ModuleNode>(relaxed = true)
 
-        // resolveType throws exception for dynamic types
         every { semantics.resolveType(any(), any()) } throws RuntimeException("Resolution failed")
 
-        // The exception propagates up - this documents that HoverContentGenerator
-        // doesn't catch resolveType exceptions (may want to add error handling later)
         val exception = assertThrows<RuntimeException> {
-            generator.generateHover(varExpr, moduleNode)
+            generator.generateHoverModel(varExpr, moduleNode)
         }
         assertEquals("Resolution failed", exception.message)
     }
 
     @Test
-    fun `generateHover for ClosureExpression with null variableScope does not throw NPE`() {
-        // ClosureExpression can have null variableScope when the closure is created
-        // but not fully resolved (e.g., in partially parsed or extracted source files)
-        val closureExpr = ClosureExpression(
-            arrayOf<Parameter>(),
+    fun `generateHoverModel for ClosureExpression handles null, empty, and explicit parameters`() {
+        val explicitZeroParams = ClosureExpression(null, BlockStatement())
+        assertEquals("closure\n\n```groovy\n{ -> ... }\n```", renderMarkdown(explicitZeroParams))
+
+        val implicitIt = ClosureExpression(arrayOf(), BlockStatement())
+        assertEquals("closure\n\n```groovy\n{ it -> ... }\n```", renderMarkdown(implicitIt))
+
+        val explicit = ClosureExpression(
+            arrayOf(Parameter(ClassHelper.STRING_TYPE, "name"), Parameter(ClassHelper.int_TYPE, "age")),
             BlockStatement(),
         )
-        // Explicitly ensure variableScope is null (it's the default, but being explicit for the test)
-        // The variableScope is not set in the constructor, so it should be null
-
-        val result = generator.generateHover(closureExpr)
-
-        // Should succeed without NPE
-        assertTrue(result.isSuccess, "Should handle null variableScope gracefully")
-        val contents = result.getOrNull()!!.contents.right.value
-        assertTrue(contents.contains("Closure"), "Should have Closure section")
+        assertEquals("closure\n\n```groovy\n{ String name, int age -> ... }\n```", renderMarkdown(explicit))
     }
 
     @Test
-    fun `generateHover for source enum lists declared constants and omits compiler-generated members`() {
+    fun `generateHoverModel for parsed closures distinguishes explicit zero-arg and implicit it`() {
+        val unit = CompilationUnit()
+        unit.addSource(
+            "Closures.groovy",
+            """
+            class Closures {
+                def zeroArg = { -> 1 }
+                def implicitIt = { it + 1 }
+            }
+            """.trimIndent(),
+        )
+        unit.compile(Phases.CONVERSION)
+        val cls = unit.ast.modules.first().classes.first { it.name == "Closures" }
+        val zeroArgClosure = cls.getField("zeroArg").initialExpression as ClosureExpression
+        val implicitItClosure = cls.getField("implicitIt").initialExpression as ClosureExpression
+
+        assertEquals("closure\n\n```groovy\n{ -> ... }\n```", renderMarkdown(zeroArgClosure))
+        assertEquals("closure\n\n```groovy\n{ it -> ... }\n```", renderMarkdown(implicitItClosure))
+    }
+
+    @Test
+    fun `plain list, map, and constant literals return null`() {
+        assertNull(generator.generateHoverModel(ListExpression(listOf(ConstantExpression(1)))))
+        assertNull(generator.generateHoverModel(MapExpression()))
+        assertNull(generator.generateHoverModel(ConstantExpression("hello")))
+        assertNull(generator.generateHoverModel(ConstantExpression(42)))
+    }
+
+    @Test
+    fun `generateHoverModel for source enum summarizes visible members and omits compiler-generated members`() {
         val unit = CompilationUnit()
         unit.addSource(
             "Color.groovy",
@@ -529,53 +500,55 @@ class HoverContentGeneratorTest {
         unit.compile(Phases.CANONICALIZATION)
         val colorClass = unit.ast.modules.single().classes.single { it.name == "Color" }
 
-        val result = generator.generateHover(colorClass)
+        val model = assertNotNull(generator.generateHoverModel(colorClass))
+        val contents = HoverRenderer.render(model, HoverRenderProfile.STANDARD_MARKDOWN).contents.right.value
 
-        assertTrue(result.isSuccess)
-        val contents = result.getOrThrow().contents.right.value
-        assertTrue(contents.contains("enum Color"), contents)
+        assertEquals(HoverSymbolKind.ENUM, model.kind)
+        assertEquals("```groovy\nenum Color\n```\n\n*1 method · 2 fields*", contents)
         assertFalse(contents.contains("extends Enum"), contents)
-        assertTrue(contents.contains("Color RED"), contents)
-        assertTrue(contents.contains("Color GREEN"), contents)
-        assertTrue(contents.contains("label()"), contents)
         assertFalse(contents.contains("\$VALUES"), contents)
-        assertFalse(contents.contains("MIN_VALUE"), contents)
-        assertFalse(contents.contains("MAX_VALUE"), contents)
-        assertFalse(contents.contains("next()"), contents)
-        assertFalse(contents.contains("previous()"), contents)
-        assertFalse(contents.contains("values()"), contents)
-        assertFalse(contents.contains("valueOf("), contents)
-        assertFalse(contents.contains("\$INIT"), contents)
     }
 
     @Test
-    fun `generateHover for source annotation definition renders @interface without Annotation superinterface`() {
+    fun `generateHoverModel for source annotation definition renders @interface without public or Annotation`() {
         val unit = CompilationUnit()
         unit.addSource("Marker.groovy", "@interface Marker { String value() default '' }")
         unit.compile(Phases.CANONICALIZATION)
         val markerClass = unit.ast.modules.single().classes.single { it.name == "Marker" }
 
-        val result = generator.generateHover(markerClass)
+        val model = assertNotNull(generator.generateHoverModel(markerClass))
+        val contents = HoverRenderer.render(model, HoverRenderProfile.STANDARD_MARKDOWN).contents.right.value
 
-        assertTrue(result.isSuccess)
-        val contents = result.getOrThrow().contents.right.value
-        assertTrue(contents.contains("public @interface Marker"), contents)
+        assertEquals(HoverSymbolKind.ANNOTATION_TYPE, model.kind)
+        assertTrue(contents.contains("```groovy\n@interface Marker\n```"), contents)
+        assertFalse(contents.contains("public @interface"), contents)
         assertFalse(contents.contains("implements Annotation"), contents)
         assertFalse(contents.contains("abstract interface"), contents)
     }
 
     @Test
-    fun `generateHover for binary enum class renders constants without synthetic fields`() {
+    fun `generateHoverModel for binary enum class renders enum kind without extends Enum`() {
         val stateClass = ClassHelper.make(Thread.State::class.java)
 
-        val result = generator.generateHover(stateClass)
+        val model = assertNotNull(generator.generateHoverModel(stateClass))
+        val contents = HoverRenderer.render(model, HoverRenderProfile.STANDARD_MARKDOWN).contents.right.value
 
-        assertTrue(result.isSuccess)
-        val contents = result.getOrThrow().contents.right.value
+        assertEquals(HoverSymbolKind.ENUM, model.kind)
+        assertTrue(contents.contains("java.lang"), contents)
         assertTrue(contents.contains("enum State"), contents)
         assertFalse(contents.contains("extends Enum"), contents)
-        assertTrue(contents.contains("State NEW"), contents)
         assertFalse(contents.contains("\$VALUES"), contents)
+    }
+
+    @Test
+    fun `generateHoverModel for AnnotationNode quotes String member values`() {
+        val annotation = AnnotationNode(ClassHelper.make("java.lang.SuppressWarnings")).apply {
+            addMember("value", ConstantExpression("unused"))
+        }
+
+        val contents = renderMarkdown(annotation)
+
+        assertEquals("java.lang · annotation\n\n```groovy\n@SuppressWarnings(value = 'unused')\n```", contents)
     }
 
     private companion object {

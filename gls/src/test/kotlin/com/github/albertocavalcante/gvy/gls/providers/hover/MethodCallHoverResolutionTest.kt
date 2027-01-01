@@ -5,6 +5,8 @@ package com.github.albertocavalcante.gvy.gls.providers.hover
 
 import com.github.albertocavalcante.groovyparser.GroovyParserFacade
 import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
+import com.github.albertocavalcante.gvy.gls.providers.hover.model.HoverRenderProfile
+import com.github.albertocavalcante.gvy.gls.providers.hover.model.HoverRenderer
 import com.github.albertocavalcante.gvy.gls.services.ClasspathService
 import com.github.albertocavalcante.gvy.gls.services.DocumentProvider
 import com.github.albertocavalcante.gvy.gls.services.GdkExtensionMethod
@@ -279,7 +281,10 @@ class MethodCallHoverResolutionTest {
         val expression = call("create").apply { methodTarget = target }
         val generator = HoverContentGenerator(semantic, resolver)
 
-        val content = assertNotNull(generator.generateHover(expression).getOrNull()).contents.right.value
+        val content = HoverRenderer.render(
+            assertNotNull(generator.generateHoverModel(expression)),
+            HoverRenderProfile.STANDARD_MARKDOWN,
+        ).contents.right.value
 
         assertContains(content, "String create()")
         assertContains(content, "Creates a repository entry.")
@@ -302,15 +307,18 @@ class MethodCallHoverResolutionTest {
         }
 
         val metadata = assertNotNull(resolver.resolveMethodCall(expression, null))
-        val content = assertNotNull(HoverContentGenerator(semantic, resolver).generateHover(expression).getOrNull())
-            .contents.right.value
+        val content = HoverRenderer.render(
+            assertNotNull(HoverContentGenerator(semantic, resolver).generateHoverModel(expression)),
+            HoverRenderProfile.STANDARD_MARKDOWN,
+        ).contents.right.value
 
         assertEquals("demo.HoverExtensions", metadata.declaringClass)
+        assertTrue(metadata.isExtension)
         assertContains(metadata.signature, "String decorate(String suffix)")
         assertFalse(metadata.signature.contains("static"), metadata.signature)
         assertFalse(metadata.signature.contains("self"), metadata.signature)
         assertContains(assertNotNull(metadata.documentation), "Decorates text using the supplied suffix.")
-        assertContains(content, "demo.HoverExtensions")
+        assertContains(content, "demo.HoverExtensions · GDK")
         assertContains(content, "Decorates text using the supplied suffix.")
         assertSame(target, expression.methodTarget)
         assertSame(parameters, target.parameters)
@@ -385,8 +393,10 @@ class MethodCallHoverResolutionTest {
     fun `unrelated transform metadata does not hide a method call hover`() {
         val expression = call("unknown").apply { putNodeMetaData("targetMethod", "unrelated metadata") }
 
-        val content = assertNotNull(HoverContentGenerator(semantic, resolver).generateHover(expression).getOrNull())
-            .contents.right.value
+        val content = HoverRenderer.render(
+            assertNotNull(HoverContentGenerator(semantic, resolver).generateHoverModel(expression)),
+            HoverRenderProfile.STANDARD_MARKDOWN,
+        ).contents.right.value
 
         assertContains(content, "unknown()")
     }
@@ -491,29 +501,29 @@ class MethodCallHoverResolutionTest {
     }
 
     @Test
-    fun `String receiver leads with the toUpperCase signature`(): Unit = runBlocking {
+    fun `String receiver renders one unified card with toUpperCase signature`(): Unit = runBlocking {
         val value = callHover("String s = 'a'; s.toUpperCase()", "toUpperCase")
 
-        assertEquals("String toUpperCase()", firstFence(value))
-        assertSignatureOnly(value)
-        assertContains(value, "**Owner**: java.lang.String")
-        assertContains(value, "\n\n---\n\n### Method Call\n\n```groovy\ns.toUpperCase()\n```")
+        assertEquals("java.lang.String\n\n```groovy\nString toUpperCase()\n```", value)
+        assertFalse("### Method Call" in value, value)
+        assertFalse("---" in value, value)
     }
 
     @Test
-    fun `List receiver leads with the size signature`(): Unit = runBlocking {
+    fun `List receiver renders one unified card with size signature`(): Unit = runBlocking {
         val value = callHover("List<String> lo = []; lo.size()", "size")
 
         assertEquals("int size()", firstFence(value))
-        assertSignatureOnly(value)
+        assertFalse("### Method Call" in value, value)
     }
 
     @Test
-    fun `list literal max leads with the GDK signature`(): Unit = runBlocking {
+    fun `list literal max renders unified GDK card with provenance tag`(): Unit = runBlocking {
         val value = callHover("[1, 2].max()", "max")
 
         assertEquals("Object max()", firstFence(value))
-        assertSignatureOnly(value)
+        assertContains(value, " · GDK\n")
+        assertFalse("### Method Call" in value, value)
     }
 
     @Test
@@ -525,19 +535,20 @@ class MethodCallHoverResolutionTest {
     }
 
     @Test
-    fun `workspace method leads with its signature and Groovydoc`(): Unit = runBlocking {
-        val source = """
-            class Greeter {
-                /** Says hello. */
-                String greet(String who) { who }
-            }
-            Greeter g = new Greeter(); g.greet('x')
-        """.trimIndent()
+    fun `workspace method renders provenance, signature, and Groovydoc without double code blocks`(): Unit =
+        runBlocking {
+            val source = """
+                class Greeter {
+                    /** Says hello. */
+                    String greet(String who) { who }
+                }
+                Greeter g = new Greeter(); g.greet('x')
+            """.trimIndent()
 
-        val value = callHover(source, "greet('x')")
+            val value = callHover(source, "greet('x')")
 
-        assertTrue(value.startsWith("```groovy\nString greet(String who)\n```\n\nSays hello.\n\n---\n\n"), value)
-    }
+            assertEquals("Greeter\n\n```groovy\nString greet(String who)\n```\n\n---\n\nSays hello.", value)
+        }
 
     @Test
     fun `method declared in another workspace file leads with its signature`(): Unit = runBlocking {
@@ -549,10 +560,10 @@ class MethodCallHoverResolutionTest {
     }
 
     @Test
-    fun `unresolved call keeps the call card first`(): Unit = runBlocking {
+    fun `unresolved call renders calm dynamic two-line card`(): Unit = runBlocking {
         val value = callHover("def other = null; other.foo()", "foo")
 
-        assertTrue(value.startsWith("### Method Call\n\n```groovy\nother.foo()\n```"), value)
+        assertEquals("other · dynamic\n\n```groovy\nother.foo()\n```", value)
         assertFalse("---" in value, value)
     }
 
@@ -574,11 +585,6 @@ class MethodCallHoverResolutionTest {
 
         assertEquals("static String format(String arg0, Object[] arg1)", signature)
         assertEquals("Object next()", bridged)
-    }
-
-    /** Nothing but the signature fence sits above the rule. */
-    private fun assertSignatureOnly(markdown: String) {
-        assertTrue(Regex("""^```groovy\n[^\n]+\n```\n\n---\n\n""").containsMatchIn(markdown), markdown)
     }
 
     private fun firstFence(markdown: String): String = markdown.substringAfter("```groovy\n").substringBefore("\n```")

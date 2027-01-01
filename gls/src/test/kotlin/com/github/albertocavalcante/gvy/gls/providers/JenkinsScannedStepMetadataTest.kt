@@ -8,6 +8,8 @@ import com.github.albertocavalcante.gvy.gls.config.ModeResolver
 import com.github.albertocavalcante.gvy.gls.project.JenkinsCapabilities
 import com.github.albertocavalcante.gvy.gls.providers.completion.JenkinsStepCompletionProvider
 import com.github.albertocavalcante.gvy.gls.providers.hover.HoverContext
+import com.github.albertocavalcante.gvy.gls.providers.hover.model.HoverRenderProfile
+import com.github.albertocavalcante.gvy.gls.providers.hover.model.HoverRenderer
 import com.github.albertocavalcante.gvy.gls.providers.hover.strategies.JenkinsStepHoverStrategy
 import com.github.albertocavalcante.gvy.jenkins.metadata.JenkinsStepMetadata
 import com.github.albertocavalcante.gvy.jenkins.metadata.MergedJenkinsMetadata
@@ -66,10 +68,10 @@ class JenkinsScannedStepMetadataTest {
         val modeResolver = mockk<ModeResolver>()
         every { modeResolver.isJenkinsModeEnabled(jenkinsFileUri) } returns true
 
-        val hover = JenkinsStepHoverStrategy(capabilities, modeResolver)
+        val model = JenkinsStepHoverStrategy(capabilities, modeResolver)
             .generateHover(parseCall("sh('make')"), HoverContext(null, mockk(relaxed = true), jenkinsFileUri))
 
-        val value = hover?.contents?.right?.value
+        val value = model?.let { HoverRenderer.render(it, HoverRenderProfile.STANDARD_MARKDOWN).contents.right.value }
         assertThat(value).startsWith("Jenkins Step\n")
         assertThat(value).contains("sh(")
         assertThat(value).contains("*workflow-durable-task-step")

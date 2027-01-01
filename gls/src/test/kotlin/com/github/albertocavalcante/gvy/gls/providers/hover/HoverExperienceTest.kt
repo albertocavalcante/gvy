@@ -117,7 +117,7 @@ class HoverExperienceTest {
         val source = "class Sample { void process(int count) {} }"
         val hover = hover(source, Position(0, source.indexOf("int") + 1))
 
-        assertContains(hover.contents.right.value, "Primitive Type")
+        assertContains(hover.contents.right.value, "primitive")
         assertContains(hover.contents.right.value, "int")
         assertFalse(hover.contents.right.value.contains("class int"), hover.contents.right.value)
     }
@@ -129,7 +129,7 @@ class HoverExperienceTest {
 
         assertContains(hover.contents.right.value, "class String")
         assertFalse(hover.contents.right.value.contains("class String[]"), hover.contents.right.value)
-        assertContains(hover.contents.right.value, "java.lang.String")
+        assertContains(hover.contents.right.value, "java.lang")
     }
 
     @Test
@@ -137,8 +137,8 @@ class HoverExperienceTest {
         val source = resolverCorpus.single { it.file == "Box.groovy" }.source
         val value = hover(source, Position(7, 15)).contents.right.value
 
-        assertTrue(value.startsWith("```groovy\nint read()\n```\n\n---\n\n### Method Call"), value)
-        assertContains(value, "**Owner**: Box")
+        assertEquals("Box\n\n```groovy\nint read()\n```", value)
+        assertFalse(value.contains("### Method Call"), value)
     }
 
     @Test
@@ -153,24 +153,24 @@ class HoverExperienceTest {
     fun `implicit closure dispatch does not claim an owner method`(): Unit = runBlocking {
         val value = callHover("def task = { read() }")
 
-        assertTrue(value.startsWith("### Method Call"), value)
-        assertFalse("**Owner**" in value, value)
+        assertEquals("dynamic\n\n```groovy\nread()\n```", value)
+        assertFalse("Base" in value, value)
     }
 
     @Test
     fun `static this does not select an instance method`(): Unit = runBlocking {
         val value = callHover("this.read()", static = true)
 
-        assertTrue(value.startsWith("### Method Call"), value)
-        assertFalse("**Owner**" in value, value)
+        assertEquals("dynamic\n\n```groovy\nthis.read()\n```", value)
+        assertFalse("Base" in value, value)
     }
 
     @Test
     fun `static field initializers cannot select an instance method`(): Unit = runBlocking {
         val value = memberHover("static def result = read()")
 
-        assertTrue(value.startsWith("### Method Call"), value)
-        assertFalse("**Owner**" in value, value)
+        assertEquals("dynamic\n\n```groovy\nread()\n```", value)
+        assertFalse("Base" in value, value)
     }
 
     @Test
@@ -189,7 +189,8 @@ class HoverExperienceTest {
     fun `reassignment invalidates the original receiver before a call`(): Unit = runBlocking {
         val value = callHover("def x = new Base(); x = 1; x.read()")
 
-        assertContains(value, "Method Call")
+        assertContains(value, "x · dynamic")
+        assertContains(value, "x.read()")
         assertFalse("String read()" in value)
     }
 

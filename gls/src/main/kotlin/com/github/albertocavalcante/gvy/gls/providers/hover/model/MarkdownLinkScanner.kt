@@ -9,6 +9,7 @@ private const val DECIMAL_RADIX = 10
 private const val GROUP_NAMED_ENTITY = 3
 private const val ASCII_PUNCTUATION = "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~"
 
+private val TITLE_DELIMITERS = mapOf('"' to '"', '\'' to '\'', '(' to ')')
 private val HTML_ENTITY_REGEX = Regex("""&(?:#([0-9]+)|#[xX]([0-9a-fA-F]+)|([a-zA-Z]+));""")
 private val NAMED_SCHEME_ENTITIES = mapOf(
     "colon" to ":",
@@ -73,6 +74,16 @@ internal fun extractUnwrappedDestination(rawTarget: String): String {
     return if (ws != -1) trimmed.substring(0, ws) else trimmed
 }
 
+internal fun sanitizeSafeLinkTarget(rawTarget: String, dest: String): String {
+    val trimmedStart = rawTarget.trimStart()
+    if (!trimmedStart.startsWith('<')) return rawTarget
+    val closeAngle = trimmedStart.indexOf('>')
+    if (closeAngle == -1) return rawTarget
+    val escapedDest = dest.replace("(", "%28").replace(")", "%29")
+    val trailing = trimmedStart.substring(closeAngle + 1)
+    return "$escapedDest$trailing"
+}
+
 internal fun isEscaped(text: String, index: Int): Boolean {
     var backslashes = 0
     var i = index - 1
@@ -87,6 +98,17 @@ internal fun countRun(text: String, start: Int, target: Char): Int {
     var i = start
     while (i < text.length && text[i] == target) i++
     return i - start
+}
+
+internal fun skipAngleBracketDest(text: String, start: Int): Int? {
+    var i = start
+    while (i < text.length && text[i].isWhitespace()) i++
+    if (i >= text.length || text[i] != '<') return i
+    i++
+    while (i < text.length && text[i] != '>' && text[i] != '\n') {
+        i += if (text[i] == '\\' && i + 1 < text.length) 2 else 1
+    }
+    return if (i < text.length && text[i] == '>') i + 1 else null
 }
 
 private fun findMatchingBracket(text: String, openBracket: Int): Int? {
@@ -111,30 +133,79 @@ private fun findMatchingBracket(text: String, openBracket: Int): Int? {
 }
 
 private fun findClosingParen(text: String, openParen: Int): Int? {
-    var i = skipAngleBracketDest(text, openParen + 1) ?: return null
-    var parenDepth = 1
-    while (i < text.length) {
-        val ch = text[i]
-        val unescaped = !isEscaped(text, i)
-        if (unescaped && ch == '(') parenDepth++
-        if (unescaped && ch == ')') {
-            parenDepth--
-            if (parenDepth == 0) return i
-        }
-        i++
+    val start = skipInlineWs(text, openParen + 1)
+    val result = when {
+        start >= text.length -> null
+        text[start] == ')' -> start
+        else -> parseDestAndOptionalTitle(text, start)
     }
-    return null
+    return result
 }
 
-private fun skipAngleBracketDest(text: String, start: Int): Int? {
+private fun parseDestAndOptionalTitle(text: String, start: Int): Int? {
+    val afterDest = if (text[start] == '<') {
+        skipAngleBracketDest(text, start)
+    } else {
+        skipBareDestination(text, start)
+    } ?: return null
+
+    val next = skipInlineWs(text, afterDest)
+    return when {
+        next >= text.length -> null
+        text[next] == ')' -> next
+        next == afterDest -> null
+        else -> skipLinkTitle(text, next)
+            ?.let { skipInlineWs(text, it) }
+            ?.takeIf { it < text.length && text[it] == ')' }
+    }
+}
+
+private fun skipInlineWs(text: String, start: Int): Int {
     var i = start
     while (i < text.length && text[i].isWhitespace()) i++
-    if (i >= text.length || text[i] != '<') return i
-    i++
-    while (i < text.length && text[i] != '>' && text[i] != '\n') {
-        i += if (text[i] == '\\' && i + 1 < text.length) 2 else 1
+    return i
+}
+
+private fun skipBareDestination(text: String, start: Int): Int? {
+    var i = start
+    var parenDepth = 0
+    while (i < text.length && !isBareDestTerminator(text[i], parenDepth)) {
+        val ch = text[i]
+        if (ch == '\\' && i + 1 < text.length) {
+            i += 2
+        } else {
+            if (ch == '(') parenDepth++
+            if (ch == ')') parenDepth--
+            i++
+        }
     }
-    return if (i < text.length && text[i] == '>') i + 1 else null
+    return if (parenDepth == 0 && i > start) i else null
+}
+
+private fun isBareDestTerminator(ch: Char, parenDepth: Int): Boolean =
+    ch.isWhitespace() || ch.isISOControl() || (ch == ')' && parenDepth == 0)
+
+private fun skipLinkTitle(text: String, start: Int): Int? {
+    val open = text[start]
+    val close = TITLE_DELIMITERS[open] ?: return null
+    var i = start + 1
+    var endIndex: Int? = null
+    var invalid = false
+    while (i < text.length && endIndex == null && !invalid) {
+        val ch = text[i]
+        when {
+            ch == '\\' && i + 1 < text.length -> i += 2
+            isInvalidTitleChar(text, i, open) -> invalid = true
+            ch == close -> endIndex = i + 1
+            else -> i++
+        }
+    }
+    return endIndex
+}
+
+private fun isInvalidTitleChar(text: String, index: Int, open: Char): Boolean {
+    val ch = text[index]
+    return (ch == '\n' && text.getOrNull(index + 1) == '\n') || (open == '(' && ch == '(')
 }
 
 private fun decodeDestinationForSchemeCheck(raw: String): String {
