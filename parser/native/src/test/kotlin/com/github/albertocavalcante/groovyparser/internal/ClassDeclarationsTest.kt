@@ -3,6 +3,7 @@
 
 package com.github.albertocavalcante.groovyparser.internal
 
+import com.github.albertocavalcante.nativeapi.DEFAULT_MAX_NESTING
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import java.util.concurrent.CancellationException
@@ -36,5 +37,28 @@ class ClassDeclarationsTest {
                 if (checks == 3) throw CancellationException("cancelled")
             }
         }
+    }
+
+    @Test
+    fun `sourceDeclaresClass distinguishes misnamed classes from scripts and hybrid scripts`() {
+        assertFalse(sourceDeclaresClass("class Other {}", "Holder.groovy", "Holder", DEFAULT_MAX_NESTING) {})
+        assertTrue(sourceDeclaresClass("class Other {}", "Holder.groovy", "Other", DEFAULT_MAX_NESTING) {})
+        assertTrue(sourceDeclaresClass("println 1", "Holder.groovy", "Holder", DEFAULT_MAX_NESTING) {})
+        assertFalse(sourceDeclaresClass("println 1", "Other.groovy", "Holder", DEFAULT_MAX_NESTING) {})
+        assertTrue(sourceDeclaresClass("println 1\nclass Other {}", "Holder.groovy", "Holder", DEFAULT_MAX_NESTING) {})
+        assertTrue(
+            sourceDeclaresClass("package a\n@interface MyAnno {}", "MyAnno.groovy", "a.MyAnno", DEFAULT_MAX_NESTING) {},
+        )
+        assertFalse(
+            sourceDeclaresClass("package b\nclass Holder {}", "Holder.groovy", "a.Holder", DEFAULT_MAX_NESTING) {},
+        )
+        assertFalse(
+            sourceDeclaresClass(
+                "class Outer { static class Holder {} }",
+                "Holder.groovy",
+                "Holder",
+                DEFAULT_MAX_NESTING,
+            ) {},
+        )
     }
 }

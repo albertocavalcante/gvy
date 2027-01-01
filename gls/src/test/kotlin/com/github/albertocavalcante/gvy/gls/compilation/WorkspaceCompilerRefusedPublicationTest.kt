@@ -220,6 +220,48 @@ class WorkspaceCompilerRefusedPublicationTest {
         }
 
     @Test
+    fun `a file refused after max repeats during same-source refresh is omitted from upToDate and retried`(): Unit =
+        runBlocking {
+            val shapes = write("Shapes.groovy", "class Circle {\n    def area() { 1 }\n}\n")
+            val uses = write("Uses.groovy", "class Uses {\n    def run() { new Circle().area() }\n}\n")
+            val serviceRef = AtomicReference<GroovyCompilationService>()
+            val armed = AtomicBoolean(false)
+            val shapesAttempts = AtomicInteger(0)
+            val service = decoratedService { uri ->
+                if (armed.get() && uri == shapes && shapesAttempts.incrementAndGet() <= EXHAUSTING_ATTEMPTS) {
+                    serviceRef.get().clearCompileCaches()
+                }
+            }
+            serviceRef.set(service)
+            try {
+                service.workspaceManager.initializeWorkspace(root)
+                val index = checkNotNull(service.getWorkspaceSymbolIndex())
+                service.getWorkspaceCompiler().compileWorkspace()
+                val oldArea = assertNotNull(index.getDocument(shapes)).symbols.first { it.name == "area" }.symbol
+
+                write("Shapes.groovy", "class Circle {\n    def area(int scale = 1) { scale }\n}\n")
+                armed.set(true)
+                service.refreshSemanticFromDisk(listOf(shapes))
+
+                assertEquals(EXHAUSTING_ATTEMPTS, shapesAttempts.get(), "first pass plus MAX_REPEATS retries")
+                assertEquals(
+                    oldArea,
+                    assertNotNull(index.getDocument(shapes)).symbols.first { it.name == "area" }.symbol,
+                    "precondition: refused refresh must not have published the new signature",
+                )
+
+                // No URI passed and workspace.sources unchanged: only omitting Shapes from upToDate triggers retry.
+                service.refreshSemanticFromDisk(emptyList())
+
+                val newArea = assertNotNull(index.getDocument(shapes)).symbols.first { it.name == "area" }.symbol
+                assertTrue(newArea != oldArea, "retried refresh must publish the updated signature")
+                assertEquals(setOf(uses), filesReferencing(index, "area", shapes))
+            } finally {
+                service.shutdown()
+            }
+        }
+
+    @Test
     fun `a queued refresh rechecks that its files still exist, changed, and are closed`(): Unit = runBlocking {
         val alreadyRefreshed = write("AlreadyRefreshed.groovy", "class AlreadyRefreshed { def v() { 1 } }\n")
         val deleted = write("Deleted.groovy", "class Deleted { def v() { 1 } }\n")

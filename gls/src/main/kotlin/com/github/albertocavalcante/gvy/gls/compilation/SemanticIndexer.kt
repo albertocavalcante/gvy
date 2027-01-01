@@ -7,9 +7,11 @@ import com.github.albertocavalcante.gvy.concurrent.Counter
 import com.github.albertocavalcante.gvy.concurrent.OnceFlag
 import com.github.albertocavalcante.gvy.concurrent.SharedValue
 import com.github.albertocavalcante.gvy.gls.indexing.WorkspaceSymbolIndex
+import com.github.albertocavalcante.gvy.semantics.SemanticType
 import com.github.albertocavalcante.gvy.semantics.db.ImplementationFacts
 import com.github.albertocavalcante.gvy.semantics.db.SemanticDocument
 import com.github.albertocavalcante.gvy.semantics.db.SemanticDocumentBuilder
+import com.github.albertocavalcante.gvy.semantics.db.SymbolKind
 import com.github.albertocavalcante.gvy.source.AnalysisGeneration
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.Job
@@ -233,6 +235,16 @@ class SemanticIndexer(
 
     /** The compile phase of the document stored for [uri], or null when there is none. */
     fun phaseOf(uri: URI): Int? = entries[uri]?.entry?.value?.phase
+
+    /** A declaration's identity and type as other files resolve it (ignores positions and locals). */
+    internal data class DeclarationSignature(val symbol: String, val kind: SymbolKind, val type: SemanticType?)
+
+    /** Stored non-local declarations for [uri], used to detect cross-file API changes on refresh (#3205). */
+    internal fun declarationsOf(uri: URI): Set<DeclarationSignature> = index.getDocument(uri)?.symbols
+        ?.asSequence()
+        ?.filter { it.kind != SymbolKind.VARIABLE && it.kind != SymbolKind.PARAMETER }
+        ?.mapTo(HashSet()) { DeclarationSignature(it.symbol, it.kind, it.type) }
+        .orEmpty()
 
     /** Whether the stored document was built from exactly [content]. */
     fun isCurrent(uri: URI, content: String): Boolean = entries[uri]?.entry?.value?.contentHash == contentHash(content)

@@ -125,6 +125,34 @@ class WorkspaceReferenceCoverageTest {
         assertTrue(references.isEmpty(), "metadata-only updates cannot supply identifier locations")
     }
 
+    @Test
+    fun `find references keeps closed callers after closed method signature changes on disk`(): Unit = runBlocking {
+        val sources = Files.createDirectories(workspace.resolve("src"))
+        val shapes = sources.resolve("Shapes.groovy")
+        val uses = sources.resolve("Uses.groovy")
+        Files.writeString(shapes, "class Circle {\n    def area() { 1 }\n}\n")
+        Files.writeString(uses, "class Uses {\n    def run() { new Circle().area() }\n}\n")
+        val service = GroovyCompilationService(documentProvider = DocumentProvider())
+        try {
+            service.workspaceManager.initializeWorkspace(workspace)
+            service.getWorkspaceCompiler().compileWorkspace()
+
+            Files.writeString(shapes, "class Circle {\n    def area(int scale = 1) { scale }\n}\n")
+            service.refreshSemanticFromDisk(listOf(shapes.toUri()))
+
+            val references = ReferenceProvider(service, service.getWorkspaceSymbolIndex())
+                .provideReferences(shapes.toUri().toString(), Position(1, 8), includeDeclaration = false)
+                .toList()
+
+            assertEquals(
+                listOf(Location(uses.toUri().toString(), Range(Position(1, 29), Position(1, 33)))),
+                references,
+            )
+        } finally {
+            service.shutdown()
+        }
+    }
+
     private data class Fixture(
         val service: GroovyCompilationService,
         val declaration: Path,

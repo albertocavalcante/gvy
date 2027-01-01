@@ -120,17 +120,17 @@ class WorkspaceCompiler(
 
         val start = initialSnapshot(workspace, budget) ?: return null
         onAdmitted()
-        val (result, end) = compileFiles(workspaceSources, workspace, start, again = false)
-        upToDate.set(end)
+        val compiled = compileFiles(workspaceSources, workspace, start, again = false)
+        upToDate.set(compiled.snapshot.without(compiled.stillRefused))
         workspaceCompiled.set()
 
         val elapsed = System.currentTimeMillis() - startTime
         logger.info {
             "Workspace compilation completed in ${elapsed}ms: " +
-                "${result.compiled.size} files, ${result.errors.size} errors"
+                "${compiled.result.compiled.size} files, ${compiled.result.errors.size} errors"
         }
 
-        return result
+        return compiled.result
     }
 
     private suspend fun initialSnapshot(workspace: WorkspaceModel, budget: StartupBudget?): WorkspaceSnapshot? {
@@ -155,9 +155,11 @@ class WorkspaceCompiler(
      * A file that is gone, unreadable, not a `.groovy` source, or never existed (`untitled:`) loses its
      * document. An open file keeps following its buffer, and one whose document already matches the disk
      * is skipped. When files were created or deleted since the last time, the files that need one that changed are
-     * compiled too, even with no [uris]: a class may have moved or be gone. Otherwise a file that merely refers to one
-     * of [uris] keeps its document until it changes itself (#3205). Without the eager workspace compile (the workspace
-     * is over the configured size limit) only files that already have a document are refreshed.
+     * compiled too, even with no [uris]: a class may have moved or be gone. When the source set is unchanged and a
+     * refreshed file's declarations or supertypes change, closed files that need or needed it are compiled again so
+     * cross-file references stay current; a body-only edit recompiles only the edited file (#3205). Without the eager
+     * workspace compile (the workspace is over the configured size limit) only files that already have a document are
+     * refreshed.
      *
      * Waits for a compile that is already running.
      */
@@ -178,17 +180,63 @@ class WorkspaceCompiler(
         if (changed.isEmpty() && sameSources) return
         val now = references(workspace, before, forceRead = changed.toSet())
         if (before == null || sameSources) {
-            val (_, end) = compileFiles(changed, workspace, now, again = false)
-            if (before != null) upToDate.set(end)
+            val previousDecls = if (before != null) {
+                changed.associateWith { semanticIndexer.declarationsOf(it.toUri()) }
+            } else {
+                emptyMap()
+            }
+            val pass1 = compileFiles(changed, workspace, now, again = false)
+            if (before != null) {
+                val dependents = closedDependentsAfterApiChange(
+                    changed,
+                    workspace,
+                    before,
+                    pass1,
+                    previousDecls,
+                )
+                val pass2 = if (dependents.isEmpty()) {
+                    null
+                } else {
+                    compileFiles(dependents, workspace, pass1.snapshot, again = true)
+                }
+                val finalSnapshot = (pass2?.snapshot ?: pass1.snapshot)
+                    .without(pass1.stillRefused + pass2?.stillRefused.orEmpty())
+                upToDate.set(finalSnapshot)
+            }
         } else {
             val closed = workspace.sources.filterNot { semanticIndexer.followsBuffer(it.toUri()) }
-            val (_, end) = compileFiles(
+            val compiled = compileFiles(
                 (changed + now.outdatedSince(before, closed)).distinct(),
                 workspace,
                 now,
                 again = true,
             )
-            upToDate.set(end)
+            upToDate.set(compiled.snapshot.without(compiled.stillRefused))
+        }
+    }
+
+    private fun closedDependentsAfterApiChange(
+        changed: List<Path>,
+        workspace: WorkspaceModel,
+        before: WorkspaceSnapshot,
+        pass1: CompileFilesOutcome,
+        previousDecls: Map<Path, Set<SemanticIndexer.DeclarationSignature>>,
+    ): List<Path> {
+        val apiChanged = changed.filterTo(HashSet()) { path ->
+            path !in pass1.stillRefused && (
+                semanticIndexer.declarationsOf(path.toUri()) != previousDecls[path] ||
+                    pass1.snapshot.declaredOf(path) != before.declaredOf(path)
+                )
+        }
+        if (apiChanged.isEmpty()) return emptyList()
+        val changedSet = changed.toSet()
+        return workspace.sources.filter { source ->
+            source !in changedSet &&
+                !semanticIndexer.followsBuffer(source.toUri()) &&
+                (
+                    pass1.snapshot.references.neededBy(source).any(apiChanged::contains) ||
+                        before.references.neededBy(source).any(apiChanged::contains)
+                    )
         }
     }
 
@@ -287,9 +335,10 @@ class WorkspaceCompiler(
         workspace: WorkspaceModel,
         start: WorkspaceSnapshot,
         again: Boolean,
-    ): Pair<WorkspaceCompilationResult, WorkspaceSnapshot> {
+    ): CompileFilesOutcome {
         if (sources.isEmpty()) {
-            return WorkspaceCompilationResult(compiled = emptySet(), errors = emptyList(), success = true) to start
+            val empty = WorkspaceCompilationResult(compiled = emptySet(), errors = emptyList(), success = true)
+            return CompileFilesOutcome(empty, start, emptySet())
         }
         var snapshot = start
         val results = compileAll(sources, workspace, snapshot.references, again).toMutableMap()
@@ -317,7 +366,7 @@ class WorkspaceCompiler(
             errors = errors,
             success = errors.isEmpty(),
         )
-        return result to snapshot.without(stillRefused)
+        return CompileFilesOutcome(result, snapshot, stillRefused)
     }
 
     private suspend fun compileAll(
@@ -426,6 +475,13 @@ class WorkspaceCompiler(
         listOf(CompilationError(uri = uri, message = message, phase = "SEMANTIC_ANALYSIS")),
     )
 
+    /** Outcome of [compileFiles], keeping the complete snapshot and still-refused files distinct across passes. */
+    private class CompileFilesOutcome(
+        val result: WorkspaceCompilationResult,
+        val snapshot: WorkspaceSnapshot,
+        val stillRefused: Set<Path>,
+    )
+
     /** One file's outcome: whether it produced an AST, its errors, and whether a newer generation retired it. */
     private class FileCompilationResult(
         val uri: URI,
@@ -462,6 +518,9 @@ class WorkspaceCompiler(
             if (stamp == null) return null
             return facts[source]?.takeIf { it.contentHash != null && it.stamp == stamp }
         }
+
+        /** What [source] declared in this snapshot, or null when unreadable. */
+        fun declaredOf(source: Path): DeclaredClasses? = facts[source]?.declared
 
         /** What [source] declared, if it held the text with [hash]. */
         fun declaredIn(source: Path, hash: String): DeclaredClasses? =
