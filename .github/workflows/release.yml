@@ -55,7 +55,7 @@ jobs:
       tag_commit: ${{ steps.tag.outputs.tag_commit }}
     steps:
     - name: Checkout workflow source
-      uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         ref: ${{ github.workflow_sha }}
         persist-credentials: false
@@ -113,7 +113,7 @@ jobs:
     # Maven using the workflow's own revision before switching to the release source.
     - name: Checkout workflow source
       if: runner.environment == 'github-hosted'
-      uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         ref: ${{ github.workflow_sha }}
         persist-credentials: false
@@ -123,7 +123,7 @@ jobs:
       env:
         GVY_MAVEN_MIRROR_URL: ${{ vars.GVY_MAVEN_MIRROR_URL }}
     - name: Checkout code
-      uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         fetch-depth: 0
         ref: ${{ needs.release-policy.outputs.tag_commit }}
@@ -298,7 +298,7 @@ jobs:
     if: "${{ !inputs.dry_run }}"
     steps:
     - name: Checkout workflow source
-      uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         ref: ${{ github.workflow_sha }}
         persist-credentials: false
@@ -514,7 +514,7 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.create-release.outputs.build_commit }}
           persist-credentials: false
