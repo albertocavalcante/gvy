@@ -5,24 +5,34 @@ package com.github.albertocavalcante.gvy.gls.services
 
 import com.github.albertocavalcante.gvy.gls.GroovyLanguageServer
 import com.google.gson.JsonParser
+import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.eclipse.lsp4j.ClientCapabilities
+import org.eclipse.lsp4j.CompletionParams
+import org.eclipse.lsp4j.DiagnosticSeverity
 import org.eclipse.lsp4j.DidChangeConfigurationParams
 import org.eclipse.lsp4j.DidOpenTextDocumentParams
 import org.eclipse.lsp4j.InitializeParams
+import org.eclipse.lsp4j.InitializedParams
+import org.eclipse.lsp4j.Position
+import org.eclipse.lsp4j.TextDocumentIdentifier
 import org.eclipse.lsp4j.TextDocumentItem
+import org.eclipse.lsp4j.WorkspaceFolder
 import org.eclipse.lsp4j.jsonrpc.Launcher
 import org.eclipse.lsp4j.services.LanguageClient
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class EffectiveConfigurationTest {
@@ -210,6 +220,109 @@ class EffectiveConfigurationTest {
     }
 
     @Test
+    fun `explicit null resets groovy codenarc propertiesFile back to workspace auto-detection`(): Unit = runBlocking {
+        Files.writeString(workspace.resolve("codenarc.properties"), "UnnecessarySemicolon.priority=1\n")
+        Files.writeString(workspace.resolve("custom.properties"), "UnnecessarySemicolon.enabled=false\n")
+        val source = "class Sample {\n    int value = 1;\n}\n"
+        val file = Files.writeString(workspace.resolve("Sample.groovy"), source)
+        val uri = file.toUri()
+
+        val server = GroovyLanguageServer()
+        val ready = CompletableDeferred<Unit>()
+        server.connect(quiescentClient(ready))
+        try {
+            server.initialize(
+                InitializeParams().apply {
+                    capabilities = ClientCapabilities()
+                    workspaceFolders = listOf(WorkspaceFolder(workspace.toUri().toString(), "workspace"))
+                    initializationOptions = mapOf(
+                        "groovy.diagnostics.providers.disabled" to listOf("parser", "custom-rules", "unused-imports"),
+                        "groovy.codenarc.propertiesFile" to "custom.properties",
+                    )
+                },
+            ).get()
+            server.initialized(InitializedParams())
+            withTimeout(STARTUP_TIMEOUT_MS) { ready.await() }
+            val endpoint = server.textDocumentService as GroovyTextDocumentService
+
+            val withExplicit = endpoint.diagnose(uri, source).filter { it.code?.left == "UnnecessarySemicolon" }
+            assertTrue(withExplicit.isEmpty(), "Explicit properties file should disable UnnecessarySemicolon")
+
+            server.workspaceService.didChangeConfiguration(
+                DidChangeConfigurationParams(
+                    JsonParser.parseString("""{"groovy.codenarc.propertiesFile":null}"""),
+                ),
+            )
+
+            val afterReset = endpoint.diagnose(uri, source).filter { it.code?.left == "UnnecessarySemicolon" }
+            assertEquals(
+                listOf(DiagnosticSeverity.Error),
+                afterReset.map { it.severity },
+                "Clearing groovy.codenarc.propertiesFile must restore workspace codenarc.properties auto-detection",
+            )
+        } finally {
+            server.shutdown().get()
+        }
+    }
+
+    @Test
+    fun `explicit null resets jenkins pluginsTxtPath back to workspace auto-detection`(): Unit = runBlocking {
+        Files.writeString(workspace.resolve("plugins.txt"), "ansicolor\n")
+        Files.writeString(workspace.resolve("custom-plugins.txt"), "junit\n")
+        val jenkinsfileContent = """
+            pipeline {
+              agent any
+              stages {
+                stage('Build') {
+                  steps {
+                    
+                  }
+                }
+              }
+            }
+        """.trimIndent()
+        val jenkinsfile = Files.writeString(workspace.resolve("Jenkinsfile"), jenkinsfileContent)
+        val uri = jenkinsfile.toUri().toString()
+
+        val server = GroovyLanguageServer()
+        val ready = CompletableDeferred<Unit>()
+        server.connect(quiescentClient(ready))
+        try {
+            server.initialize(
+                InitializeParams().apply {
+                    capabilities = ClientCapabilities()
+                    workspaceFolders = listOf(WorkspaceFolder(workspace.toUri().toString(), "workspace"))
+                    initializationOptions = mapOf(
+                        "jenkins.includeDefaultPlugins" to false,
+                        "jenkins.pluginsTxtPath" to "custom-plugins.txt",
+                    )
+                },
+            ).get()
+            server.initialized(InitializedParams())
+            withTimeout(STARTUP_TIMEOUT_MS) { ready.await() }
+            server.textDocumentService.didOpen(
+                DidOpenTextDocumentParams(TextDocumentItem(uri, "jenkinsfile", 1, jenkinsfileContent)),
+            )
+
+            val explicitLabels = completionLabels(server, uri)
+            assertTrue("junit" in explicitLabels, "Explicit pluginsTxtPath should provide junit step")
+            assertFalse("ansiColor" in explicitLabels, "Explicit pluginsTxtPath should override workspace plugins.txt")
+
+            server.workspaceService.didChangeConfiguration(
+                DidChangeConfigurationParams(
+                    JsonParser.parseString("""{"jenkins.pluginsTxtPath":null}"""),
+                ),
+            )
+
+            val autoDetectedLabels = completionLabels(server, uri)
+            assertTrue("ansiColor" in autoDetectedLabels, "Clearing jenkins.pluginsTxtPath must restore auto-detection")
+            assertFalse("junit" in autoDetectedLabels, "Cleared pluginsTxtPath must no longer use the old custom file")
+        } finally {
+            server.shutdown().get()
+        }
+    }
+
+    @Test
     fun `zero problem limit applies to the public diagnose endpoint`(): Unit = runBlocking {
         val server = GroovyLanguageServer()
         try {
@@ -234,7 +347,25 @@ class EffectiveConfigurationTest {
         },
     )
 
+    private fun quiescentClient(ready: CompletableDeferred<Unit>): GroovyLanguageClient = mockk(relaxed = true) {
+        every { groovyStatus(any()) } answers {
+            if (firstArg<StatusNotification>().quiescent) ready.complete(Unit)
+        }
+    }
+
+    private fun completionLabels(server: GroovyLanguageServer, uri: String): Set<String> {
+        val result = server.textDocumentService.completion(
+            CompletionParams(TextDocumentIdentifier(uri), Position(JENKINS_STEPS_LINE, JENKINS_STEPS_CHARACTER)),
+        ).get(COMPLETION_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+        val items = if (result.isLeft) result.left else result.right.items
+        return items.map { it.label }.toSet()
+    }
+
     companion object {
         private const val BROKEN = "class Broken { void method( { }"
+        private const val STARTUP_TIMEOUT_MS = 20_000L
+        private const val COMPLETION_TIMEOUT_SECONDS = 20L
+        private const val JENKINS_STEPS_LINE = 5
+        private const val JENKINS_STEPS_CHARACTER = 8
     }
 }

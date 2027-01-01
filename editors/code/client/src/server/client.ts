@@ -543,9 +543,8 @@ export function buildServerSettingsMap(): Record<string, unknown> {
     ["jenkins.pluginsTxtPath", "jenkins.pluginsTxtPath"],
   ] as const) {
     const value = config.get<string>(setting);
-    if (typeof value === "string" && value.trim().length > 0) {
-      settings[key] = value;
-    }
+    settings[key] =
+      typeof value === "string" && value.trim().length > 0 ? value : null;
   }
 
   return settings;

@@ -120,6 +120,33 @@ describe("server settings map", () => {
       assert.strictEqual(settings["jenkins.pluginsTxtPath"], "ci/plugins.txt");
     });
 
+    it("sends explicit null for cleared codenarc.propertiesFile and jenkins.pluginsTxtPath", () => {
+      const unset = client.buildServerSettingsMap();
+      assert.strictEqual(unset["groovy.codenarc.propertiesFile"], null);
+      assert.strictEqual(unset["jenkins.pluginsTxtPath"], null);
+
+      configured["codenarc.propertiesFile"] = "custom.properties";
+      configured["jenkins.pluginsTxtPath"] = "ci/plugins.txt";
+      const set = client.buildServerSettingsMap();
+      assert.strictEqual(
+        set["groovy.codenarc.propertiesFile"],
+        "custom.properties",
+      );
+      assert.strictEqual(set["jenkins.pluginsTxtPath"], "ci/plugins.txt");
+
+      configured["codenarc.propertiesFile"] = "";
+      configured["jenkins.pluginsTxtPath"] = "";
+      const empty = client.buildServerSettingsMap();
+      assert.strictEqual(empty["groovy.codenarc.propertiesFile"], null);
+      assert.strictEqual(empty["jenkins.pluginsTxtPath"], null);
+
+      configured["codenarc.propertiesFile"] = "   ";
+      configured["jenkins.pluginsTxtPath"] = "   ";
+      const whitespace = client.buildServerSettingsMap();
+      assert.strictEqual(whitespace["groovy.codenarc.propertiesFile"], null);
+      assert.strictEqual(whitespace["jenkins.pluginsTxtPath"], null);
+    });
+
     it("resolves what the server would open relative to its own directory", () => {
       configured["jenkins.gdslPaths"] = [
         "gdsl/a.gdsl",
