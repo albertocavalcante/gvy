@@ -434,6 +434,29 @@ class WhitespaceFixHandlersTest {
         assertEquals(semicolonIndex, textEdit.range.start.character, "Range should start at semicolon")
         assertEquals(semicolonIndex + 1, textEdit.range.end.character, "Range should end after semicolon")
     }
+
+    @Test
+    fun `trailing whitespace handler refuses edits inside multi-line string literals`() {
+        val cases = listOf(
+            "def s = '''a   \nb'''",
+            "def s = \"\"\"a   \nb\"\"\"",
+            "def s = \"\"\"a \${x}   \nb\"\"\"",
+            "def s = /a   \nb/",
+            "def s = \$/a   \nb/\$",
+            "def s = '''unclosed   \nb",
+        )
+        for (content in cases) {
+            assertNull(
+                runWhitespaceHandler("TrailingWhitespace", content, 0),
+                "TrailingWhitespace must not mutate multi-line string literal: $content",
+            )
+        }
+
+        val outside = "def s = 'a'   \ndef y = 1"
+        val edit = assertNotNull(runWhitespaceHandler("TrailingWhitespace", outside, 0))
+        assertEquals(Range(Position(0, 11), Position(0, 14)), edit.range)
+        assertEquals("", edit.newText)
+    }
 }
 
 internal fun quotedWhitespace(content: String) = "'${content.replace("\t", "\\t")}'"

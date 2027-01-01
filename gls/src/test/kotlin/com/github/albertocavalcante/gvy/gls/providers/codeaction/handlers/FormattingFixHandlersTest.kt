@@ -3,14 +3,22 @@
 
 package com.github.albertocavalcante.gvy.gls.providers.codeaction.handlers
 
+import com.github.albertocavalcante.gvy.diagnostics.api.DiagnosticConfiguration
+import com.github.albertocavalcante.gvy.diagnostics.api.WorkspaceContext
+import com.github.albertocavalcante.gvy.diagnostics.codenarc.CodeNarcDiagnosticProvider
+import com.github.albertocavalcante.gvy.diagnostics.codenarc.RulesetConfiguration
+import com.github.albertocavalcante.gvy.diagnostics.codenarc.RulesetResolver
 import com.github.albertocavalcante.gvy.gls.providers.codeaction.FixContext
 import com.github.albertocavalcante.gvy.gls.providers.codeaction.FixHandlerRegistry
+import com.github.albertocavalcante.gvy.gls.providers.codeaction.LintFixAction
 import com.github.albertocavalcante.gvy.gls.providers.codeaction.TestDiagnosticFactory
+import com.github.albertocavalcante.gvy.gls.utils.TextIndex
 import org.eclipse.lsp4j.Position
 import org.eclipse.lsp4j.Range
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
+import java.nio.file.Path
 import kotlin.test.assertNotNull
 
 /**
@@ -329,5 +337,136 @@ class FormattingFixHandlersTest {
 
         assertEquals("", textEdit.newText)
         assertEquals(Range(Position(0, 0), Position(1, 0)), textEdit.range)
+    }
+
+    @Test
+    fun `space before brace handler refuses GString interpolation braces and non-code braces`() {
+        val handler = assertNotNull(FixHandlerRegistry.getHandler("SpaceBeforeOpeningBrace"))
+        val gstring = "stage(\"deploy \${env}\"){ println 1 }"
+        val interpBraceIndex = gstring.indexOf('{')
+        val interpDiag = TestDiagnosticFactory.createCodeNarcDiagnostic(
+            code = "SpaceBeforeOpeningBrace",
+            message = "The opening brace is not preceded by a space",
+            line = 0,
+            startChar = interpBraceIndex,
+            endChar = interpBraceIndex + 1,
+        )
+        assertNull(
+            handler(FixContext(interpDiag, gstring, gstring.lines(), "file:///test.groovy")),
+            "Handler must never insert a space inside \${...} GString interpolation",
+        )
+
+        val stringBrace = "def s = \"{\""
+        val stringBraceIndex = stringBrace.indexOf('{')
+        val stringBraceDiag = TestDiagnosticFactory.createCodeNarcDiagnostic(
+            code = "SpaceBeforeOpeningBrace",
+            message = "The opening brace is not preceded by a space",
+            line = 0,
+            startChar = stringBraceIndex,
+            endChar = stringBraceIndex + 1,
+        )
+        assertNull(
+            handler(FixContext(stringBraceDiag, stringBrace, stringBrace.lines(), "file:///test.groovy")),
+            "Handler must never edit a brace inside a string literal",
+        )
+
+        val leadingBrace = "{ println 1 }"
+        val leadingDiag = TestDiagnosticFactory.createCodeNarcDiagnostic(
+            code = "SpaceBeforeOpeningBrace",
+            message = "The opening brace is not preceded by a space",
+            line = 0,
+            startChar = 0,
+            endChar = 1,
+        )
+        assertNull(
+            handler(FixContext(leadingDiag, leadingBrace, leadingBrace.lines(), "file:///test.groovy")),
+            "Handler must not insert space before column-0 brace",
+        )
+    }
+
+    @Test
+    fun `space before brace end-to-end fixes real brace after GString interpolation or spaced brace`() {
+        val cases = listOf(
+            "stage(\"deploy \${env}\"){ println 1 }" to "stage(\"deploy \${env}\") { println 1 }",
+            "xs.each { x -> if (x > 0){ println x } }" to "xs.each { x -> if (x > 0) { println x } }",
+        )
+        val provider = formattingRulesProvider()
+        val uri = "file:///test.groovy"
+        for ((content, expected) in cases) {
+            val diagnostic = provider.analyzeAndGetDiagnostics(content, "Test.groovy")
+                .single { it.code.left == "SpaceBeforeOpeningBrace" }
+            val action = LintFixAction().createLintFixActions(uri, listOf(diagnostic), content).single()
+            val edit = action.edit.changes.getValue(uri).single()
+            val index = TextIndex(content)
+            val actual = content.replaceRange(
+                index.offsetOf(edit.range.start),
+                index.offsetOf(edit.range.end),
+                edit.newText,
+            )
+            assertEquals(expected, actual, "SpaceBeforeOpeningBrace on: $content")
+        }
+    }
+
+    @Test
+    fun `semicolon handler refuses empty-body semicolons for while, for, if, and else`() {
+        val handler = assertNotNull(FixHandlerRegistry.getHandler("UnnecessarySemicolon"))
+        val unsafeCases = listOf(
+            "while (i++ < 3);\nprintln i" to 0,
+            "for (int i = 0; i < 3; i++);\nprintln 'done'" to 0,
+            "if (n > 100);\nprintln n" to 0,
+            "if (n > 100)\n    ;\nprintln n" to 1,
+            "if (ok) { a() } else;\nprintln 'after'" to 0,
+            "if (ok) { a() } else\n    ;\nprintln 'after'" to 1,
+        )
+        for ((content, line) in unsafeCases) {
+            val lines = content.lines()
+            val semiCol = lines[line].lastIndexOf(';')
+            val diagnostic = TestDiagnosticFactory.createCodeNarcDiagnostic(
+                code = "UnnecessarySemicolon",
+                message = "Semicolon is unnecessary",
+                line = line,
+                startChar = semiCol,
+                endChar = semiCol + 1,
+            )
+            assertNull(
+                handler(FixContext(diagnostic, content, lines, "file:///test.groovy")),
+                "Handler must not remove control-flow empty-body semicolon: $content",
+            )
+        }
+
+        val safeCases = listOf("foo();", "if (ok) foo();")
+        for (content in safeCases) {
+            val semiCol = content.lastIndexOf(';')
+            val diagnostic = TestDiagnosticFactory.createCodeNarcDiagnostic(
+                code = "UnnecessarySemicolon",
+                message = "Semicolon is unnecessary",
+                line = 0,
+                startChar = semiCol,
+                endChar = semiCol + 1,
+            )
+            val edit = assertNotNull(
+                handler(FixContext(diagnostic, content, content.lines(), "file:///test.groovy")),
+                "Handler should still remove trailing semicolon for: $content",
+            )
+            assertEquals("", edit.newText)
+            assertEquals(Range(Position(0, semiCol), Position(0, semiCol + 1)), edit.range)
+        }
+    }
+
+    private fun formattingRulesProvider(): CodeNarcDiagnosticProvider {
+        val workspace = object : WorkspaceContext {
+            override val root: Path? = null
+            override fun getConfiguration() = object : DiagnosticConfiguration {
+                override val isEnabled = true
+                override val propertiesFile: String? = null
+                override val autoDetectConfig = false
+            }
+        }
+        val resolver = object : RulesetResolver {
+            override fun resolve(context: WorkspaceContext) = RulesetConfiguration(
+                rulesetContent = "ruleset { ruleset('rulesets/formatting.xml') }",
+            )
+        }
+        return CodeNarcDiagnosticProvider(workspace, rulesetResolver = resolver)
     }
 }

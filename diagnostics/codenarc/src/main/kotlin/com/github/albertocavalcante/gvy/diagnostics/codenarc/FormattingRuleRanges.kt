@@ -13,6 +13,7 @@ internal fun calculateFormattingRuleRange(
     "TrailingWhitespace" -> calculateTrailingWhitespaceRange(sourceLine)
     "Indentation" -> calculateIndentationRange(sourceLine)
     "SpaceAfterComma" -> calculateCommaRange(sourceLine, tokens)
+    "SpaceBeforeOpeningBrace" -> calculateSpaceBeforeOpeningBraceRange(sourceLine, tokens)
     "SpaceInsideParentheses" -> calculateOpeningParenthesisRange(sourceLine, tokens)
     "SpaceAroundClosureArrow",
     "ClosureStatementOnOpeningLineOfMultipleLineClosure",
@@ -68,6 +69,25 @@ internal fun calculateCommaRange(
         }
     }
     return findCharRangeOrDefault(sourceLine, ',', tokens)
+}
+
+/** Find the first non-interpolation code `{` not preceded by whitespace. */
+internal fun calculateSpaceBeforeOpeningBraceRange(
+    sourceLine: String,
+    tokens: LineTokenView = LineTokenView.forLine(sourceLine),
+): Pair<Int, Int> {
+    val braceIndex = sourceLine.indices.firstOrNull { index ->
+        sourceLine[index] == '{' &&
+            index > 0 &&
+            !sourceLine[index - 1].isWhitespace() &&
+            tokens.isCodeAt(index) &&
+            !tokens.isGStringInterpolationBrace(sourceLine, index)
+    } ?: -1
+    return if (braceIndex >= 0) {
+        Pair(braceIndex, braceIndex + 1)
+    } else {
+        calculateDefaultRange(sourceLine)
+    }
 }
 
 /** Find opening parenthesis violations in code, including a single trailing space when present. */

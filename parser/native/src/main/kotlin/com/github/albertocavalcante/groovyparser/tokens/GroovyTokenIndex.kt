@@ -33,7 +33,7 @@ sealed interface TokenContext {
  * Provides O(log N) lookup for token classification at any source offset.
  */
 class GroovyTokenIndex private constructor(
-    private val spans: List<TokenSpan>,
+    internal val spans: List<TokenSpan>,
     internal val diagnosticTokens: List<DiagnosticToken>,
     internal val complete: Boolean,
     internal val delimiterFacts: DelimiterFacts = DelimiterFacts(),

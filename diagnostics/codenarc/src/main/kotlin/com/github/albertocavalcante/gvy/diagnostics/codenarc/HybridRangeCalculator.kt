@@ -5,6 +5,7 @@ package com.github.albertocavalcante.gvy.diagnostics.codenarc
 
 import com.github.albertocavalcante.groovyparser.tokens.GroovyTokenIndex
 import com.github.albertocavalcante.groovyparser.tokens.TokenContext
+import com.github.albertocavalcante.groovyparser.tokens.isGStringInterpolationBrace
 import com.github.albertocavalcante.gvy.source.Utf16LineIndex
 import com.github.albertocavalcante.gvy.source.Utf16Offset
 import org.codehaus.groovy.ast.ModuleNode
@@ -103,6 +104,14 @@ internal class LineTokenView(private val tokens: GroovyTokenIndex, private val l
 
     /** True when [column] lies inside a line or block comment. */
     fun isInComment(column: Int): Boolean = tokens.isInComment(lineStart + column)
+
+    /** True when [column] is the opening `{` of a GString interpolation (`${...}`). */
+    fun isGStringInterpolationBrace(sourceLine: String, column: Int): Boolean {
+        if (column !in sourceLine.indices || sourceLine[column] != '{') return false
+        val offset = lineStart + column
+        return tokens.isGStringInterpolationBrace(offset) ||
+            (!tokens.hasCompleteLexicalCoverage && column > 0 && sourceLine[column - 1] == '$')
+    }
 
     /** True when [column] opens a double-quoted string or GString token, not a quote in a comment or `'...'`. */
     fun isDoubleQuotedStringStart(sourceLine: String, column: Int): Boolean {
