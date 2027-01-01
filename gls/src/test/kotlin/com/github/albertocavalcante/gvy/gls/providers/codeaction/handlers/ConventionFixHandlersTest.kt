@@ -3,9 +3,16 @@
 
 package com.github.albertocavalcante.gvy.gls.providers.codeaction.handlers
 
+import com.github.albertocavalcante.gvy.diagnostics.api.DiagnosticConfiguration
+import com.github.albertocavalcante.gvy.diagnostics.api.WorkspaceContext
+import com.github.albertocavalcante.gvy.diagnostics.codenarc.CodeNarcDiagnosticProvider
+import com.github.albertocavalcante.gvy.diagnostics.codenarc.RulesetConfiguration
+import com.github.albertocavalcante.gvy.diagnostics.codenarc.RulesetResolver
 import com.github.albertocavalcante.gvy.gls.providers.codeaction.FixContext
 import com.github.albertocavalcante.gvy.gls.providers.codeaction.FixHandlerRegistry
+import com.github.albertocavalcante.gvy.gls.providers.codeaction.LintFixAction
 import com.github.albertocavalcante.gvy.gls.providers.codeaction.TestDiagnosticFactory
+import com.github.albertocavalcante.gvy.gls.utils.TextIndex
 import org.eclipse.lsp4j.Position
 import org.eclipse.lsp4j.Range
 import org.eclipse.lsp4j.TextEdit
@@ -13,6 +20,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertDoesNotThrow
+import java.nio.file.Path
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -634,6 +642,128 @@ class ConventionFixHandlersTest {
         assertConventionEdit("UnnecessarySetter", "obj.setFoo(bar(1, 2))", 4, 21, "foo = bar(1, 2)")
         assertConventionEdit("UnnecessarySetter", "obj.setFoo(\"a, b\")", 4, 18, "foo = \"a, b\"")
         assertConventionEdit("UnnecessarySetter", "obj.setFoo([1, 2])", 4, 18, "foo = [1, 2]")
+    }
+
+    // ========================================================================
+    // End-to-end tests through real CodeNarc diagnostics and RuleRangeCalculator
+    // ========================================================================
+
+    @Test
+    fun `unnecessary def and public fixes target the flagged token and consume trailing horizontal whitespace`() {
+        val cases = listOf(
+            Triple(
+                "UnnecessaryDefInVariableDeclaration",
+                "def run() { def String x = '1'; x }",
+                "def run() { String x = '1'; x }",
+            ),
+            Triple(
+                "UnnecessaryDefInVariableDeclaration",
+                "def x = \"def\"; def String y = '1'",
+                "def x = \"def\"; String y = '1'",
+            ),
+            Triple(
+                "UnnecessaryDefInVariableDeclaration",
+                "log.info('def'); def String x = 'a'",
+                "log.info('def'); String x = 'a'",
+            ),
+            Triple(
+                "UnnecessaryPublicModifier",
+                "class Demo {\n    public void go() {}\n}",
+                "class Demo {\n    void go() {}\n}",
+            ),
+            Triple(
+                "UnnecessaryPublicModifier",
+                "class Demo {\n    public\tvoid go() {}\n}",
+                "class Demo {\n    void go() {}\n}",
+            ),
+            Triple(
+                "UnnecessaryPublicModifier",
+                "class Demo {\n    String scope = 'public'; public void foo() {}\n}",
+                "class Demo {\n    String scope = 'public'; void foo() {}\n}",
+            ),
+            Triple(
+                "UnnecessaryGString",
+                "def hint = 'Run \"build\" first'; def target = \"build\"",
+                "def hint = 'Run \"build\" first'; def target = 'build'",
+            ),
+            Triple(
+                "UnnecessaryGString",
+                "def name = 'x'; println \"\${name}: \" + \"caf\\u00e9\"",
+                "def name = 'x'; println \"\${name}: \" + 'caf\\u00e9'",
+            ),
+        )
+
+        val provider = unnecessaryRulesProvider()
+        val uri = "file:///test.groovy"
+        for ((rule, content, expected) in cases) {
+            val diagnostic = provider.analyzeAndGetDiagnostics(content, "Test.groovy")
+                .single { it.code.left == rule }
+            val action = LintFixAction().createLintFixActions(uri, listOf(diagnostic), content).single()
+            val edit = action.edit.changes.getValue(uri).single()
+
+            val index = TextIndex(content)
+            val actual = content.replaceRange(
+                index.offsetOf(edit.range.start),
+                index.offsetOf(edit.range.end),
+                edit.newText,
+            )
+
+            assertEquals(expected, actual, "$rule on: $content")
+        }
+    }
+
+    @Test
+    fun `def and public handlers refuse necessary def, string literals, and non-keyword fallback ranges`() {
+        val defHandler = requireNotNull(FixHandlerRegistry.getHandler("UnnecessaryDefInVariableDeclaration"))
+        val necessaryDef = "def run() { 1 }"
+        val necessaryDefDiag = TestDiagnosticFactory.createCodeNarcDiagnostic(
+            code = "UnnecessaryDefInVariableDeclaration",
+            message = "The def keyword is unneeded when a variable is declared with a type",
+            line = 0,
+            startChar = 0,
+            endChar = 3,
+        )
+        assertNull(defHandler(FixContext(necessaryDefDiag, necessaryDef, necessaryDef.lines(), "file:///test.groovy")))
+
+        val stringDef = "log.info('def'); def String x = 'a'"
+        val stringDefDiag = TestDiagnosticFactory.createCodeNarcDiagnostic(
+            code = "UnnecessaryDefInVariableDeclaration",
+            message = "The def keyword is unneeded when a variable is declared with a type",
+            line = 0,
+            startChar = 10,
+            endChar = 13,
+        )
+        assertNull(defHandler(FixContext(stringDefDiag, stringDef, stringDef.lines(), "file:///test.groovy")))
+
+        val publicHandler = requireNotNull(FixHandlerRegistry.getHandler("UnnecessaryPublicModifier"))
+        val stringPublic = "String scope = 'public'; public void foo() {}"
+        val stringPublicDiag = TestDiagnosticFactory.createCodeNarcDiagnostic(
+            code = "UnnecessaryPublicModifier",
+            message = "The public keyword is unnecessary for methods",
+            line = 0,
+            startChar = 16,
+            endChar = 22,
+        )
+        assertNull(
+            publicHandler(FixContext(stringPublicDiag, stringPublic, stringPublic.lines(), "file:///test.groovy")),
+        )
+    }
+
+    private fun unnecessaryRulesProvider(): CodeNarcDiagnosticProvider {
+        val workspace = object : WorkspaceContext {
+            override val root: Path? = null
+            override fun getConfiguration() = object : DiagnosticConfiguration {
+                override val isEnabled = true
+                override val propertiesFile: String? = null
+                override val autoDetectConfig = false
+            }
+        }
+        val resolver = object : RulesetResolver {
+            override fun resolve(context: WorkspaceContext) = RulesetConfiguration(
+                rulesetContent = "ruleset { ruleset('rulesets/unnecessary.xml') }",
+            )
+        }
+        return CodeNarcDiagnosticProvider(workspace, rulesetResolver = resolver)
     }
 }
 

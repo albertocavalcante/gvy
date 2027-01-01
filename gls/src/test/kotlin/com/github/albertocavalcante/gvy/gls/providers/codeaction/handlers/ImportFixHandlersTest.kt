@@ -429,4 +429,76 @@ class ImportFixHandlersTest {
         }
         assertEquals(TextEdit(expected, ""), edit, case)
     }
+
+    @Test
+    fun `all import removal rules refuse multi-import and multi-statement lines`() {
+        val rules = listOf(
+            "UnusedImport",
+            "DuplicateImport",
+            "UnnecessaryGroovyImport",
+            "ImportFromSamePackage",
+        )
+        val unsafeLines = listOf(
+            "import java.util.concurrent.TimeUnit; import java.util.concurrent.Callable",
+            "import java.util.List; class Foo {}",
+            "package com.example; import java.util.List",
+            "/* note */ import java.util.List",
+            "import java.util.",
+        )
+
+        for (rule in rules) {
+            val handler = assertNotNull(FixHandlerRegistry.getHandler(rule), "Handler for $rule should exist")
+            for (line in unsafeLines) {
+                val content = "$line\nclass Runner {}"
+                val lines = content.lines()
+                val diagnostic = TestDiagnosticFactory.createCodeNarcDiagnostic(
+                    code = rule,
+                    message = "Import violation for $rule",
+                    line = 0,
+                    startChar = 0,
+                    endChar = line.length,
+                )
+                val edit = handler(FixContext(diagnostic, content, lines, "file:///test.groovy"))
+                assertNull(edit, "$rule must not delete whole line: $line")
+            }
+        }
+    }
+
+    @Test
+    fun `all import removal rules still fix valid standalone import lines`() {
+        val rules = listOf(
+            "UnusedImport",
+            "DuplicateImport",
+            "UnnecessaryGroovyImport",
+            "ImportFromSamePackage",
+        )
+        val safeLines = listOf(
+            "import java.util.concurrent.TimeUnit",
+            "import java.util.concurrent.TimeUnit;",
+            "import java.util.*",
+            "import static java.lang.Math.PI",
+            "import java.util.ArrayList as AL",
+        )
+
+        for (rule in rules) {
+            val handler = assertNotNull(FixHandlerRegistry.getHandler(rule), "Handler for $rule should exist")
+            for (line in safeLines) {
+                val content = "$line\nclass Runner {}"
+                val lines = content.lines()
+                val diagnostic = TestDiagnosticFactory.createCodeNarcDiagnostic(
+                    code = rule,
+                    message = "Import violation for $rule",
+                    line = 0,
+                    startChar = 0,
+                    endChar = line.length,
+                )
+                val edit = assertNotNull(
+                    handler(FixContext(diagnostic, content, lines, "file:///test.groovy")),
+                    "$rule should still remove standalone import line: $line",
+                )
+                assertEquals(Range(Position(0, 0), Position(1, 0)), edit.range)
+                assertEquals("", edit.newText)
+            }
+        }
+    }
 }

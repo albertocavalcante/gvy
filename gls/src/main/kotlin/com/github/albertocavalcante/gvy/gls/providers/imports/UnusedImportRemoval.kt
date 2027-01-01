@@ -113,6 +113,9 @@ internal object UnusedImportRemoval {
 /** A text seen line by line, with the questions removal asks of it. */
 private class SourceLines(private val text: String) {
     private val index = Utf16LineIndex(text)
+    private val detachedHeaderImportLine: Int by lazy {
+        ImportBlock.parse(text)?.detachedHeaderImportLine ?: -1
+    }
 
     /** Where each identifier occurs, so a name is looked up instead of scanning the text again. */
     private val identifiers: Map<String, List<Int>> by lazy {
@@ -131,6 +134,7 @@ private class SourceLines(private val text: String) {
     fun isBlank(line: Int): Boolean = lineText(line)?.isBlank() == true
 
     fun hasCommentAbove(line: Int): Boolean {
+        if (line == detachedHeaderImportLine) return false
         val above = lineText(line - 1)?.trim() ?: return false
         val endsBlockComment = above.endsWith("*/") && ImportLineParser.parse(above) == null
         return above.startsWith("//") || above.startsWith("/*") || above.startsWith("*") || endsBlockComment

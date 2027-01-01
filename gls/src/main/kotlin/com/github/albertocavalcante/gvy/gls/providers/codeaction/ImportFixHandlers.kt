@@ -3,17 +3,20 @@
 
 package com.github.albertocavalcante.gvy.gls.providers.codeaction
 
+import com.github.albertocavalcante.gvy.gls.providers.imports.ImportLineParser
 import org.eclipse.lsp4j.Position
 import org.eclipse.lsp4j.Range
 import org.eclipse.lsp4j.TextEdit
 
 /**
  * Fix handler for import removal rules (UnusedImport, DuplicateImport, UnnecessaryGroovyImport,
- * ImportFromSamePackage). Removes the entire import line including its newline.
+ * ImportFromSamePackage). Removes the entire import line including its newline only when the line
+ * holds a single complete import statement.
  */
 internal fun fixRemoveImportLine(context: FixContext): TextEdit? {
     val lineNumber = context.diagnostic.range.start.line
-    if (lineNumber < 0 || lineNumber >= context.lines.size) {
+    val line = context.lines.getOrNull(lineNumber) ?: return null
+    if (ImportLineParser.parse(line) == null) {
         return null
     }
 
@@ -24,7 +27,7 @@ internal fun fixRemoveImportLine(context: FixContext): TextEdit? {
         isSingleLine -> {
             val range = Range(
                 Position(0, 0),
-                Position(0, context.lines[0].length),
+                Position(0, line.length),
             )
             TextEdit(range, "")
         }
@@ -32,7 +35,7 @@ internal fun fixRemoveImportLine(context: FixContext): TextEdit? {
             val previousLineLength = context.lines[lineNumber - 1].length
             val range = Range(
                 Position(lineNumber - 1, previousLineLength),
-                Position(lineNumber, context.lines[lineNumber].length),
+                Position(lineNumber, line.length),
             )
             TextEdit(range, "")
         }

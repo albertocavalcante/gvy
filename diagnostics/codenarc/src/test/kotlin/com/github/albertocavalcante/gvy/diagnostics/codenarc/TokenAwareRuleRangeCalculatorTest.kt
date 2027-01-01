@@ -117,4 +117,149 @@ class TokenAwareRuleRangeCalculatorTest {
         assert(start < end) { "Start position $start must be less than end position $end" }
         assertEquals(expectedText, sourceLine.substring(start, end))
     }
+
+    @Test
+    fun `UnnecessaryDefInVariableDeclaration - targets typed variable def rather than method or untyped def`() {
+        val inMethod = "def run() { def String x = '1'; x }"
+        val inMethodViolation = createViolation(
+            "UnnecessaryDefInVariableDeclaration",
+            "The def keyword is unneeded when a variable is declared with a type",
+            inMethod,
+        )
+        val inMethodRange = RuleRangeCalculator.calculateRange(inMethodViolation, inMethod)
+        assertEquals(12 to 15, inMethodRange)
+        assertRangeHighlights(inMethod, inMethodRange, "def")
+
+        val afterString = "def x = \"def\"; def String y = '1'"
+        val afterStringViolation = createViolation(
+            "UnnecessaryDefInVariableDeclaration",
+            "The def keyword is unneeded when a variable is declared with a type",
+            afterString,
+        )
+        val afterStringRange = RuleRangeCalculator.calculateRange(afterStringViolation, afterString)
+        assertEquals(15 to 18, afterStringRange)
+        assertRangeHighlights(afterString, afterStringRange, "def")
+
+        val afterLog = "log.info('def'); def String x = 'a'"
+        val afterLogViolation = createViolation(
+            "UnnecessaryDefInVariableDeclaration",
+            "The def keyword is unneeded when a variable is declared with a type",
+            afterLog,
+        )
+        val afterLogRange = RuleRangeCalculator.calculateRange(afterLogViolation, afterLog)
+        assertEquals(17 to 20, afterLogRange)
+        assertRangeHighlights(afterLog, afterLogRange, "def")
+
+        val afterForIn = "for (def x in items) { def String y = x }"
+        val afterForInViolation = createViolation(
+            "UnnecessaryDefInVariableDeclaration",
+            "The def keyword is unneeded when a variable is declared with a type",
+            afterForIn,
+        )
+        val afterForInRange = RuleRangeCalculator.calculateRange(afterForInViolation, afterForIn)
+        assertEquals(23 to 26, afterForInRange)
+        assertRangeHighlights(afterForIn, afterForInRange, "def")
+
+        val afterFinal = "def a = 1; final def b = 2"
+        val afterFinalViolation = createViolation(
+            "UnnecessaryDefInVariableDeclaration",
+            "The def keyword is unneeded when a variable is marked final",
+            afterFinal,
+        )
+        val afterFinalRange = RuleRangeCalculator.calculateRange(afterFinalViolation, afterFinal)
+        assertEquals(17 to 20, afterFinalRange)
+        assertRangeHighlights(afterFinal, afterFinalRange, "def")
+    }
+
+    @Test
+    fun `UnnecessaryDefInMethodDeclaration and FieldDeclaration - target only the unnecessary def`() {
+        val methods = "def foo() {}; def String bar() { '' }"
+        val methodViolation = createViolation(
+            "UnnecessaryDefInMethodDeclaration",
+            "The def keyword is unneeded when a method specifies a return type",
+            methods,
+        )
+        assertEquals(14 to 17, RuleRangeCalculator.calculateRange(methodViolation, methods))
+
+        val ctor = "class Foo { def Foo() {} }"
+        val ctorViolation = createViolation(
+            "UnnecessaryDefInMethodDeclaration",
+            "The def keyword is unneeded on constructors",
+            ctor,
+        )
+        assertEquals(12 to 15, RuleRangeCalculator.calculateRange(ctorViolation, ctor))
+
+        val fields = "class A { def x = 1; private def y = 2 }"
+        val fieldViolation = createViolation(
+            "UnnecessaryDefInFieldDeclaration",
+            "The def keyword is unneeded when a field is marked private",
+            fields,
+        )
+        assertEquals(29 to 32, RuleRangeCalculator.calculateRange(fieldViolation, fields))
+    }
+
+    @Test
+    fun `UnnecessaryPublicModifier - skips string literals, member access, and non-matching declarations`() {
+        val afterString = "String scope = 'public'; public void foo() {}"
+        val stringViolation = createViolation(
+            "UnnecessaryPublicModifier",
+            "The public keyword is unnecessary for methods",
+            afterString,
+        )
+        val stringRange = RuleRangeCalculator.calculateRange(stringViolation, afterString)
+        assertEquals(25 to 31, stringRange)
+        assertRangeHighlights(afterString, stringRange, "public")
+
+        val afterMember = "obj.public = 1; public void foo() {}"
+        val memberViolation = createViolation(
+            "UnnecessaryPublicModifier",
+            "The public keyword is unnecessary for methods",
+            afterMember,
+        )
+        val memberRange = RuleRangeCalculator.calculateRange(memberViolation, afterMember)
+        assertEquals(16 to 22, memberRange)
+        assertRangeHighlights(afterMember, memberRange, "public")
+
+        val fieldAndMethod = "public String x = 'a'; public void foo() {}"
+        val methodViolation = createViolation(
+            "UnnecessaryPublicModifier",
+            "The public keyword is unnecessary for methods",
+            fieldAndMethod,
+        )
+        val methodRange = RuleRangeCalculator.calculateRange(methodViolation, fieldAndMethod)
+        assertEquals(23 to 29, methodRange)
+        assertRangeHighlights(fieldAndMethod, methodRange, "public")
+    }
+
+    @Test
+    fun `UnnecessaryGString - matches escaped unicode literal and never falls back to an unrelated string`() {
+        val hintLine = "def hint = 'Run \"build\" first'; def target = \"build\""
+        val hintViolation = createViolation(
+            "UnnecessaryGString",
+            "The String 'build' can be wrapped in single quotes instead of double quotes",
+            hintLine,
+        )
+        val hintRange = RuleRangeCalculator.calculateRange(hintViolation, hintLine)
+        assertEquals(45 to 52, hintRange)
+        assertRangeHighlights(hintLine, hintRange, "\"build\"")
+
+        val unicodeLine = "println \"\${name}: \" + \"caf\\u00e9\""
+        val unicodeViolation = createViolation(
+            "UnnecessaryGString",
+            "The String 'caf\u00e9' can be wrapped in single quotes instead of double quotes",
+            unicodeLine,
+        )
+        val unicodeRange = RuleRangeCalculator.calculateRange(unicodeViolation, unicodeLine)
+        assertEquals(22 to unicodeLine.length, unicodeRange)
+        assertRangeHighlights(unicodeLine, unicodeRange, "\"caf\\u00e9\"")
+
+        val unmatchedViolation = createViolation(
+            "UnnecessaryGString",
+            "The String 'absent' can be wrapped in single quotes instead of double quotes",
+            unicodeLine,
+        )
+        val unmatchedRange = RuleRangeCalculator.calculateRange(unmatchedViolation, unicodeLine)
+        assertEquals(0 to 7, unmatchedRange)
+        assertRangeHighlights(unicodeLine, unmatchedRange, "println")
+    }
 }

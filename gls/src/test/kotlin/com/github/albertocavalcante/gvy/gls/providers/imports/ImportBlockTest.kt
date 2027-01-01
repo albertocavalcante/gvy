@@ -64,4 +64,40 @@ class ImportBlockTest {
         assertNull(ImportBlock.parse("/* c */ import a.A\n"))
         assertEquals(0, block("import a.A\n/* c */ import b.B\n").lastLine)
     }
+
+    @Test
+    fun `top-of-file license and SPDX headers stay pinned above the first import`() {
+        val lineHeader = block(
+            "// Copyright 2026 Me\n// ${"SPDX-"}License-Identifier: MIT\n" +
+                "import java.util.zip.ZipFile\nimport java.awt.Color\n",
+        )
+        assertEquals(2, lineHeader.firstLine)
+        assertEquals(emptyList(), lineHeader.entries.first().leadingComments)
+        assertEquals(2, lineHeader.detachedHeaderImportLine)
+
+        val blockHeader = block(
+            "/*\n * Copyright 2026 Me\n * Licensed under the Apache License, Version 2.0\n */\n" +
+                "import b.B\nimport a.A\n",
+        )
+        assertEquals(4, blockHeader.firstLine)
+        assertEquals(emptyList(), blockHeader.entries.first().leadingComments)
+        assertEquals(4, blockHeader.detachedHeaderImportLine)
+
+        val shebangHeader = block(
+            "#!/usr/bin/env groovy\n// Copyright 2026 Me\n" +
+                "// ${"SPDX-"}License-Identifier: MIT\nimport b.B\nimport a.A\n",
+        )
+        assertEquals(3, shebangHeader.firstLine)
+        assertEquals(emptyList(), shebangHeader.entries.first().leadingComments)
+        assertEquals(3, shebangHeader.detachedHeaderImportLine)
+    }
+
+    @Test
+    fun `non-license comment at line 0 directly above an import still attaches to it`() {
+        val normal = block("// why B is needed\nimport b.B\nimport a.A\n")
+
+        assertEquals(0, normal.firstLine)
+        assertEquals(listOf("// why B is needed"), normal.entries.first().leadingComments)
+        assertEquals(-1, normal.detachedHeaderImportLine)
+    }
 }

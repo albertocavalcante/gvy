@@ -5,10 +5,15 @@ package com.github.albertocavalcante.gvy.gls.providers.codeaction
 
 import com.github.albertocavalcante.groovyparser.tokens.GroovyTokenIndex
 import com.github.albertocavalcante.gvy.diagnostics.codenarc.DotClassRangeCalculator
+import com.github.albertocavalcante.gvy.diagnostics.codenarc.ModifierRangeCalculator
 import com.github.albertocavalcante.gvy.source.Utf16LineIndex
+import org.eclipse.lsp4j.Position
+import org.eclipse.lsp4j.Range
 import org.eclipse.lsp4j.TextEdit
 
 private const val SET_PREFIX = "set"
+private const val PUBLIC_KEYWORD = "public"
+private const val DEF_KEYWORD = "def"
 
 /** Zero-argument getter call, e.g. `getFoo()`. */
 private val GETTER_CALL = Regex("""^get([A-Z].*)?\(\)$""")
@@ -18,30 +23,54 @@ private val SETTER_CALL = Regex("""^set([A-Z].*?)\((.+)\)$""")
 
 /**
  * Fix handler for UnnecessaryPublicModifier rule.
- * Removes the unnecessary `public` keyword from declarations.
+ * Removes the unnecessary `public` keyword and its trailing horizontal whitespace from declarations.
  */
-internal fun fixUnnecessaryPublicModifier(context: FixContext): TextEdit? {
-    val range = context.diagnostic.range
-    val lineNumber = range.start.line
-    if (lineNumber < 0 || lineNumber >= context.lines.size) {
-        return null
-    }
-
-    val line = context.lines[lineNumber]
-    val startIndex = range.start.character
-    val endIndex = range.end.character
-    if (startIndex < 0 || endIndex > line.length || startIndex > endIndex) {
-        return null
-    }
-
-    return TextEdit(range, "")
+internal fun fixUnnecessaryPublicModifier(context: FixContext): TextEdit? = fixUnnecessaryKeyword(
+    context = context,
+    keyword = PUBLIC_KEYWORD,
+) { lineNumber, startIndex ->
+    ModifierRangeCalculator.isValidPublicModifierAt(context.content, lineNumber, startIndex)
 }
 
 /**
  * Fix handler for UnnecessaryDefInVariableDeclaration rule.
- * Removes the unnecessary `def` keyword when an explicit type is already specified.
+ * Removes the unnecessary `def` keyword and its trailing horizontal whitespace when an explicit type or modifier is
+ * already specified.
  */
-internal fun fixUnnecessaryDef(context: FixContext): TextEdit = TextEdit(context.diagnostic.range, "")
+internal fun fixUnnecessaryDef(context: FixContext): TextEdit? = fixUnnecessaryKeyword(
+    context = context,
+    keyword = DEF_KEYWORD,
+) { lineNumber, startIndex ->
+    val ruleName = context.diagnostic.code?.left ?: "UnnecessaryDefInVariableDeclaration"
+    ModifierRangeCalculator.isUnnecessaryDefAt(
+        source = context.content,
+        line = lineNumber,
+        column = startIndex,
+        ruleName = ruleName,
+        message = context.diagnostic.message.orEmpty(),
+    )
+}
+
+private fun fixUnnecessaryKeyword(
+    context: FixContext,
+    keyword: String,
+    isValidAt: (lineNumber: Int, startIndex: Int) -> Boolean,
+): TextEdit? {
+    val selected = extractSingleLineText(context) ?: return null
+    val range = context.diagnostic.range
+    val lineNumber = range.start.line
+    val startIndex = range.start.character
+    if (selected.trimEnd(' ', '\t') != keyword || !isValidAt(lineNumber, startIndex)) {
+        return null
+    }
+
+    val line = context.lines[lineNumber]
+    var deleteEnd = range.end.character
+    while (deleteEnd < line.length && (line[deleteEnd] == ' ' || line[deleteEnd] == '\t')) {
+        deleteEnd++
+    }
+    return TextEdit(Range(Position(lineNumber, startIndex), Position(lineNumber, deleteEnd)), "")
+}
 
 /**
  * Fix handler for UnnecessaryGetter rule.

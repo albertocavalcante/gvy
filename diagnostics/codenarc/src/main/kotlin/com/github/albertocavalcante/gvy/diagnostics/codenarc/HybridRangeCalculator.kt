@@ -114,10 +114,16 @@ internal class LineTokenView(private val tokens: GroovyTokenIndex, private val l
             (span.context == TokenContext.StringLiteral || span.context == TokenContext.GString)
     }
 
-    /** Finds a double-quoted string/GString on [sourceLine], preferring one matching [preferredContent]. */
+    /**
+     * Finds a double-quoted string/GString on [sourceLine]. When [preferredContent] is given, only a literal whose raw
+     * or unescaped value matches [preferredContent] is returned so an unrelated string on the line is never hijacked.
+     */
     fun findDoubleQuotedRange(sourceLine: String, preferredContent: String?): Pair<Int, Int>? =
-        preferredContent?.let { findNamedDoubleQuotedRange(sourceLine, "\"$it\"") }
-            ?: findFirstDoubleQuotedRange(sourceLine)
+        if (preferredContent != null) {
+            findMatchingDoubleQuotedRange(sourceLine, preferredContent)
+        } else {
+            findFirstDoubleQuotedRange(sourceLine)
+        }
 
     /** Finds the closing `)` matching the code `(` at [openParenIndex], skipping strings/comments/slashy literals. */
     fun findMatchingCloseParen(sourceLine: String, openParenIndex: Int): Int {
@@ -135,13 +141,37 @@ internal class LineTokenView(private val tokens: GroovyTokenIndex, private val l
         return -1
     }
 
-    private fun findNamedDoubleQuotedRange(sourceLine: String, needle: String): Pair<Int, Int>? {
-        var index = sourceLine.indexOf(needle)
-        while (index >= 0) {
-            if (isDoubleQuotedStringStart(sourceLine, index)) return Pair(index, index + needle.length)
-            index = sourceLine.indexOf(needle, startIndex = index + 1)
+    private fun findMatchingDoubleQuotedRange(sourceLine: String, preferredContent: String): Pair<Int, Int>? {
+        var startQuote = sourceLine.indexOf('"')
+        while (startQuote >= 0) {
+            val endColumn = if (isDoubleQuotedStringStart(sourceLine, startQuote)) {
+                findDoubleQuotedEnd(sourceLine, startQuote)
+            } else {
+                -1
+            }
+            if (endColumn >= 0 && literalMatchesContent(sourceLine, startQuote, endColumn, preferredContent)) {
+                return Pair(startQuote, endColumn)
+            }
+            val nextStart = if (endColumn > startQuote) endColumn else startQuote + 1
+            startQuote = sourceLine.indexOf('"', startIndex = nextStart)
         }
         return null
+    }
+
+    private fun literalMatchesContent(
+        sourceLine: String,
+        startQuote: Int,
+        endColumn: Int,
+        preferredContent: String,
+    ): Boolean {
+        val delimiterLength = if (sourceLine.startsWith(TRIPLE_DOUBLE_QUOTE, startQuote)) {
+            TRIPLE_DOUBLE_QUOTE.length
+        } else {
+            1
+        }
+        if (endColumn - startQuote < delimiterLength * 2) return false
+        val rawInterior = sourceLine.substring(startQuote + delimiterLength, endColumn - delimiterLength)
+        return rawInterior == preferredContent || decodeDoubleQuoted(rawInterior) == preferredContent
     }
 
     private fun findFirstDoubleQuotedRange(sourceLine: String): Pair<Int, Int>? {
@@ -172,8 +202,51 @@ internal class LineTokenView(private val tokens: GroovyTokenIndex, private val l
         return -1
     }
 
+    private fun decodeDoubleQuoted(raw: String): String {
+        if ('\\' !in raw) return raw
+        val result = StringBuilder(raw.length)
+        var i = 0
+        while (i < raw.length) {
+            if (raw[i] == '\\' && i + 1 < raw.length) {
+                i += appendEscape(raw, i, result)
+            } else {
+                result.append(raw[i])
+                i++
+            }
+        }
+        return result.toString()
+    }
+
+    private fun appendEscape(raw: String, index: Int, out: StringBuilder): Int {
+        val next = raw[index + 1]
+        if (next == 'u' && index + UNICODE_ESCAPE_ADVANCE <= raw.length) {
+            val codePoint = raw.substring(index + 2, index + UNICODE_ESCAPE_ADVANCE).toIntOrNull(HEX_RADIX)
+            if (codePoint != null) {
+                out.append(codePoint.toChar())
+                return UNICODE_ESCAPE_ADVANCE
+            }
+        }
+        val decoded = when (next) {
+            'n' -> '\n'
+            'r' -> '\r'
+            't' -> '\t'
+            'b' -> '\b'
+            'f' -> '\u000C'
+            '\\', '"', '\'', '$' -> next
+            else -> null
+        }
+        if (decoded != null) {
+            out.append(decoded)
+        } else {
+            out.append('\\').append(next)
+        }
+        return 2
+    }
+
     companion object {
         private const val TRIPLE_DOUBLE_QUOTE = "\"\"\""
+        private const val HEX_RADIX = 16
+        private const val UNICODE_ESCAPE_ADVANCE = 6
 
         fun forLine(sourceLine: String): LineTokenView = LineTokenView(GroovyTokenIndex.build(sourceLine), 0)
     }

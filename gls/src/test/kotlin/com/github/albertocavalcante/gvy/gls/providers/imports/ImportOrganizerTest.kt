@@ -305,4 +305,220 @@ class ImportOrganizerTest {
         )
         assertEquals("import a.A\rimport b.B\n\n", organize("import b.B\rimport a.A\n\n"))
     }
+
+    @Test
+    fun `preserves top-of-file line license and SPDX headers above sorted imports`() {
+        val text = """
+            // Copyright 2026 Me
+            // ${"SPDX-"}License-Identifier: MIT
+            import java.util.zip.ZipFile
+            import java.awt.Color
+        """.trimIndent() + "\n"
+
+        val expected = """
+            // Copyright 2026 Me
+            // ${"SPDX-"}License-Identifier: MIT
+
+            import java.awt.Color
+            import java.util.zip.ZipFile
+        """.trimIndent() + "\n"
+
+        assertEquals(expected, organize(text))
+    }
+
+    @Test
+    fun `preserves top-of-file block license headers with and without shebang`() {
+        val withoutShebang = """
+            /*
+             * Copyright 2026 Me
+             * Licensed under the Apache License, Version 2.0
+             */
+            import java.util.zip.ZipFile
+            import java.awt.Color
+        """.trimIndent() + "\n"
+
+        val expectedWithoutShebang = """
+            /*
+             * Copyright 2026 Me
+             * Licensed under the Apache License, Version 2.0
+             */
+
+            import java.awt.Color
+            import java.util.zip.ZipFile
+        """.trimIndent() + "\n"
+
+        assertEquals(expectedWithoutShebang, organize(withoutShebang))
+
+        val withShebang = """
+            #!/usr/bin/env groovy
+            // Copyright 2026 Me
+            // ${"SPDX-"}License-Identifier: MIT
+            import java.util.zip.ZipFile
+            import java.awt.Color
+        """.trimIndent() + "\n"
+
+        val expectedWithShebang = """
+            #!/usr/bin/env groovy
+            // Copyright 2026 Me
+            // ${"SPDX-"}License-Identifier: MIT
+
+            import java.awt.Color
+            import java.util.zip.ZipFile
+        """.trimIndent() + "\n"
+
+        assertEquals(expectedWithShebang, organize(withShebang))
+
+        val withShebangBlock = """
+            #!/usr/bin/env groovy
+            /*
+             * ${"SPDX-"}FileCopyrightText: 2026 Me
+             * ${"SPDX-"}License-Identifier: MIT
+             */
+            import java.util.zip.ZipFile
+            import java.awt.Color
+        """.trimIndent() + "\n"
+
+        val expectedWithShebangBlock = """
+            #!/usr/bin/env groovy
+            /*
+             * ${"SPDX-"}FileCopyrightText: 2026 Me
+             * ${"SPDX-"}License-Identifier: MIT
+             */
+
+            import java.awt.Color
+            import java.util.zip.ZipFile
+        """.trimIndent() + "\n"
+
+        assertEquals(expectedWithShebangBlock, organize(withShebangBlock))
+    }
+
+    @Test
+    fun `removes an unused import directly below a license header idempotently`() {
+        val text = """
+            // Copyright 2026 Me
+            // ${"SPDX-"}License-Identifier: MIT
+            import a.Gone
+            import java.util.zip.ZipFile
+            import java.awt.Color
+        """.trimIndent() + "\n"
+
+        val expected = """
+            // Copyright 2026 Me
+            // ${"SPDX-"}License-Identifier: MIT
+
+            import java.awt.Color
+            import java.util.zip.ZipFile
+        """.trimIndent() + "\n"
+
+        assertEquals(expected, organize(text, 2))
+    }
+
+    @Test
+    fun `preserves star import order when sorting would change class resolution`() {
+        val sameGroup = """
+            import java.util.*
+            import java.awt.*
+            import z.Gone
+
+            List items = []
+        """.trimIndent() + "\n"
+
+        val expectedSameGroup = """
+            import java.util.*
+            import java.awt.*
+
+            List items = []
+        """.trimIndent() + "\n"
+
+        assertEquals(expectedSameGroup, organize(sameGroup, 2))
+
+        val crossGroup = """
+            import java.util.*
+            import com.example.*
+
+            List items = []
+        """.trimIndent() + "\n"
+
+        assertEquals(emptyList(), edits(crossGroup))
+    }
+
+    @Test
+    fun `preserves static star import order when sorting would change member resolution`() {
+        val text = """
+            import static b.B.*
+            import static a.A.*
+            import z.Gone
+
+            foo()
+        """.trimIndent() + "\n"
+
+        val expected = """
+            import static b.B.*
+            import static a.A.*
+
+            foo()
+        """.trimIndent() + "\n"
+
+        assertEquals(expected, organize(text, 2))
+    }
+
+    @Test
+    fun `preserves explicit import order when two imports bind the same simple name`() {
+        val sameSimpleName = """
+            import java.util.Date
+            import java.sql.Date
+
+            Date d = null
+        """.trimIndent() + "\n"
+        assertEquals(emptyList(), edits(sameSimpleName))
+
+        val aliasCollision = """
+            import b.Foo as Bar
+            import a.Baz as Bar
+
+            Bar b = null
+        """.trimIndent() + "\n"
+        assertEquals(emptyList(), edits(aliasCollision))
+
+        val staticMemberCollision = """
+            import static b.B.helper
+            import static a.A.helper
+
+            helper()
+        """.trimIndent() + "\n"
+        assertEquals(emptyList(), edits(staticMemberCollision))
+
+        val duplicateOverridesLast = """
+            import java.sql.Date
+            import java.util.Date
+            import java.sql.Date
+
+            Date d = null
+        """.trimIndent() + "\n"
+        assertEquals(emptyList(), edits(duplicateOverridesLast))
+    }
+
+    @Test
+    fun `still sorts normally when star imports already match target order and explicit names do not collide`() {
+        val text = """
+            import java.awt.*
+            import java.util.*
+            import z.Zed
+            import a.Alpha
+
+            Alpha a
+        """.trimIndent() + "\n"
+
+        val expected = """
+            import a.Alpha
+            import z.Zed
+
+            import java.awt.*
+            import java.util.*
+
+            Alpha a
+        """.trimIndent() + "\n"
+
+        assertEquals(expected, organize(text))
+    }
 }

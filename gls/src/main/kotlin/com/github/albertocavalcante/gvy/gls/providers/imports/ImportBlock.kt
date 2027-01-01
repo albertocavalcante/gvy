@@ -33,6 +33,11 @@ internal class ImportBlock(
     val lastLine: Int,
     /** A comment between imports that belongs to no single import: reordering could separate it from its meaning. */
     val hasUnattributableComment: Boolean,
+    /**
+     * 0-based line of the first import when it sits immediately below a top-of-file license/copyright/SPDX header
+     * (with no blank line between), or `-1` otherwise.
+     */
+    val detachedHeaderImportLine: Int = -1,
 ) {
     companion object {
         /** The block of [text], or null when it has no leading import. */
@@ -46,9 +51,12 @@ private class BlockScanner(private val text: String) {
     private val pendingComments = mutableListOf<String>()
     private var pendingStart = 0
     private var inBlockComment = false
+    private var seenPackage = false
     private var danglingComment = false
     private var unattributable = false
     private var firstLine = 0
+    private var pinnedHeaderEndLine = -1
+    private var detachedHeaderImportLine = -1
 
     fun scan(): ImportBlock? {
         var line = 0
@@ -56,7 +64,13 @@ private class BlockScanner(private val text: String) {
         return if (entries.isEmpty()) {
             null
         } else {
-            ImportBlock(entries.toList(), firstLine, entries.last().line, unattributable)
+            ImportBlock(
+                entries = entries.toList(),
+                firstLine = firstLine,
+                lastLine = entries.last().line,
+                hasUnattributableComment = unattributable,
+                detachedHeaderImportLine = detachedHeaderImportLine,
+            )
         }
     }
 
@@ -83,6 +97,7 @@ private class BlockScanner(private val text: String) {
     }
 
     private fun acceptPackage(): Boolean {
+        seenPackage = true
         pendingComments.clear()
         return true
     }
@@ -99,6 +114,7 @@ private class BlockScanner(private val text: String) {
         if (closesHere && !endsAtClose(trimmed, 2)) return false
         acceptComment(line, raw)
         inBlockComment = !closesHere
+        if (closesHere) pinFileHeaderIfPresent(line)
         return true
     }
 
@@ -107,16 +123,34 @@ private class BlockScanner(private val text: String) {
         if (closesHere && !endsAtClose(trimmed, 0)) return false
         acceptComment(line, raw)
         inBlockComment = !closesHere
+        if (closesHere) pinFileHeaderIfPresent(line)
         return true
     }
 
     private fun acceptImport(line: Int, raw: String): Boolean {
         val parsed = ImportLineParser.parse(raw) ?: return false
         if (danglingComment) unattributable = true
-        if (entries.isEmpty()) firstLine = if (pendingComments.isEmpty()) line else pendingStart
+        if (entries.isEmpty()) {
+            pinFileHeaderIfPresent(line - 1)
+            if (pendingComments.isEmpty() && pinnedHeaderEndLine == line - 1) {
+                detachedHeaderImportLine = line
+            }
+            firstLine = if (pendingComments.isEmpty()) line else pendingStart
+        }
         entries += ImportEntry(parsed, line, pendingComments.toList(), raw)
         pendingComments.clear()
         return true
+    }
+
+    /**
+     * Keeps a top-of-file license, copyright, or SPDX header pinned above the import block so sorting never moves an
+     * import above it.
+     */
+    private fun pinFileHeaderIfPresent(endLine: Int) {
+        if (entries.isEmpty() && !seenPackage && isFileHeaderComment(pendingComments)) {
+            pendingComments.clear()
+            pinnedHeaderEndLine = endLine
+        }
     }
 
     private fun closesAt(trimmed: String, from: Int): Int = trimmed.indexOf("*/", from)
@@ -126,6 +160,28 @@ private class BlockScanner(private val text: String) {
 
     private companion object {
         private const val PACKAGE_KEYWORD = "package"
+
+        private val FILE_HEADER_MARKERS = listOf(
+            "copyright",
+            "©",
+            "spdx-license-identifier",
+            "spdx-filecopyrighttext",
+            "licensed under",
+            "apache license",
+            "mit license",
+            "bsd license",
+            "mozilla public license",
+            "gnu general public license",
+            "gnu lesser general public license",
+            "all rights reserved",
+            "permission is hereby granted",
+            "redistribution and use",
+            "without warranty of any kind",
+        )
+
+        fun isFileHeaderComment(comments: List<String>): Boolean = comments.any { line ->
+            FILE_HEADER_MARKERS.any { marker -> line.contains(marker, ignoreCase = true) }
+        }
 
         /**
          * Linear, recursion-free check for a Groovy `package` header line (avoids both quadratic regex
