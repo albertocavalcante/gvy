@@ -318,7 +318,7 @@ internal fun findCharRangeOrDefault(
     return if (index >= 0) Pair(index, index + 1) else calculateDefaultRange(sourceLine)
 }
 
-/** Zero-allocation equivalent of `Regex("\b" + Regex.escape(target) + "\b").find(sourceLine)` restricted to code. */
+/** Zero-allocation equivalent of `Regex("\\b" + Regex.escape(target) + "\\b").find(sourceLine)` restricted to code. */
 internal fun findWordBoundaryMatch(
     sourceLine: String,
     target: String,

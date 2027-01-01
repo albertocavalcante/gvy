@@ -177,8 +177,7 @@ private data class BlockRegion(
     }
 
     companion object {
-        /** The first line break among those of the region's lines; a lone `
-` when it has none. */
+        /** The first line break among those of the region's lines; a lone `\n` when it has none. */
         private fun firstBreak(breaks: List<String>): String = breaks.firstOrNull { it.isNotEmpty() } ?: "\n"
 
         fun around(text: String, block: ImportBlock): BlockRegion {

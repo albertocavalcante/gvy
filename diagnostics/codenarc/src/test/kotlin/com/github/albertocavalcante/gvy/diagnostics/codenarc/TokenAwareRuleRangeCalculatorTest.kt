@@ -262,4 +262,27 @@ class TokenAwareRuleRangeCalculatorTest {
         assertEquals(0 to 7, unmatchedRange)
         assertRangeHighlights(unicodeLine, unmatchedRange, "println")
     }
+
+    @Test
+    fun `UnnecessaryDefInVariableDeclaration - handles qualified annotations and non-annotation parens`() {
+        val qualifiedAnnotation = "def a = 1; final @java.lang.Deprecated def x = 1"
+        val qualifiedViolation = createViolation(
+            "UnnecessaryDefInVariableDeclaration",
+            "The def keyword is unneeded when a variable is marked final",
+            qualifiedAnnotation,
+        )
+        val qualifiedRange = RuleRangeCalculator.calculateRange(qualifiedViolation, qualifiedAnnotation)
+        assertEquals(39 to 42, qualifiedRange)
+        assertRangeHighlights(qualifiedAnnotation, qualifiedRange, "def")
+
+        val afterParenBlock = "synchronized (lock) { def x = 1 }; def String y = '1'"
+        val parenViolation = createViolation(
+            "UnnecessaryDefInVariableDeclaration",
+            "The def keyword is unneeded when a variable is declared with a type",
+            afterParenBlock,
+        )
+        val parenRange = RuleRangeCalculator.calculateRange(parenViolation, afterParenBlock)
+        assertEquals(35 to 38, parenRange)
+        assertRangeHighlights(afterParenBlock, parenRange, "def")
+    }
 }

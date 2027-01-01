@@ -156,27 +156,24 @@ private class ModifierLineScanner(private val cursor: ModifierSyntaxCursor) {
     }
 
     private fun hasModifierBefore(start: Int): Boolean {
-        val index = skipPrecedingAnnotations(cursor.prevCodeCharIndex(start))
-        val wordStart = if (index >= 0 && cursor.isWordCharAt(index)) cursor.wordStartOf(index) else -1
-        if (wordStart < 0) return false
-        val word = cursor.line.substring(wordStart, index + 1)
-        val beforeWord = cursor.prevCodeCharIndex(wordStart)
-        return word in MODIFIERS || (cursor.codeCharAt(beforeWord) == '@' && hasModifierBefore(beforeWord))
+        var index = cursor.prevCodeCharIndex(start)
+        while (index >= 0) {
+            index = when {
+                cursor.codeCharAt(index) == ')' -> skipBackwardParenthesizedAnnotation(index)
+                cursor.isWordCharAt(index) -> {
+                    val wordStart = cursor.wordStartOf(index)
+                    if (cursor.line.substring(wordStart, index + 1) in MODIFIERS) return true
+                    cursor.skipBackwardAnnotationName(index)
+                }
+                else -> -1
+            }
+        }
+        return false
     }
 
-    private fun skipPrecedingAnnotations(from: Int): Int {
-        var index = from
-        while (index >= 0 && cursor.codeCharAt(index) == ')') {
-            val open = cursor.findMatchingOpenParen(index)
-            val beforeAnnotation = if (open >= 0) {
-                cursor.skipBackwardAnnotationName(cursor.prevCodeCharIndex(open))
-            } else {
-                -1
-            }
-            if (beforeAnnotation < 0 || beforeAnnotation == index) return -1
-            index = beforeAnnotation
-        }
-        return index
+    private fun skipBackwardParenthesizedAnnotation(closeParen: Int): Int {
+        val open = cursor.findMatchingOpenParen(closeParen)
+        return if (open >= 0) cursor.skipBackwardAnnotationName(cursor.prevCodeCharIndex(open)) else -1
     }
 
     private fun nextCodeChar(from: Int): Char? = cursor.codeCharAt(cursor.skipSpaceAndComments(from))
@@ -276,7 +273,7 @@ private class ModifierSyntaxCursor(val line: String, private val tokens: LineTok
         while (isAnnotationPathChar(codeCharAt(cursor))) {
             cursor--
         }
-        return if (codeCharAt(cursor) == '@') prevCodeCharIndex(cursor) else endIndex
+        return if (cursor < endIndex && codeCharAt(cursor) == '@') prevCodeCharIndex(cursor) else -1
     }
 
     fun skipAnnotationsAndModifiers(from: Int): Int {
