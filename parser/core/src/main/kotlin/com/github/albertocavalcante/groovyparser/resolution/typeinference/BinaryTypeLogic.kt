@@ -15,6 +15,11 @@ import com.github.albertocavalcante.groovyparser.resolution.types.isReferenceTyp
 
 internal object BinaryTypeLogic {
 
+    private val FLOATING_POINT_TYPES = setOf(
+        ResolvedPrimitiveType.FLOAT,
+        ResolvedPrimitiveType.DOUBLE,
+    )
+
     fun extractBinary(
         node: BinaryExpr,
         leftType: ResolvedType,
@@ -96,9 +101,7 @@ internal object BinaryTypeLogic {
             val right = rightType.asPrimitive()
 
             // If either is floating point, result is Double
-            if (left == ResolvedPrimitiveType.FLOAT || left == ResolvedPrimitiveType.DOUBLE ||
-                right == ResolvedPrimitiveType.FLOAT || right == ResolvedPrimitiveType.DOUBLE
-            ) {
+            if (left in FLOATING_POINT_TYPES || right in FLOATING_POINT_TYPES) {
                 return ResolvedPrimitiveType.DOUBLE
             }
         }

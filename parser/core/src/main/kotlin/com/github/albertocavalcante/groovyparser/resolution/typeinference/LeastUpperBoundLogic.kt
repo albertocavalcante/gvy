@@ -32,34 +32,13 @@ object LeastUpperBoundLogic {
 
     // Groovy type constants
     private const val JAVA_LANG_STRING = "java.lang.String"
-    private const val JAVA_LANG_OBJECT = "java.lang.Object"
     private const val GROOVY_LANG_GSTRING = "groovy.lang.GString"
-    private const val JAVA_LANG_CHARSEQUENCE = "java.lang.CharSequence"
-    private const val JAVA_LANG_COMPARABLE = "java.lang.Comparable"
+    private const val JAVA_UTIL_LIST = "java.util.List"
+    private const val JAVA_UTIL_MAP = "java.util.Map"
+    private const val GROOVY_LANG_CLOSURE = "groovy.lang.Closure"
 
-    // Interface priority ranks (for common ancestor selection)
-    private const val PRIORITY_COMMON_COLLECTIONS = 1
-    private const val PRIORITY_COLLECTION = 2
-    private const val PRIORITY_ITERABLE = 3
-    private const val PRIORITY_CHARSEQUENCE = 4
-    private const val PRIORITY_COMPARABLE = 5
-    private const val PRIORITY_SERIALIZABLE = 10
-    private const val PRIORITY_OBJECT = 100
-
-    // Preferred types when multiple common ancestors exist
-    // Lower number = more preferred
-    private val INTERFACE_PRIORITY = mapOf(
-        "java.util.List" to PRIORITY_COMMON_COLLECTIONS,
-        "java.util.Set" to PRIORITY_COMMON_COLLECTIONS,
-        "java.util.Map" to PRIORITY_COMMON_COLLECTIONS,
-        "java.lang.Number" to PRIORITY_COMMON_COLLECTIONS,
-        "java.util.Collection" to PRIORITY_COLLECTION,
-        "java.lang.Iterable" to PRIORITY_ITERABLE,
-        JAVA_LANG_CHARSEQUENCE to PRIORITY_CHARSEQUENCE,
-        JAVA_LANG_COMPARABLE to PRIORITY_COMPARABLE,
-        "java.io.Serializable" to PRIORITY_SERIALIZABLE,
-        JAVA_LANG_OBJECT to PRIORITY_OBJECT,
-    )
+    private val GSTRING_AND_STRING_NAMES = setOf(JAVA_LANG_STRING, GROOVY_LANG_GSTRING)
+    private val GENERIC_LUB_CANDIDATES = listOf(JAVA_UTIL_LIST, JAVA_UTIL_MAP, GROOVY_LANG_CLOSURE)
 
     /**
      * Computes the least upper bound of a list of types.
@@ -85,6 +64,21 @@ object LeastUpperBoundLogic {
         return computeComplexLub(nonNullTypes, typeSolver)
     }
 
+    /**
+     * Convenience method for computing LUB of two types.
+     */
+    fun lub(type1: ResolvedType, type2: ResolvedType, typeSolver: TypeSolver): ResolvedType =
+        lub(listOf(type1, type2), typeSolver)
+
+    /**
+     * Computes LUB allowing null types, which are filtered out.
+     * Returns null if all types are null.
+     */
+    fun lubNullable(types: List<ResolvedType?>, typeSolver: TypeSolver): ResolvedType? {
+        val nonNull = types.filterNotNull()
+        return if (nonNull.isEmpty()) null else lub(nonNull, typeSolver)
+    }
+
     private fun computeComplexLub(types: List<ResolvedType>, typeSolver: TypeSolver): ResolvedType =
         checkGStringLub(types, typeSolver)
             ?: NumericLubLogic.checkNumericLub(types, typeSolver)
@@ -100,7 +94,7 @@ object LeastUpperBoundLogic {
                 return if (primitives.all { it == ResolvedPrimitiveType.BOOLEAN }) {
                     ResolvedPrimitiveType.BOOLEAN
                 } else {
-                    getObjectType(typeSolver)
+                    CommonAncestorLogic.objectType(typeSolver)
                 }
             }
 
@@ -109,25 +103,10 @@ object LeastUpperBoundLogic {
 
         val referenceTypes = types.filter { it.isReferenceType() }
         return if (referenceTypes.size == types.size) {
-            findCommonAncestor(referenceTypes.map { it.asReferenceType() }, typeSolver)
+            CommonAncestorLogic.findCommonAncestor(referenceTypes.map { it.asReferenceType() }, typeSolver)
         } else {
-            getObjectType(typeSolver)
+            CommonAncestorLogic.objectType(typeSolver)
         }
-    }
-
-    /**
-     * Convenience method for computing LUB of two types.
-     */
-    fun lub(type1: ResolvedType, type2: ResolvedType, typeSolver: TypeSolver): ResolvedType =
-        lub(listOf(type1, type2), typeSolver)
-
-    /**
-     * Computes LUB allowing null types, which are filtered out.
-     * Returns null if all types are null.
-     */
-    fun lubNullable(types: List<ResolvedType?>, typeSolver: TypeSolver): ResolvedType? {
-        val nonNull = types.filterNotNull()
-        return if (nonNull.isEmpty()) null else lub(nonNull, typeSolver)
     }
 
     /**
@@ -148,55 +127,41 @@ object LeastUpperBoundLogic {
         return null
     }
 
-    private const val JAVA_UTIL_LIST = "java.util.List"
-    private const val JAVA_UTIL_MAP = "java.util.Map"
-    private const val GROOVY_LANG_CLOSURE = "groovy.lang.Closure"
-    private val GSTRING_AND_STRING_NAMES = setOf(JAVA_LANG_STRING, GROOVY_LANG_GSTRING)
-    private val GENERIC_LUB_CANDIDATES = listOf(JAVA_UTIL_LIST, JAVA_UTIL_MAP, GROOVY_LANG_CLOSURE)
-
     /**
      * Checks for generic types like List, Map, Closure and computes LUB of type arguments.
      */
     private fun checkGenericLub(types: List<ResolvedType>, typeSolver: TypeSolver): ResolvedType? {
-        // Must all be reference types
         if (!types.all { it.isReferenceType() }) return null
         val refTypes = types.map { it.asReferenceType() }
 
-        for (targetName in GENERIC_LUB_CANDIDATES) {
-            // Check if all types are assignable to this target
-            // We use a simplified check: do they implement/extend it?
-            // And do they provide type arguments?
-
-            // To properly resolve generics, we'd need full generic type hierarchy logic.
-            // For now, we use a heuristic:
-            // 1. If the type IS the target, use its args.
-            // 2. If the type is widely known implementation (ArrayList -> List), we assume args map 1:1.
-
-            val typeArgsList = refTypes.map { extractTypeArgsForTarget(it, targetName) }
-
-            if (typeArgsList.any { it == null }) continue // This target doesn't fit some input
-
-            val validArgs = typeArgsList.filterNotNull()
-            if (validArgs.isEmpty()) continue
-
-            // Verify all have same number of args
-            val numArgs = validArgs.first().size
-            if (validArgs.any { it.size != numArgs }) continue
-
-            // Compute LUB for each argument position
-            val lubArgs = mutableListOf<ResolvedType>()
-            for (i in 0 until numArgs) {
-                val argsAtPos = validArgs.map { it[i] }
-                lubArgs.add(lub(argsAtPos, typeSolver))
-            }
-
-            val targetDecl = typeSolver.tryToSolveType(targetName)
-            if (targetDecl.isSolved) {
-                return ResolvedReferenceType(targetDecl.getDeclaration(), lubArgs)
-            }
+        return GENERIC_LUB_CANDIDATES.firstNotNullOfOrNull { targetName ->
+            resolveGenericLubForTarget(refTypes, targetName, typeSolver)
         }
+    }
 
-        return null
+    private fun resolveGenericLubForTarget(
+        refTypes: List<ResolvedReferenceType>,
+        targetName: String,
+        typeSolver: TypeSolver,
+    ): ResolvedType? {
+        // To properly resolve generics, we'd need full generic type hierarchy logic.
+        // For now, we use a heuristic:
+        // 1. If the type IS the target, use its args.
+        // 2. If the type is a widely known implementation (ArrayList -> List), we assume args map 1:1.
+        val validArgs = refTypes.mapNotNull { extractTypeArgsForTarget(it, targetName) }
+        val hasUniformArgs = validArgs.size == refTypes.size &&
+            validArgs.isNotEmpty() &&
+            validArgs.all { it.size == validArgs.first().size }
+        if (!hasUniformArgs) return null
+
+        val targetDecl = typeSolver.tryToSolveType(targetName)
+        if (!targetDecl.isSolved) return null
+
+        val numArgs = validArgs.first().size
+        val lubArgs = List(numArgs) { pos ->
+            lub(validArgs.map { it[pos] }, typeSolver)
+        }
+        return ResolvedReferenceType(targetDecl.getDeclaration(), lubArgs)
     }
 
     private fun extractTypeArgsForTarget(type: ResolvedReferenceType, targetName: String): List<ResolvedType>? {
@@ -225,94 +190,6 @@ object LeastUpperBoundLogic {
 
         return null
     }
-
-    /**
-     * Finds the common ancestor of reference types.
-     *
-     * [HEURISTIC NOTE]
-     * Java/Groovy support multiple inheritance of interfaces, meaning there is often no single "Least Upper Bound".
-     * A set of types {ArrayList, LinkedList} has common ancestors {List, Collection, Iterable, Serializable, Cloneable, Object}.
-     *
-     * We must select ONE to represent the type in the IDE.
-     *
-     * Heuristic Strategy:
-     * 1. Compute intersection of all ancestor sets.
-     * 2. Filter out 'Object'.
-     * 3. Select the "Best" based on `INTERFACE_PRIORITY`:
-     *    - Prefer semantically rich types (List, Map) over structural ones (Serializable, Cloneable).
-     *    - Priority map values: List=1, Collection=2, Iterable=3, Serializable=20.
-     *
-     * Trade-offs:
-     * - We might hide capabilities (e.g. failing to show 'Cloneable' methods if 'List' is picked).
-     * - This matches developer intuition (List + List = List, not Serializable).
-     */
-    private fun findCommonAncestor(types: List<ResolvedReferenceType>, typeSolver: TypeSolver): ResolvedType {
-        if (types.isEmpty()) return getObjectType(typeSolver)
-        if (types.size == 1) return types.first()
-
-        // Get all ancestors for each type (including the type itself)
-        val ancestorSets = types.map { type ->
-            val set = mutableSetOf(type.declaration.qualifiedName)
-            set.addAll(getAllAncestorNames(type))
-            set
-        }
-
-        // Find intersection of all ancestor sets
-        val commonAncestors = ancestorSets.reduce { acc, set ->
-            acc.intersect(set).toMutableSet()
-        }
-
-        if (commonAncestors.isEmpty()) {
-            return getObjectType(typeSolver)
-        }
-
-        // Select best common ancestor using priority
-        val bestAncestor = selectBestAncestor(commonAncestors)
-
-        val ref = typeSolver.tryToSolveType(bestAncestor)
-        return if (ref.isSolved) {
-            ResolvedReferenceType(ref.getDeclaration())
-        } else {
-            getObjectType(typeSolver)
-        }
-    }
-
-    /**
-     * Selects the best common ancestor from a set of candidates.
-     * Prefers concrete classes > well-known interfaces > Object.
-     */
-    private fun selectBestAncestor(candidates: Set<String>): String {
-        // Filter out Object as a last resort
-        val nonObject = candidates - JAVA_LANG_OBJECT
-
-        if (nonObject.isEmpty()) {
-            return JAVA_LANG_OBJECT
-        }
-
-        // Sort by interface priority (lower is better)
-        // Types not in priority map get priority 50 (moderate)
-        return nonObject.minByOrNull { INTERFACE_PRIORITY[it] ?: 50 }
-            ?: JAVA_LANG_OBJECT
-    }
-
-    private fun getAllAncestorNames(type: ResolvedReferenceType): Set<String> {
-        val ancestors = mutableSetOf<String>()
-        val toProcess = ArrayDeque<ResolvedReferenceType>()
-        toProcess.addAll(type.declaration.getAncestors())
-
-        while (toProcess.isNotEmpty()) {
-            val current = toProcess.removeFirst()
-            val name = current.declaration.qualifiedName
-            if (ancestors.add(name)) {
-                toProcess.addAll(current.declaration.getAncestors())
-            }
-        }
-
-        return ancestors
-    }
-
-    private fun getObjectType(typeSolver: TypeSolver): ResolvedType =
-        resolveType(JAVA_LANG_OBJECT, typeSolver) ?: ResolvedPrimitiveType.INT
 
     private fun resolveType(name: String, typeSolver: TypeSolver): ResolvedType? {
         val ref = typeSolver.tryToSolveType(name)
