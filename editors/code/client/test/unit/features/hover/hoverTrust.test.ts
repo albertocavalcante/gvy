@@ -79,6 +79,12 @@ describe("features/hover/hoverTrust", () => {
       assert.strictEqual(Object.isFrozen(BASE_HOVER_COMMAND_IDS), true);
       assert.ok(ALLOWED_HOVER_COMMAND_IDS.includes("gvy.navigateToLocation"));
       assert.ok(
+        ALLOWED_HOVER_COMMAND_IDS.includes("gvy.navigateToTypeDefinition"),
+      );
+      assert.ok(
+        ALLOWED_HOVER_COMMAND_IDS.includes("gvy.navigateToSuperMethod"),
+      );
+      assert.ok(
         ALLOWED_HOVER_COMMAND_IDS.includes("gvy.findImplementationsAtLocation"),
       );
       assert.ok(
@@ -141,14 +147,23 @@ describe("features/hover/hoverTrust", () => {
       const noRefs = resolveActiveHoverCommands({ referencesEnabled: false });
       assert.ok(!noRefs.includes("gvy.findReferencesAtLocation"));
 
-      // gvy.navigateToLocation stays active when either gotoTypeDef or superMethod is enabled,
-      // and is removed when BOTH are disabled.
-      assert.ok(
-        resolveActiveHoverCommands({
-          gotoTypeDefEnabled: false,
-          superMethodEnabled: true,
-        }).includes("gvy.navigateToLocation"),
-      );
+      // gotoTypeDef and superMethod are enforced independently via dedicated commands.
+      const withoutGotoTypeDef = resolveActiveHoverCommands({
+        gotoTypeDefEnabled: false,
+        superMethodEnabled: true,
+      });
+      assert.ok(!withoutGotoTypeDef.includes("gvy.navigateToTypeDefinition"));
+      assert.ok(!withoutGotoTypeDef.includes("gvy.navigateToLocation"));
+      assert.ok(withoutGotoTypeDef.includes("gvy.navigateToSuperMethod"));
+
+      const withoutSuperMethod = resolveActiveHoverCommands({
+        gotoTypeDefEnabled: true,
+        superMethodEnabled: false,
+      });
+      assert.ok(!withoutSuperMethod.includes("gvy.navigateToSuperMethod"));
+      assert.ok(!withoutSuperMethod.includes("gvy.navigateToLocation"));
+      assert.ok(withoutSuperMethod.includes("gvy.navigateToTypeDefinition"));
+
       assert.ok(
         !resolveActiveHoverCommands({
           gotoTypeDefEnabled: false,
@@ -516,6 +531,7 @@ describe("features/hover/hoverTrust", () => {
 
   describe("capabilities, slot mapping, and provideHover middleware", () => {
     const defaultSettings: HoverFeatureSettings = {
+      enabled: true,
       themeColors: true,
       selectionRange: true,
       actionsEnabled: true,
@@ -527,6 +543,33 @@ describe("features/hover/hoverTrust", () => {
       referencesEnabled: true,
       showAstEnabled: false,
     };
+
+    it("returns null without calling groovy/hover or next when groovy.hover.enabled is false", async () => {
+      const sendRequest = sinon.stub().resolves(null);
+      const next = sinon.stub().resolves(null);
+      const middleware = createHoverMiddleware({
+        getClient: () => ({
+          initializeResult: {
+            capabilities: {
+              experimental: { groovyHover: { rangeHover: true } },
+            },
+          },
+          sendRequest,
+        }),
+        getHoverSettings: () => ({ ...defaultSettings, enabled: false }),
+        getActiveTextEditor: () => undefined,
+        factories: fakeFactories as never,
+      });
+      const result = await middleware(
+        { uri: { toString: () => "file:///ws/A.groovy" } } as never,
+        { line: 0, character: 0 } as never,
+        { isCancellationRequested: false } as never,
+        next as never,
+      );
+      assert.strictEqual(result, null);
+      assert.ok(sendRequest.notCalled);
+      assert.ok(next.notCalled);
+    });
 
     it("advertises static experimental.groovyHover client capabilities and reads server capabilities", () => {
       const clientCaps = buildGroovyHoverClientCapabilities();

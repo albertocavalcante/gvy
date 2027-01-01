@@ -12,6 +12,8 @@ import {
   FIND_IMPLEMENTATIONS_AT_LOCATION_COMMAND,
   FIND_REFERENCES_AT_LOCATION_COMMAND,
   NAVIGATE_TO_LOCATION_COMMAND,
+  NAVIGATE_TO_SUPER_METHOD_COMMAND,
+  NAVIGATE_TO_TYPE_DEFINITION_COMMAND,
 } from "../../commands/constants";
 import { normalizeUriForComparison, toProtocolUri } from "../../server/uri";
 
@@ -21,6 +23,8 @@ import { normalizeUriForComparison, toProtocolUri } from "../../server/uri";
  */
 export const BASE_HOVER_COMMAND_IDS = Object.freeze([
   NAVIGATE_TO_LOCATION_COMMAND,
+  NAVIGATE_TO_TYPE_DEFINITION_COMMAND,
+  NAVIGATE_TO_SUPER_METHOD_COMMAND,
   FIND_IMPLEMENTATIONS_AT_LOCATION_COMMAND,
   FIND_REFERENCES_AT_LOCATION_COMMAND,
   "groovy.test.run",
@@ -184,6 +188,7 @@ export interface HoverSelectionCheck {
 }
 
 export interface HoverFeatureSettings {
+  enabled: boolean;
   themeColors: boolean;
   selectionRange: boolean;
   actionsEnabled: boolean;
@@ -209,9 +214,8 @@ export function resolveActiveHoverCommands(
   }
   const allowRun = options.runActionsEnabled !== false;
   const allowDebug = allowRun && options.testDebugSupported === true;
-  const allowNavigation =
-    options.gotoTypeDefEnabled !== false ||
-    options.superMethodEnabled !== false;
+  const allowGotoTypeDef = options.gotoTypeDefEnabled !== false;
+  const allowSuperMethod = options.superMethodEnabled !== false;
   const allowImplementations = options.implementationsEnabled !== false;
   const allowReferences = options.referencesEnabled !== false;
   const allowShowAst = options.showAstEnabled === true;
@@ -227,8 +231,17 @@ export function resolveActiveHoverCommands(
       if (RUN_HOVER_COMMAND_IDS.has(id)) {
         return allowRun;
       }
+      if (id === NAVIGATE_TO_TYPE_DEFINITION_COMMAND) {
+        return allowGotoTypeDef;
+      }
+      if (id === NAVIGATE_TO_SUPER_METHOD_COMMAND) {
+        return allowSuperMethod;
+      }
       if (id === NAVIGATE_TO_LOCATION_COMMAND) {
-        return allowNavigation;
+        // Generic navigation is only permitted when both specific navigation
+        // toggles remain enabled; disabling either restricts Part 3 to the
+        // specific command that is still enabled.
+        return allowGotoTypeDef && allowSuperMethod;
       }
       if (id === FIND_IMPLEMENTATIONS_AT_LOCATION_COMMAND) {
         return allowImplementations;
@@ -1020,6 +1033,10 @@ export function createHoverMiddleware(
     }
 
     const settings = deps.getHoverSettings();
+    if (!settings.enabled) {
+      return null;
+    }
+
     const client = deps.getClient();
     const serverCaps = readGroovyHoverServerCapabilities(
       client?.initializeResult,

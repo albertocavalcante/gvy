@@ -19,6 +19,17 @@ export const RETRY_DEPENDENCY_RESOLUTION = "groovy.retryDependencyResolution";
 export const NAVIGATE_TO_LOCATION_COMMAND = "gvy.navigateToLocation";
 
 /**
+ * Internal validated navigation command for Go to Type Definition hover actions.
+ */
+export const NAVIGATE_TO_TYPE_DEFINITION_COMMAND =
+  "gvy.navigateToTypeDefinition";
+
+/**
+ * Internal validated navigation command for Go to Super Method hover actions.
+ */
+export const NAVIGATE_TO_SUPER_METHOD_COMMAND = "gvy.navigateToSuperMethod";
+
+/**
  * Internal position-bound command that queries implementations for a hovered symbol.
  */
 export const FIND_IMPLEMENTATIONS_AT_LOCATION_COMMAND =

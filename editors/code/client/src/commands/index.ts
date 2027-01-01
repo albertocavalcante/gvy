@@ -25,6 +25,8 @@ import {
   FIND_IMPLEMENTATIONS_AT_LOCATION_COMMAND,
   FIND_REFERENCES_AT_LOCATION_COMMAND,
   NAVIGATE_TO_LOCATION_COMMAND,
+  NAVIGATE_TO_SUPER_METHOD_COMMAND,
+  NAVIGATE_TO_TYPE_DEFINITION_COMMAND,
   RETRY_DEPENDENCY_RESOLUTION,
   SHOW_EXPRESSION_TYPE_COMMAND,
 } from "./constants";
@@ -40,6 +42,8 @@ import { registerJavaCommands } from "../java/commands";
 export {
   RETRY_DEPENDENCY_RESOLUTION,
   NAVIGATE_TO_LOCATION_COMMAND,
+  NAVIGATE_TO_TYPE_DEFINITION_COMMAND,
+  NAVIGATE_TO_SUPER_METHOD_COMMAND,
   FIND_IMPLEMENTATIONS_AT_LOCATION_COMMAND,
   FIND_REFERENCES_AT_LOCATION_COMMAND,
   SHOW_EXPRESSION_TYPE_COMMAND,
@@ -283,6 +287,20 @@ export function registerCommands(
       executeNavigateToLocation(args, locationCommandDeps),
   );
   disposables.push(navigateToLocationCommand);
+
+  const navigateToTypeDefinitionCommand = commands.registerCommand(
+    NAVIGATE_TO_TYPE_DEFINITION_COMMAND,
+    async (args: unknown) =>
+      executeNavigateToLocation(args, locationCommandDeps),
+  );
+  disposables.push(navigateToTypeDefinitionCommand);
+
+  const navigateToSuperMethodCommand = commands.registerCommand(
+    NAVIGATE_TO_SUPER_METHOD_COMMAND,
+    async (args: unknown) =>
+      executeNavigateToLocation(args, locationCommandDeps),
+  );
+  disposables.push(navigateToSuperMethodCommand);
 
   const findImplementationsAtLocationCommand = commands.registerCommand(
     FIND_IMPLEMENTATIONS_AT_LOCATION_COMMAND,

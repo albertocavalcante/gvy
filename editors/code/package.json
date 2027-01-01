@@ -740,6 +740,11 @@
           "default": true,
           "description": "Enable/disable code formatting for Groovy files"
         },
+        "groovy.hover.enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Enable hover tooltips for Groovy files."
+        },
         "groovy.hover.themeColors.enable": {
           "type": "boolean",
           "default": true,

@@ -600,6 +600,7 @@ function getTraceOutputChannel(): vscode.LogOutputChannel {
 function getHoverFeatureSettings(): HoverFeatureSettings {
   const config = workspace.getConfiguration("groovy");
   return {
+    enabled: config.get<boolean>("hover.enabled", true),
     themeColors: config.get<boolean>("hover.themeColors.enable", true),
     selectionRange: config.get<boolean>("hover.selectionRange.enable", true),
     actionsEnabled: config.get<boolean>("hover.actions.enable", true),

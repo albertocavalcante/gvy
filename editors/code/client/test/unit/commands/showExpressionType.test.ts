@@ -34,7 +34,7 @@ describe("commands/showExpressionType", () => {
       assert.strictEqual(summary, "List<String>");
     });
 
-    it("preserves inferred type notes alongside the declared signature", () => {
+    it("preserves inferred type notes alongside the declared signature and compares against declared type (not variable name)", () => {
       const summary = extractExpressionTypeSummary({
         contents: {
           kind: "markdown",
@@ -43,6 +43,28 @@ describe("commands/showExpressionType", () => {
       });
       assert.strictEqual(summary, "Animal a (inferred: Dog)");
 
+      // Declared type is `Object`, variable name `myString` contains `String` -> must NOT suppress `String`!
+      const nameContainsType = extractExpressionTypeSummary({
+        contents: {
+          kind: "markdown",
+          value: "```groovy\nObject myString\n```\n\n**Inferred:** `String`",
+        },
+      });
+      assert.strictEqual(
+        nameContainsType,
+        "Object myString (inferred: String)",
+      );
+
+      // When declared type already equals inferred type, avoid redundant suffix.
+      const redundant = extractExpressionTypeSummary({
+        contents: {
+          kind: "markdown",
+          value:
+            "```groovy\nfinal String myString\n```\n\n**Inferred:** `String`",
+        },
+      });
+      assert.strictEqual(redundant, "final String myString");
+
       const structured = extractExpressionTypeSummary({
         header: "```groovy\ndef result\n```",
         docs: "**Inferred:** `List<String>`\n\nComputed items.",
@@ -50,7 +72,26 @@ describe("commands/showExpressionType", () => {
       assert.strictEqual(structured, "def result (inferred: List<String>)");
     });
 
-    it("preserves generic arguments verbatim in MarkupKind.PlainText hover summaries", () => {
+    it("does not treat arbitrary Groovydoc prose as an inferred type", () => {
+      const proseMarkdown = extractExpressionTypeSummary({
+        contents: {
+          kind: "markdown",
+          value:
+            "```groovy\nvoid handle(Request req)\n```\n\nInferred: from the request body",
+        },
+      });
+      assert.strictEqual(proseMarkdown, "void handle(Request req)");
+
+      const prosePlaintext = extractExpressionTypeSummary({
+        contents: {
+          kind: "plaintext",
+          value: "void handle(Request req)\n\nInferred: from the request body",
+        },
+      });
+      assert.strictEqual(prosePlaintext, "void handle(Request req)");
+    });
+
+    it("preserves generic arguments verbatim in MarkupKind.PlainText signatures and inferred-type notes", () => {
       const summary = extractExpressionTypeSummary({
         contents: {
           kind: "plaintext",
@@ -58,6 +99,17 @@ describe("commands/showExpressionType", () => {
         },
       });
       assert.strictEqual(summary, "Map<String, Integer> x");
+
+      const inferredGeneric = extractExpressionTypeSummary({
+        contents: {
+          kind: "plaintext",
+          value: "Object items\n\nInferred: Map<String, List<Integer>>",
+        },
+      });
+      assert.strictEqual(
+        inferredGeneric,
+        "Object items (inferred: Map<String, List<Integer>>)",
+      );
     });
 
     it("supports dynamic 4+ backtick fences containing triple backticks without truncation", () => {

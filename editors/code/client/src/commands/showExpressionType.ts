@@ -100,28 +100,36 @@ function extractFirstFencedCodeBlock(markdown: string): string | undefined {
 }
 
 /**
- * Extracts an inferred-type annotation such as `**Inferred:** \`Dog\`` or
- * `Inferred: Dog` from hover Markdown/notes so summaries preserve inferred types.
+ * Extracts a server-emitted Markdown inferred-type semantic note matching
+ * strictly `**Inferred:** \`<type>\`` on a standalone line OUTSIDE fenced code
+ * blocks so ordinary Groovydoc prose (e.g. `Inferred: from the request body`)
+ * is never misread as an inferred type.
  */
-function extractInferredTypeNote(texts: readonly string[]): string | undefined {
+function extractMarkdownInferredTypeNote(
+  texts: readonly string[],
+): string | undefined {
   for (const text of texts) {
-    // Prefer backtick-quoted inferred types verbatim so generics like `List<String>` are preserved.
-    const codeMatch =
-      /(?:^|\n)\s*(?:\*\*)?Inferred:(?:\*\*)?\s*`([^`\r\n]+)`/im.exec(text);
-    if (codeMatch) {
-      const inferred = codeMatch[1].trim();
-      if (inferred.length > 0) {
-        return inferred;
-      }
-    }
-    const plainMatch =
-      /(?:^|\n)\s*(?:\*\*)?Inferred:(?:\*\*)?\s*([^\r\n·|]+?)(?:\s*(?:[·|]|$))/im.exec(
-        text,
-      );
-    if (plainMatch) {
-      const inferred = stripInlineTags(plainMatch[1]).trim();
-      if (inferred.length > 0) {
-        return inferred;
+    const lines = text.split(/\r\n|\r|\n/);
+    let openFenceLength = 0;
+    for (const line of lines) {
+      if (openFenceLength === 0) {
+        const openMatch = /^\s*(`{3,})[^\n`]*$/.exec(line);
+        if (openMatch) {
+          openFenceLength = openMatch[1].length;
+          continue;
+        }
+        const match = /^\s*\*\*Inferred:\*\*\s+`([^`\r\n]+)`\s*$/.exec(line);
+        if (match) {
+          const inferred = match[1].trim();
+          if (inferred.length > 0) {
+            return inferred;
+          }
+        }
+      } else {
+        const closeMatch = /^\s*(`{3,})\s*$/.exec(line);
+        if (closeMatch && closeMatch[1].length >= openFenceLength) {
+          openFenceLength = 0;
+        }
       }
     }
   }
@@ -129,11 +137,32 @@ function extractInferredTypeNote(texts: readonly string[]): string | undefined {
 }
 
 /**
- * Extracts raw plaintext directly from a `MarkupKind.PlainText` LSP hover
- * without Markdown escaping or HTML tag stripping (preserving generics like
- * `Map<String, Integer> x`).
+ * Checks whether a single-line plaintext `Inferred:` value looks like a Groovy/Java
+ * type expression rather than prose (e.g. rejects `from the request body`, accepts
+ * `Map<String, List<Integer>>`, `List<? extends Number>`, `String[]`, `Dog`).
  */
-function extractRawPlaintext(contents: unknown): string | undefined {
+function looksLikeTypeExpression(candidate: string): boolean {
+  if (candidate.length === 0) {
+    return false;
+  }
+  // Normalize whitespace around valid type punctuation and generic wildcards.
+  const collapsed = candidate
+    .replace(/\s*,\s*/g, ",")
+    .replace(/\s*([<>|&])\s*/g, "$1")
+    .replace(/\?\s+(extends|super)\s+/g, "?$1:");
+  // A type expression has no remaining internal whitespace.
+  return !/\s/.test(collapsed);
+}
+
+/**
+ * Extracts raw plaintext signature and an optional immediately-following
+ * `Inferred: <type>` note directly from a `MarkupKind.PlainText` LSP hover
+ * without Markdown escaping or HTML tag stripping (preserving generics like
+ * `Map<String, List<Integer>>`).
+ */
+function extractRawPlaintextSummary(
+  contents: unknown,
+): { signature: string; inferred?: string } | undefined {
   const candidate =
     Array.isArray(contents) && contents.length === 1 ? contents[0] : contents;
   if (!candidate || typeof candidate !== "object") {
@@ -143,11 +172,102 @@ function extractRawPlaintext(contents: unknown): string | undefined {
   if (obj.kind !== "plaintext" || typeof obj.value !== "string") {
     return undefined;
   }
-  const firstLine = obj.value
-    .split(/\r\n|\r|\n/)
-    .map((line) => line.trim())
-    .find((line) => line.length > 0);
-  return firstLine;
+  const lines = obj.value.split(/\r\n|\r|\n/).map((line) => line.trim());
+
+  const sigIndex = lines.findIndex((line) => line.length > 0);
+  if (sigIndex < 0) {
+    return undefined;
+  }
+  const signature = lines[sigIndex];
+
+  // Inspect ONLY the next non-empty line immediately after the signature block
+  // (skipping blank separator lines, never scanning later doc paragraphs).
+  let nextIndex = sigIndex + 1;
+  while (nextIndex < lines.length && lines[nextIndex].length === 0) {
+    nextIndex++;
+  }
+  let inferred: string | undefined;
+  if (nextIndex < lines.length) {
+    const match = /^Inferred:\s+(\S.*)$/.exec(lines[nextIndex]);
+    if (match) {
+      const value = match[1].trim();
+      if (looksLikeTypeExpression(value)) {
+        inferred = value;
+      }
+    }
+  }
+
+  return { signature, inferred };
+}
+
+const GROOVY_MODIFIERS: ReadonlySet<string> = new Set([
+  "public",
+  "private",
+  "protected",
+  "static",
+  "final",
+  "abstract",
+  "synchronized",
+  "volatile",
+  "transient",
+  "native",
+  "strictfp",
+  "default",
+]);
+
+/**
+ * Extracts the leading declared type token from a declaration signature such as
+ * `final Map<String, Integer> myMap` -> `Map<String, Integer>` or
+ * `Object myString` -> `Object`, handling balanced `<...>` generics and `[]`.
+ */
+function extractDeclaredType(signature: string): string | undefined {
+  let rest = signature.trim();
+  while (rest.length > 0) {
+    const wordMatch = /^([a-zA-Z_$][a-zA-Z0-9_$]*)\s+/.exec(rest);
+    if (wordMatch && GROOVY_MODIFIERS.has(wordMatch[1])) {
+      rest = rest.slice(wordMatch[0].length).trimStart();
+      continue;
+    }
+    break;
+  }
+  if (rest.length === 0) {
+    return undefined;
+  }
+
+  let depth = 0;
+  let i = 0;
+  while (i < rest.length) {
+    const ch = rest[i];
+    if (ch === "<") {
+      depth++;
+    } else if (ch === ">") {
+      if (depth > 0) depth--;
+    } else if (depth === 0 && /\s/.test(ch)) {
+      break;
+    }
+    i++;
+  }
+  const token = rest.slice(0, i).trim();
+  return token.length > 0 ? token : undefined;
+}
+
+/**
+ * Determines whether `inferredType` adds new information beyond `baseSummary`
+ * by comparing against the declared type token rather than checking whether
+ * the variable name contains `inferredType` as a substring.
+ */
+function shouldAppendInferredType(
+  baseSummary: string,
+  inferredType: string,
+): boolean {
+  if (baseSummary === inferredType) {
+    return false;
+  }
+  const declaredType = extractDeclaredType(baseSummary);
+  if (!declaredType) {
+    return true;
+  }
+  return declaredType !== inferredType;
 }
 
 /**
@@ -185,17 +305,13 @@ export function extractExpressionTypeSummary(
   } else {
     const contents = (rawHover as { contents?: unknown }).contents;
     // Preserve raw generic arguments for MarkupKind.PlainText without escaping or tag stripping.
-    const plaintextLine = extractRawPlaintext(contents);
-    if (plaintextLine !== undefined) {
-      const inferred = extractInferredTypeNote([
-        typeof (contents as { value?: unknown })?.value === "string"
-          ? (contents as { value: string }).value
-          : plaintextLine,
-      ]);
+    const plaintext = extractRawPlaintextSummary(contents);
+    if (plaintext !== undefined) {
       const summary =
-        inferred && !plaintextLine.includes(inferred)
-          ? `${plaintextLine} (inferred: ${inferred})`
-          : plaintextLine;
+        plaintext.inferred &&
+        shouldAppendInferredType(plaintext.signature, plaintext.inferred)
+          ? `${plaintext.signature} (inferred: ${plaintext.inferred})`
+          : plaintext.signature;
       return boundSummary(summary);
     }
 
@@ -227,9 +343,9 @@ export function extractExpressionTypeSummary(
   }
 
   const baseSummary = fencedCode !== undefined ? lines.join(" ") : lines[0];
-  const inferred = extractInferredTypeNote(noteSources);
+  const inferred = extractMarkdownInferredTypeNote(noteSources);
   const summary =
-    inferred && !baseSummary.includes(inferred)
+    inferred && shouldAppendInferredType(baseSummary, inferred)
       ? `${baseSummary} (inferred: ${inferred})`
       : baseSummary;
 

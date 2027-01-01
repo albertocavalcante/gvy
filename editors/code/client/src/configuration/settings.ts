@@ -122,6 +122,7 @@ export const CLIENT_ONLY_SETTINGS: readonly string[] = [
   "ai.tools.allowed",
   "codelens.test.enabled",
   "codelens.test.source",
+  "hover.enabled",
   "hover.themeColors.enable",
   "hover.selectionRange.enable",
   "hover.actions.enable",

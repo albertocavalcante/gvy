@@ -281,6 +281,21 @@ describe("commands/navigateToLocation", () => {
         assert.strictEqual(nonExistentInSymlinkDir.reason, "outside-workspace");
       }
 
+      // Case-insensitive macOS APFS/HFS+: realpathSync canonicalizes both paths to `/ws/Project/...` -> accepted
+      const caseInsensitiveDarwinValid = validateNavigateToLocationArgs(
+        { uri: "file:///ws/project/Main.groovy" },
+        {
+          workspaceRoots: ["/ws/Project"],
+          openDocumentUris: [],
+          platform: "darwin",
+          realpathSync: (p: string) =>
+            p.toLowerCase().startsWith("/ws/project")
+              ? `/ws/Project${p.slice("/ws/project".length)}`
+              : p,
+        },
+      );
+      assert.strictEqual(caseInsensitiveDarwinValid.valid, true);
+
       // Symlink to a differently-cased sibling directory on a case-sensitive macOS volume must be rejected
       const caseSensitiveDarwinEscape = validateNavigateToLocationArgs(
         { uri: "file:///ws/Project/link.groovy" },

@@ -11,6 +11,8 @@ export {
   FIND_IMPLEMENTATIONS_AT_LOCATION_COMMAND,
   FIND_REFERENCES_AT_LOCATION_COMMAND,
   NAVIGATE_TO_LOCATION_COMMAND,
+  NAVIGATE_TO_SUPER_METHOD_COMMAND,
+  NAVIGATE_TO_TYPE_DEFINITION_COMMAND,
 } from "./constants";
 
 /**
@@ -276,11 +278,11 @@ function validateFileUri(
 
   if (realTarget !== undefined) {
     for (const root of context.workspaceRoots) {
-      if (!isPathInsideRoot(fsPath, root, platform)) {
-        continue;
-      }
       // Fail closed: require both workspace root and target (or its nearest
       // existing ancestor) to resolve via realpath and remain inside realRoot.
+      // Comparing canonical realpaths directly handles equivalent casing on
+      // case-insensitive APFS/HFS+ while still rejecting distinct-case escapes
+      // on case-sensitive macOS/Linux volumes.
       const realRoot = tryRealpath(root, realpathFn);
       if (realRoot === undefined) {
         continue;
