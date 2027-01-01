@@ -39,7 +39,7 @@ jobs:
         run: |
           jq -e '.version == 1 and (.projects | type == "array" and length > 0)' tools/client-matrix/scenarios.json
           shellcheck tools/client-matrix/prepare.sh tools/client-matrix/download-ci.sh
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
@@ -105,7 +105,7 @@ jobs:
           nvim --version > "$RUNNER_TEMP/matrix-results/neovim-version.txt"
           java -version > "$RUNNER_TEMP/matrix-results/java-version.txt" 2>&1
           nvim --headless -u NONE -i NONE -l tools/client-matrix/neovim/run.lua 2>&1 | tee "$RUNNER_TEMP/matrix-results/neovim.log"
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
