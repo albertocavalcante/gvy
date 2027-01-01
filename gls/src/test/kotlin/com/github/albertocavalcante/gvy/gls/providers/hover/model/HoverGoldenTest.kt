@@ -49,7 +49,7 @@ class HoverGoldenTest {
         val expected = assertNotNull(
             stream,
             "Missing golden file src/test/resources/$resourcePath. Run with -DupdateGolden=true to generate.",
-        ).bufferedReader(Charsets.UTF_8).use { it.readText() }
+        ).bufferedReader(Charsets.UTF_8).use { CodeFence.normalizeLineEndings(it.readText()) }
         assertEquals(expected, actual, "Golden mismatch for $resourcePath")
     }
 

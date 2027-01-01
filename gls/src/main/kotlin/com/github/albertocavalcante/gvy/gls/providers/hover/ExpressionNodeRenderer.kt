@@ -36,9 +36,7 @@ import java.math.BigInteger
 private val HEX_LITERAL_REGEX = Regex("""^[-+]?0[xX][0-9a-fA-F_]+[lLgGiI]?$""")
 private val BINARY_LITERAL_REGEX = Regex("""^[-+]?0[bB][01_]+[lLgGiI]?$""")
 private val OCTAL_LITERAL_REGEX = Regex("""^[-+]?0[0-7_]*[0-7][0-7_]*[lLgGiI]?$""")
-private val UNICODE_ESCAPE_REGEX = Regex("""\\u([0-9a-fA-F]{4})""")
 
-private const val MAX_UNICODE_DECODED_ITEMS = 4
 private const val RADIX_HEX = 16
 private const val RADIX_BINARY = 2
 
@@ -147,9 +145,11 @@ internal object ExpressionNodeRenderer {
     }
 
     fun renderClosureExpression(node: ClosureExpression): HoverModel {
+        // Groovy represents an explicit zero-parameter closure (`{ -> 1 }`) with `parameters == null`,
+        // while an implicit `it` closure (`{ it + 1 }`) has an empty parameter array.
         val signature = when {
-            node.parameters == null -> "{ it -> ... }"
-            node.parameters.isEmpty() -> "{ -> ... }"
+            node.parameters == null -> "{ -> ... }"
+            node.parameters.isEmpty() -> "{ it -> ... }"
             else -> {
                 val formatted = node.parameters.joinToString(", ") {
                     SignatureFormatter.formatParameter(it, HOVER_SIGNATURE_OPTIONS)
@@ -291,12 +291,7 @@ private fun renderContextualStringLiteral(slice: SourceSlice): HoverModel? {
         )
     }
 
-    val escapes = UNICODE_ESCAPE_REGEX.findAll(slice.preview)
-        .filter { !hasOddPrecedingBackslashes(slice.preview, it.range.first) }
-        .map { it.groupValues[1].uppercase() }
-        .distinct()
-        .take(MAX_UNICODE_DECODED_ITEMS)
-        .toList()
+    val escapes = slice.unicodeEscapes
     if (escapes.isEmpty()) return null
 
     val decoded = escapes.joinToString(", ") { hex ->
@@ -314,16 +309,6 @@ private fun renderContextualStringLiteral(slice: SourceSlice): HoverModel? {
         signature = SignatureBlock(slice.preview),
         semanticNotes = listOf(SemanticNote("Decoded", decoded)),
     )
-}
-
-private fun hasOddPrecedingBackslashes(text: String, index: Int): Boolean {
-    var count = 0
-    var i = index - 1
-    while (i >= 0 && text[i] == '\\') {
-        count++
-        i--
-    }
-    return count % 2 == 1
 }
 
 private fun isGStringMapKey(node: GStringExpression, model: GroovyAstModel?): Boolean {

@@ -176,4 +176,19 @@ class LiteralHoverStrategyTest {
         assertContains(hover.contents.right.value, "regex literal")
         assertContains(hover.contents.right.value, "…")
     }
+
+    @Test
+    fun `unicode escape beyond 256-char preview limit is still detected`(): Unit = runTest {
+        val longPrefix = "a".repeat(260)
+        val singleLine = """def s = "$longPrefix\u00E9""""
+        val singleHover = assertNotNull(hoverAt("long-unicode-single", singleLine, Position(0, 12)))
+        assertContains(singleHover.contents.right.value, "unicode escape")
+        assertContains(singleHover.contents.right.value, "U+00E9")
+        assertContains(singleHover.contents.right.value, "é")
+
+        val multiLine = "def m = '''\n$longPrefix\n\\u00E9\n'''"
+        val multiHover = assertNotNull(hoverAt("long-unicode-multi", multiLine, Position(1, 12)))
+        assertContains(multiHover.contents.right.value, "unicode escape")
+        assertContains(multiHover.contents.right.value, "U+00E9")
+    }
 }

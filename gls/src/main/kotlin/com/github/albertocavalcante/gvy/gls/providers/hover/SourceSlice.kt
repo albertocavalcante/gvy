@@ -6,8 +6,15 @@ package com.github.albertocavalcante.gvy.gls.providers.hover
 private const val MAX_SOURCE_SLICE_LENGTH = 256
 private const val MIN_SLASHY_LENGTH = 2
 private const val MIN_DOLLAR_SLASHY_LENGTH = 4
+private const val MAX_UNICODE_DECODED_ITEMS = 4
+private val UNICODE_ESCAPE_REGEX = Regex("""\\u([0-9a-fA-F]{4})""")
 
-internal data class SourceSlice(val preview: String, val isSlashyRegex: Boolean, val isDollarSlashyRegex: Boolean)
+internal data class SourceSlice(
+    val preview: String,
+    val isSlashyRegex: Boolean,
+    val isDollarSlashyRegex: Boolean,
+    val unicodeEscapes: List<String> = emptyList(),
+)
 
 /**
  * Extracts a bounded source preview and regex-delimiter metadata for an AST node range,
@@ -46,7 +53,12 @@ private fun extractSingleLineSlice(line: String, startCol: Int, endCol: Int): So
         trimmed.length >= MIN_SLASHY_LENGTH &&
         trimmed.startsWith("/") &&
         trimmed.endsWith("/")
-    return SourceSlice(truncatePreview(trimmed), isSlashy, isDollarSlashy)
+    return SourceSlice(
+        preview = truncatePreview(trimmed),
+        isSlashyRegex = isSlashy,
+        isDollarSlashyRegex = isDollarSlashy,
+        unicodeEscapes = extractUnicodeEscapes(trimmed),
+    )
 }
 
 private fun extractMultiLineSlice(
@@ -77,7 +89,53 @@ private fun extractMultiLineSlice(
         }
     }.trim()
     if (previewRaw.isEmpty()) return null
-    return SourceSlice(truncatePreview(previewRaw), isSlashy, isDollarSlashy)
+    val escapes = collectMultiLineUnicodeEscapes(firstSegment, lines, firstIndex, lastIndex, lastSegment)
+    return SourceSlice(
+        preview = truncatePreview(previewRaw),
+        isSlashyRegex = isSlashy,
+        isDollarSlashyRegex = isDollarSlashy,
+        unicodeEscapes = escapes,
+    )
+}
+
+private fun collectMultiLineUnicodeEscapes(
+    firstSegment: String,
+    lines: List<String>,
+    firstIndex: Int,
+    lastIndex: Int,
+    lastSegment: String,
+): List<String> {
+    val found = LinkedHashSet<String>(MAX_UNICODE_DECODED_ITEMS)
+    fun scan(segment: String) {
+        for (escape in extractUnicodeEscapes(segment)) {
+            if (found.size >= MAX_UNICODE_DECODED_ITEMS) return
+            found += escape
+        }
+    }
+    scan(firstSegment)
+    for (i in (firstIndex + 1) until lastIndex) {
+        if (found.size >= MAX_UNICODE_DECODED_ITEMS) break
+        scan(lines[i])
+    }
+    if (found.size < MAX_UNICODE_DECODED_ITEMS) scan(lastSegment)
+    return found.toList()
+}
+
+private fun extractUnicodeEscapes(text: String): List<String> = UNICODE_ESCAPE_REGEX.findAll(text)
+    .filter { !hasOddPrecedingBackslashes(text, it.range.first) }
+    .map { it.groupValues[1].uppercase() }
+    .distinct()
+    .take(MAX_UNICODE_DECODED_ITEMS)
+    .toList()
+
+private fun hasOddPrecedingBackslashes(text: String, index: Int): Boolean {
+    var count = 0
+    var i = index - 1
+    while (i >= 0 && text[i] == '\\') {
+        count++
+        i--
+    }
+    return count % 2 == 1
 }
 
 private fun truncatePreview(text: String): String =

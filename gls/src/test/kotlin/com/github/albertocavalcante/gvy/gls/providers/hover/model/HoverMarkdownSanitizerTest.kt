@@ -113,4 +113,23 @@ class HoverMarkdownSanitizerTest {
         assertTrue(std.contains("multi label"), std)
         assertTrue(std.contains("titled"), std)
     }
+
+    @Test
+    fun `malformed outer link title cannot smuggle an inner unsafe command link`() {
+        val prose = """
+            [a](https://example.com "x) [b](command:exec "y") and [ok](https://example.com/a_(b) "title (1)")
+        """.trimIndent()
+        val model = HoverModel(
+            kind = HoverSymbolKind.METHOD,
+            signature = SignatureBlock(code = "safe()"),
+            documentation = StructuredDocumentation(summary = prose),
+        )
+
+        for (profile in HoverRenderProfile.entries) {
+            val rendered = HoverRenderer.render(model, profile).contents.right.value
+            assertFalse(rendered.contains("command:exec"), "$profile leaked smuggled command link:\n$rendered")
+        }
+        val std = HoverRenderer.render(model, HoverRenderProfile.STANDARD_MARKDOWN).contents.right.value
+        assertTrue(std.contains("""[ok](https://example.com/a_(b) "title (1)")"""), std)
+    }
 }

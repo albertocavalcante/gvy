@@ -442,10 +442,10 @@ class HoverContentGeneratorTest {
 
     @Test
     fun `generateHoverModel for ClosureExpression handles null, empty, and explicit parameters`() {
-        val emptyParams = ClosureExpression(arrayOf(), BlockStatement())
-        assertEquals("closure\n\n```groovy\n{ -> ... }\n```", renderMarkdown(emptyParams))
+        val explicitZeroParams = ClosureExpression(null, BlockStatement())
+        assertEquals("closure\n\n```groovy\n{ -> ... }\n```", renderMarkdown(explicitZeroParams))
 
-        val implicitIt = ClosureExpression(null, BlockStatement())
+        val implicitIt = ClosureExpression(arrayOf(), BlockStatement())
         assertEquals("closure\n\n```groovy\n{ it -> ... }\n```", renderMarkdown(implicitIt))
 
         val explicit = ClosureExpression(
@@ -453,6 +453,27 @@ class HoverContentGeneratorTest {
             BlockStatement(),
         )
         assertEquals("closure\n\n```groovy\n{ String name, int age -> ... }\n```", renderMarkdown(explicit))
+    }
+
+    @Test
+    fun `generateHoverModel for parsed closures distinguishes explicit zero-arg and implicit it`() {
+        val unit = CompilationUnit()
+        unit.addSource(
+            "Closures.groovy",
+            """
+            class Closures {
+                def zeroArg = { -> 1 }
+                def implicitIt = { it + 1 }
+            }
+            """.trimIndent(),
+        )
+        unit.compile(Phases.CONVERSION)
+        val cls = unit.ast.modules.first().classes.first { it.name == "Closures" }
+        val zeroArgClosure = cls.getField("zeroArg").initialExpression as ClosureExpression
+        val implicitItClosure = cls.getField("implicitIt").initialExpression as ClosureExpression
+
+        assertEquals("closure\n\n```groovy\n{ -> ... }\n```", renderMarkdown(zeroArgClosure))
+        assertEquals("closure\n\n```groovy\n{ it -> ... }\n```", renderMarkdown(implicitItClosure))
     }
 
     @Test
