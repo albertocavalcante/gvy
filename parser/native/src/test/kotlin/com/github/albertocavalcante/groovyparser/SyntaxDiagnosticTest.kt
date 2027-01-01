@@ -4,9 +4,12 @@
 package com.github.albertocavalcante.groovyparser
 
 import com.github.albertocavalcante.nativeapi.ParseRequest
+import com.github.albertocavalcante.nativeapi.ParserRange
+import com.github.albertocavalcante.nativeapi.ParserSeverity
 import org.junit.jupiter.api.Test
 import java.net.URI
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class SyntaxDiagnosticTest {
@@ -106,5 +109,140 @@ class SyntaxDiagnosticTest {
         val diagnostic = diagnostic("println(1,,2)")
         assertEquals("syntax-error", diagnostic.code)
         assertTrue(!diagnostic.message.contains(" @ line "), diagnostic.message)
+    }
+
+    private fun parseNamed(uri: String, source: String) =
+        GroovyParserFacade().parse(ParseRequest(uri = URI.create(uri), content = source)).diagnostics
+
+    @Test
+    fun `script and class name clash narrows to class name without leaking file path`() {
+        val source = """
+            class Greeter {
+                String firstName
+                String lastName
+                String greet() { "Hello ${'$'}firstName ${'$'}lastName" }
+            }
+            println new Greeter(firstName: "a", lastName: "b").greet()
+        """.trimIndent()
+        assertTrue(source.indexOf('}') > 80, "Class body should exceed generic 80-char fallback cap")
+
+        val diagnostic = parseNamed("file:///workspace/secret/Greeter.groovy", source).single()
+        assertEquals(ParserSeverity.ERROR, diagnostic.severity)
+        assertEquals("duplicate-class", diagnostic.code)
+        assertEquals(ParserRange.singleLine(0, 6, 13), diagnostic.range)
+        assertTrue("Greeter" in diagnostic.message, diagnostic.message)
+        assertTrue("script" in diagnostic.message.lowercase(), diagnostic.message)
+        assertFalse("/workspace/secret" in diagnostic.message, diagnostic.message)
+        assertFalse("Greeter.groovy" in diagnostic.message, diagnostic.message)
+    }
+
+    @Test
+    fun `script and class name clash handles loose code before and after and loose methods`() {
+        val cases = listOf(
+            "println 1\nclass Greeter {}" to 1,
+            "class Greeter {}\ndef helper() { 1 }" to 0,
+            "def helper() { 1 }\nclass Greeter {}" to 1,
+        )
+        for ((source, expectedLine) in cases) {
+            val diagnostic = parseNamed("file:///Greeter.groovy", source).single()
+            assertEquals("duplicate-class", diagnostic.code, source)
+            assertEquals(ParserRange.singleLine(expectedLine, 6, 13), diagnostic.range, source)
+        }
+    }
+
+    @Test
+    fun `script field declaration clashing with class narrows to class name`() {
+        val source = """
+            import groovy.transform.Field
+            @Field int count = 1
+            class Greeter {}
+        """.trimIndent()
+
+        val diagnostic = parseNamed("file:///Greeter.groovy", source).single()
+        assertEquals("duplicate-class", diagnostic.code)
+        assertEquals(ParserRange.singleLine(2, 6, 13), diagnostic.range)
+    }
+
+    @Test
+    fun `script name clash narrows to type name for all type declaration keywords`() {
+        val declarations = listOf(
+            "class Greeter {}",
+            "interface Greeter {}",
+            "enum Greeter { ONE }",
+            "trait Greeter {}",
+            "@interface Greeter {}",
+            "record Greeter(int x) {}",
+        )
+        for (declaration in declarations) {
+            val source = "$declaration\nprintln 1\n"
+            val nameStart = declaration.indexOf("Greeter")
+            val diagnostic = parseNamed("file:///Greeter.groovy", source).single()
+            assertEquals("duplicate-class", diagnostic.code, declaration)
+            assertEquals(
+                ParserRange.singleLine(0, nameStart, nameStart + "Greeter".length),
+                diagnostic.range,
+                declaration,
+            )
+        }
+    }
+
+    @Test
+    fun `script name clash scans past annotations and modifiers to find the type name`() {
+        val source = """
+            @SuppressWarnings("class Greeter")
+            @Deprecated
+            public final class Greeter {}
+            println 1
+        """.trimIndent()
+        val line2 = source.lines()[2]
+        val nameStart = line2.indexOf("Greeter")
+
+        val diagnostic = parseNamed("file:///Greeter.groovy", source).single()
+        assertEquals("duplicate-class", diagnostic.code)
+        assertEquals(ParserRange.singleLine(2, nameStart, nameStart + "Greeter".length), diagnostic.range)
+    }
+
+    @Test
+    fun `script name clash matches simple name token for packaged classes`() {
+        val source = """
+            package demo
+            @Deprecated
+            class Greeter {}
+            println 1
+        """.trimIndent()
+
+        val diagnostic = parseNamed("file:///demo/Greeter.groovy", source).single()
+        assertEquals("duplicate-class", diagnostic.code)
+        assertEquals(ParserRange.singleLine(2, 6, 13), diagnostic.range)
+        assertTrue("demo.Greeter" in diagnostic.message, diagnostic.message)
+        assertFalse("Greeter.groovy" in diagnostic.message, diagnostic.message)
+    }
+
+    @Test
+    fun `ordinary duplicate classes stay unrefined even alongside a script clash`() {
+        val pureDuplicate = parseNamed("file:///Greeter.groovy", "class Greeter {}\nclass Greeter {}").single()
+        assertEquals("syntax-error", pureDuplicate.code)
+        assertFalse("script" in pureDuplicate.message.lowercase(), pureDuplicate.message)
+
+        val mixed = parseNamed("file:///Greeter.groovy", "println 1\nclass Greeter {}\nclass Greeter {}")
+        assertEquals(2, mixed.size, mixed.toString())
+
+        val scriptClash = mixed[0]
+        assertEquals("duplicate-class", scriptClash.code)
+        assertEquals(ParserRange.singleLine(1, 6, 13), scriptClash.range)
+        assertTrue("script" in scriptClash.message.lowercase(), scriptClash.message)
+
+        val explicitDuplicate = mixed[1]
+        assertEquals("syntax-error", explicitDuplicate.code)
+        assertEquals(ParserRange.singleLine(2, 0, 16), explicitDuplicate.range)
+        assertFalse("script" in explicitDuplicate.message.lowercase(), explicitDuplicate.message)
+    }
+
+    @Test
+    fun `class only file with or without trailing blank lines has no script clash error`() {
+        val plain = "class Greeter {\n  String name\n}"
+        val withBlanks = "$plain\n\n\n"
+        assertTrue(parseNamed("file:///Greeter.groovy", plain).isEmpty())
+        assertTrue(parseNamed("file:///Greeter.groovy", withBlanks).isEmpty())
     }
 }

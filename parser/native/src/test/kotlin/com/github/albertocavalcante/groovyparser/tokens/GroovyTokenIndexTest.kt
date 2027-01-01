@@ -264,6 +264,45 @@ class GroovyTokenIndexTest {
         assertTrue(index.isCodeAt(source.indexOf('(')))
     }
 
+    @Test
+    fun `literal closing brace after simple interpolation in strings is never code across paddings`() {
+        val cases = listOf(
+            "double-quoted" to "def s = \"$" + "name}\"",
+            "triple-double-quoted" to "def s = \"\"\"$" + "name}\"\"\"",
+            "slashy" to "def s = /$" + "name}/",
+            "dollar-slashy" to "def s = $/" + "$" + "name}/$",
+            "dotted-path" to "def s = \"$" + "a.b}\"",
+        )
+        for ((label, snippet) in cases) {
+            assertStringBraceIsNeverCodeAcrossPaddings(label, snippet)
+        }
+    }
+
+    private fun assertStringBraceIsNeverCodeAcrossPaddings(label: String, snippet: String) {
+        val rawProbedTokens = mutableSetOf<String>()
+
+        for (paddingLines in 0..64) {
+            val prefix = "def p = 0\n".repeat(paddingLines)
+            val source = "${prefix}def f() { $snippet }\ndef after = 1\n"
+            val index = GroovyTokenIndex.build(source)
+            val stringBrace = source.indexOf('}', prefix.length)
+            val blockBrace = source.indexOf('}', stringBrace + 1)
+
+            assertTrue(index.hasCompleteLexicalCoverage, "$label (padding=$paddingLines)")
+            assertFalse(index.isCodeAt(stringBrace), "$label brace in string at padding=$paddingLines")
+            assertTrue(index.isInString(stringBrace), "$label brace should be in string at padding=$paddingLines")
+            assertTrue(index.isCodeAt(blockBrace), "$label enclosing block brace at padding=$paddingLines")
+
+            val rawHit = index.diagnosticTokens.binarySearchBy(stringBrace) { it.start }
+            if (rawHit >= 0) {
+                rawProbedTokens += index.diagnosticTokens[rawHit].symbolicName
+            }
+        }
+
+        assertTrue("RollBackOne" in rawProbedTokens, "$label padding range should probe RollBackOne")
+        assertTrue("GStringEnd" in rawProbedTokens, "$label padding range should probe GStringEnd")
+    }
+
     private fun assertContextSpan(source: String, index: GroovyTokenIndex, token: String, expected: TokenContext) {
         // Kotlin String indices and lengths supply independent UTF-16 expectations.
         val start = source.indexOf(token)
