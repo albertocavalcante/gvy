@@ -47,6 +47,7 @@ import org.eclipse.lsp4j.Range
 private const val MAX_INLINE_SIGNATURE_PARAMS = 4
 private const val MAX_OPTIONAL_IN_SIGNATURE = 3
 private const val MAX_SIGNATURE_LINE_LENGTH = 56
+private const val SIGNATURE_ENTRY_OVERHEAD = 5 // 4-space indent + trailing comma
 private const val MAX_DOCUMENTED_PARAMS = 5
 private const val MAX_OPTIONAL_DOCUMENTED_PARAMS = 4
 
@@ -419,33 +420,23 @@ private fun buildStepSignature(
     positionalParams: List<String>,
 ): SignatureBlock {
     if (namedParams.isEmpty()) {
-        val code = if (positionalParams.isEmpty()) {
-            "$stepName()"
-        } else {
-            val singleLine = "$stepName(${positionalParams.joinToString(", ")})"
-            if (singleLine.length <= MAX_SIGNATURE_LINE_LENGTH) {
-                singleLine
-            } else {
-                "$stepName(\n${positionalParams.joinToString(",\n") { "    $it" }}\n)"
-            }
-        }
+        val code = formatPositionalSignature(stepName, positionalParams)
         return SignatureBlock(code = code, parametersElidedInSignature = false)
     }
 
     val requiredParams = namedParams.values.filter { it.required == true }
-    val optionalParams = namedParams.values.filter { it.required != true }
+    // Keep unknown requiredness (`null`, e.g. GDSL positional params) distinct from explicit optional (`false`).
+    val unspecifiedParams = namedParams.values.filter { it.required == null }
+    val optionalParams = namedParams.values.filter { it.required == false }
     val shouldElide = namedParams.size > MAX_INLINE_SIGNATURE_PARAMS &&
         optionalParams.size > MAX_OPTIONAL_IN_SIGNATURE
     val shownParams = if (shouldElide) {
-        requiredParams + optionalParams.take(MAX_OPTIONAL_IN_SIGNATURE)
+        requiredParams + unspecifiedParams + optionalParams.take(MAX_OPTIONAL_IN_SIGNATURE)
     } else {
-        requiredParams + optionalParams
+        requiredParams + unspecifiedParams + optionalParams
     }
     val omittedOptionalCount = if (shouldElide) optionalParams.size - MAX_OPTIONAL_IN_SIGNATURE else 0
-    val formatted = shownParams.map { param ->
-        val defaultPart = param.defaultValue?.takeIf { it.isNotBlank() }?.let { " = $it" }.orEmpty()
-        "${param.name}: ${param.type}$defaultPart"
-    }
+    val formatted = shownParams.map(::formatSignatureNamedParam)
 
     val singleLine = "$stepName(${formatted.joinToString(", ")})"
     if (omittedOptionalCount == 0 && singleLine.length <= MAX_SIGNATURE_LINE_LENGTH) {
@@ -466,6 +457,28 @@ private fun buildStepSignature(
         code = "$stepName(\n${lines.joinToString("\n")}\n)",
         parametersElidedInSignature = omittedOptionalCount > 0,
     )
+}
+
+private fun formatPositionalSignature(stepName: String, positionalParams: List<String>): String {
+    if (positionalParams.isEmpty()) return "$stepName()"
+    val singleLine = "$stepName(${positionalParams.joinToString(", ")})"
+    if (singleLine.length <= MAX_SIGNATURE_LINE_LENGTH) return singleLine
+    val bounded = positionalParams.map { truncateSignatureEntry(it) }
+    return "$stepName(\n${bounded.joinToString(",\n") { "    $it" }}\n)"
+}
+
+private fun formatSignatureNamedParam(param: MergedParameter): String {
+    val prefix = "${param.name}: ${param.type}"
+    val defaultValue = param.defaultValue?.takeIf { it.isNotBlank() }
+    val full = if (defaultValue != null) "$prefix = $defaultValue" else prefix
+    return truncateSignatureEntry(full)
+}
+
+private fun truncateSignatureEntry(entry: String): String {
+    // Reserve 4-space indentation + trailing comma so every wrapped line stays within MAX_SIGNATURE_LINE_LENGTH.
+    val maxEntryLength = MAX_SIGNATURE_LINE_LENGTH - SIGNATURE_ENTRY_OVERHEAD
+    if (entry.length <= maxEntryLength) return entry
+    return "${entry.take((maxEntryLength - 1).coerceAtLeast(1)).trimEnd()}…"
 }
 
 private fun buildStepDocumentation(

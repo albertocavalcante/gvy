@@ -506,6 +506,62 @@ class HoverModelRenderTest {
         assertFalse(plain.contains("command:"), plain)
     }
 
+    @Test
+    fun `stripMarkdownForPlainText preserves literal formatting in inline code and decodes backslash escapes`() {
+        val markdown = "Use `**literal**` and `foo\\.bar` when Deploys\\. \\[ok\\] runs."
+        val plain = CodeFence.stripMarkdownForPlainText(markdown)
+        assertEquals("Use **literal** and foo\\.bar when Deploys. [ok] runs.", plain)
+    }
+
+    @Test
+    fun `prose truncation before an unclosed fenced example keeps parameters and footer outside code`() {
+        val docWithLongExample = buildString {
+            appendLine("Runs a pipeline step with custom options.")
+            appendLine()
+            appendLine("```groovy")
+            appendLine("step(a: 1)")
+            appendLine("step(b: 2)")
+            appendLine("step(c: 3)")
+            appendLine("step(d: 4)")
+            appendLine("```")
+        }
+        val model = HoverModel(
+            kind = HoverSymbolKind.JENKINS_STEP,
+            signature = SignatureBlock(code = "step(a: int)"),
+            documentation = StructuredDocumentation(
+                summary = docWithLongExample,
+                params = listOf(DocumentedParam(name = "a", description = "First option")),
+            ),
+            footer = FooterMetadata(externalDocsUrl = "https://example.com/step"),
+        )
+
+        val rendered = HoverRenderer.render(model, HoverRenderProfile.STANDARD_MARKDOWN).contents.right.value
+        val fenceLineCount = rendered.lines().count { it.trimStart().startsWith("```") }
+        assertEquals(2, fenceLineCount, "Only the Band 2 signature fence should be present (even/balanced):\n$rendered")
+        assertTrue(rendered.contains("- `a` — First option"), rendered)
+        assertTrue(rendered.contains("*[Documentation](https://example.com/step)*"), rendered)
+    }
+
+    @Test
+    fun `sanitization neutralizes inline links whose labels contain inline code and rejects backtick info fences`() {
+        val prose = """
+            See [`foo`](command:workbench.action.terminal.new) and `[literal](command:ignored)`.
+            ```groovy`not-a-fence
+            [escaped](command:exec) and <script>x</script>
+        """.trimIndent()
+        val model = HoverModel(
+            kind = HoverSymbolKind.JENKINS_STEP,
+            signature = SignatureBlock(code = "safe()"),
+            documentation = StructuredDocumentation(summary = prose),
+        )
+
+        val rendered = HoverRenderer.render(model, HoverRenderProfile.STANDARD_MARKDOWN).contents.right.value
+        assertTrue(rendered.contains("See `foo` and `[literal](command:ignored)`."), rendered)
+        assertFalse(rendered.contains("command:workbench"), rendered)
+        assertFalse(rendered.contains("command:exec"), rendered)
+        assertFalse(rendered.contains("<script>"), rendered)
+    }
+
     private fun sampleFullModel(hoverRange: Range? = null): HoverModel = HoverModel(
         kind = HoverSymbolKind.JENKINS_STEP,
         provenance = ProvenanceHeader(

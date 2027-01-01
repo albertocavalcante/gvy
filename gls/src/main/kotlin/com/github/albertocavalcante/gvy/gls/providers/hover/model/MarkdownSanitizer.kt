@@ -3,7 +3,7 @@
 
 package com.github.albertocavalcante.gvy.gls.providers.hover.model
 
-private val FENCE_OPEN_REGEX = Regex("""^\s*(`{3,}|~{3,})([^\n]*)$""")
+private val FENCE_OPEN_REGEX = Regex("""^[ ]{0,3}(`{3,}|~{3,})([^\n]*)$""")
 private val RAW_HTML_TAG_REGEX = Regex("""<(/?[a-zA-Z][^>\n]*)>""")
 private val REFERENCE_LINK_DEF_REGEX = Regex(
     """(?m)^[ ]{0,3}\[([^\]\n]+)]:[ \t]*(?:\n[ \t]*)?(<[^>\n]*>|\S+)""" +
@@ -25,9 +25,9 @@ internal object MarkdownSanitizer {
         val normalized = CodeFence.normalizeLineEndings(text)
         return transformOutsideCodeFences(normalized) { prose ->
             val withoutUnsafeRefDefs = neutralizeReferenceLinkDefinitions(prose)
-            transformOutsideInlineCode(withoutUnsafeRefDefs) { segment ->
-                val withoutUnsafeLinks = neutralizeInlineLinks(segment, keepSafeAsMarkdown = true)
-                escapeUnescapedHtmlTags(withoutUnsafeLinks)
+            val withoutUnsafeLinks = neutralizeInlineLinks(withoutUnsafeRefDefs, keepSafeAsMarkdown = true)
+            transformOutsideInlineCode(withoutUnsafeLinks) { segment ->
+                escapeUnescapedHtmlTags(segment)
             }
         }
     }
@@ -92,12 +92,12 @@ internal object MarkdownSanitizer {
                     openFenceChar = null
                     openFenceLen = 0
                 }
-            } else if (match != null) {
+            } else if (opensFenceLine(match)) {
                 if (proseBuffer.isNotEmpty()) {
                     result += transform(proseBuffer.joinToString("\n"))
                     proseBuffer.clear()
                 }
-                val fenceRun = match.groupValues[1]
+                val fenceRun = requireNotNull(match).groupValues[1]
                 openFenceChar = fenceRun[0]
                 openFenceLen = fenceRun.length
                 result += line
@@ -111,7 +111,7 @@ internal object MarkdownSanitizer {
         return result.joinToString("\n")
     }
 
-    private fun transformOutsideInlineCode(text: String, transform: (String) -> String): String {
+    internal fun transformOutsideInlineCode(text: String, transform: (String) -> String): String {
         val out = StringBuilder(text.length)
         var proseStart = 0
         var i = 0
@@ -136,6 +136,12 @@ internal object MarkdownSanitizer {
         val out = StringBuilder(text.length)
         var i = 0
         while (i < text.length) {
+            val codeSpan = matchInlineCodeSpan(text, i)
+            if (codeSpan != null) {
+                out.append(text, i, codeSpan.endExclusive)
+                i = codeSpan.endExclusive
+                continue
+            }
             val parsed = if (text[i] == '[' && !isEscaped(text, i)) parseInlineLink(text, i) else null
             if (parsed != null) {
                 val dest = extractUnwrappedDestination(parsed.rawTarget)
@@ -170,7 +176,17 @@ private fun trimCodeSpanPadding(inner: String): String {
     return if (hasOuterSpaces && inner.isNotBlank()) inner.substring(1, inner.length - 1) else inner
 }
 
-private fun closesFenceLine(match: MatchResult?, openFenceChar: Char, openFenceLen: Int): Boolean {
+internal fun matchFenceLine(line: String): MatchResult? = FENCE_OPEN_REGEX.matchEntire(line)
+
+internal fun opensFenceLine(match: MatchResult?): Boolean {
+    if (match == null) return false
+    val fenceRun = match.groupValues[1]
+    val infoString = match.groupValues[2]
+    // CommonMark §4.5: backtick code fence info strings cannot contain backticks.
+    return fenceRun[0] != '`' || '`' !in infoString
+}
+
+internal fun closesFenceLine(match: MatchResult?, openFenceChar: Char, openFenceLen: Int): Boolean {
     val fenceRun = match?.groupValues?.get(1) ?: return false
     val trailing = match.groupValues[2].trim()
     return fenceRun[0] == openFenceChar && fenceRun.length >= openFenceLen && trailing.isEmpty()

@@ -11,7 +11,6 @@ private const val MAX_DOC_PROSE_LINES = 6
 private const val MAX_DOC_PROSE_CHARS = 450
 private const val WORD_BREAK_LOOKBACK = 40
 
-private val FENCE_LINE_REGEX = Regex("""^\s*(`{3,}|~{3,})([^\n]*)$""")
 private val SPAN_TAG_REGEX = Regex("""</?span\b[^>]*>""", RegexOption.IGNORE_CASE)
 private val BR_TAG_REGEX = Regex("""<br\s*/?>""", RegexOption.IGNORE_CASE)
 private val HEADING_PREFIX_REGEX = Regex("""^#{1,6}\s+""")
@@ -20,6 +19,7 @@ private val HORIZONTAL_RULE_REGEX = Regex("""^\s*(?:-{3,}|\*{3,}|_{3,})\s*$""")
 private val BOLD_ASTERISK_REGEX = Regex("""\*\*([^*\n]+)\*\*""")
 private val BOLD_UNDERSCORE_REGEX = Regex("""(?<!\w)__([^_\n]+)__(?!\w)""")
 private val ITALIC_ASTERISK_REGEX = Regex("""(?<!\*)\*(?!\s)([^*\n]+?)(?<!\s)\*(?!\*)""")
+private val ESCAPED_PUNCTUATION_REGEX = Regex("""\\([!"#$%&'()*+,\-./:;<=>?@\[\\\]^_`{|}~])""")
 private val MULTIPLE_BLANK_LINES_REGEX = Regex("""\n{3,}""")
 
 /**
@@ -99,23 +99,17 @@ object CodeFence {
         }
 
         for (line in lines) {
-            val fenceMatch = FENCE_LINE_REGEX.matchEntire(line)
+            val fenceMatch = matchFenceLine(line)
             if (openFenceChar != null) {
-                val fenceRun = fenceMatch?.groupValues?.get(1)
-                val trailingInfo = fenceMatch?.groupValues?.get(2)?.trim().orEmpty()
-                val closesFence = fenceRun != null &&
-                    fenceRun[0] == openFenceChar &&
-                    fenceRun.length >= openFenceLen &&
-                    trailingInfo.isEmpty()
-                if (closesFence) {
+                if (closesFenceLine(fenceMatch, openFenceChar, openFenceLen)) {
                     openFenceChar = null
                     openFenceLen = 0
                 } else {
                     output += line
                 }
-            } else if (fenceMatch != null) {
+            } else if (opensFenceLine(fenceMatch)) {
                 flushProse()
-                val fenceRun = fenceMatch.groupValues[1]
+                val fenceRun = requireNotNull(fenceMatch).groupValues[1]
                 openFenceChar = fenceRun[0]
                 openFenceLen = fenceRun.length
             } else {
@@ -160,39 +154,79 @@ object CodeFence {
         } else {
             joined
         }
-        return "${sliced.trimEnd('.', ' ', '\n', '\\')}…"
-    }
-
-    private fun longestBacktickRun(text: String): Int {
-        var longest = 0
-        var current = 0
-        for (ch in text) {
-            if (ch == '`') {
-                current++
-                if (current > longest) longest = current
-            } else {
-                current = 0
-            }
-        }
-        return longest
+        return closeOrTrimOpenFence(sliced)
     }
 
     private fun stripProseLine(line: String): String? {
         if (HORIZONTAL_RULE_REGEX.matches(line)) return null
-        var text = BR_TAG_REGEX.replace(line, " ")
-        text = SPAN_TAG_REGEX.replace(text, "")
-        text = HEADING_PREFIX_REGEX.replace(text, "")
-        text = BLOCKQUOTE_PREFIX_REGEX.replace(text, "")
-        text = MarkdownSanitizer.stripInlineCodeSpans(text)
-        text = BOLD_ASTERISK_REGEX.replace(text) { it.groupValues[1] }
-        text = BOLD_UNDERSCORE_REGEX.replace(text) { it.groupValues[1] }
-        text = ITALIC_ASTERISK_REGEX.replace(text) { it.groupValues[1] }
-        return text
-            .replace("&nbsp;", " ")
-            .replace("&lt;", "<")
-            .replace("&gt;", ">")
-            .replace("&quot;", "\"")
-            .replace("&#39;", "'")
-            .replace("&amp;", "&")
+        val cleaned = MarkdownSanitizer.transformOutsideInlineCode(line) { segment ->
+            var text = BR_TAG_REGEX.replace(segment, " ")
+            text = SPAN_TAG_REGEX.replace(text, "")
+            text = BOLD_ASTERISK_REGEX.replace(text) { it.groupValues[1] }
+            text = BOLD_UNDERSCORE_REGEX.replace(text) { it.groupValues[1] }
+            text = ITALIC_ASTERISK_REGEX.replace(text) { it.groupValues[1] }
+            text = ESCAPED_PUNCTUATION_REGEX.replace(text) { it.groupValues[1] }
+            text
+                .replace("&nbsp;", " ")
+                .replace("&lt;", "<")
+                .replace("&gt;", ">")
+                .replace("&quot;", "\"")
+                .replace("&#39;", "'")
+                .replace("&amp;", "&")
+        }
+        var result = HEADING_PREFIX_REGEX.replace(cleaned, "")
+        result = BLOCKQUOTE_PREFIX_REGEX.replace(result, "")
+        return MarkdownSanitizer.stripInlineCodeSpans(result)
     }
+}
+
+/**
+ * Ensures prose truncation never leaves an unclosed code fence that would swallow subsequent hover bands.
+ * Drops the partial fenced block when text precedes it; otherwise closes the fence before appending `…`.
+ */
+private fun closeOrTrimOpenFence(sliced: String): String {
+    val lines = sliced.lines()
+    var openFenceChar: Char? = null
+    var openFenceLen = 0
+    var openFenceLineIndex = -1
+
+    for ((index, line) in lines.withIndex()) {
+        val match = matchFenceLine(line)
+        if (openFenceChar != null) {
+            if (closesFenceLine(match, openFenceChar, openFenceLen)) {
+                openFenceChar = null
+                openFenceLen = 0
+                openFenceLineIndex = -1
+            }
+        } else if (opensFenceLine(match)) {
+            val fenceRun = requireNotNull(match).groupValues[1]
+            openFenceChar = fenceRun[0]
+            openFenceLen = fenceRun.length
+            openFenceLineIndex = index
+        }
+    }
+
+    if (openFenceChar == null) {
+        return "${sliced.trimEnd('.', ' ', '\n', '\\')}…"
+    }
+    val beforeFence = lines.take(openFenceLineIndex).joinToString("\n").trimEnd('.', ' ', '\n', '\\')
+    if (beforeFence.isNotEmpty()) {
+        return "$beforeFence…"
+    }
+    val closingFence = openFenceChar.toString().repeat(openFenceLen)
+    return "${sliced.trimEnd()}\n$closingFence\n\n…"
+}
+
+private fun longestBacktickRun(text: String): Int {
+    var longest = 0
+    var current = 0
+    for (ch in text) {
+        if (ch == '`') {
+            current++
+            if (current > longest) longest = current
+        } else {
+            current = 0
+        }
+    }
+    return longest
 }

@@ -600,6 +600,45 @@ class JenkinsStepHoverStrategyTest {
         assertThat(value).doesNotContain("more parameter")
     }
 
+    @Test
+    fun `parameters with unknown requiredness are retained without claiming optionality`() {
+        val node = createMethodCallExpression("customGdsl")
+        val params = linkedMapOf(
+            "p1" to MergedParameter("p1", "String", null, "First", null, null, emptyList()),
+            "p2" to MergedParameter("p2", "String", null, "Second", null, null, emptyList()),
+            "p3" to MergedParameter("p3", "String", null, "Third", null, null, emptyList()),
+            "p4" to MergedParameter("p4", "String", null, "Fourth", null, null, emptyList()),
+            "p5" to MergedParameter("p5", "String", null, "Fifth", null, null, emptyList()),
+        )
+        val metadata = createMockMetadata("customGdsl", "GDSL step.", null, params)
+        every { modeResolver.isJenkinsModeEnabled(jenkinsFileUri) } returns true
+        every { jenkinsCapabilities.getGlobalVariables() } returns emptyList()
+        every { jenkinsCapabilities.getAllMetadata(any()) } returns metadata
+
+        val value = requireNotNull(strategy.generateHover(node, context)).contents.right.value
+        val signatureBlock = value.substringAfter("```groovy\n").substringBefore("\n```")
+        assertThat(signatureBlock).contains("p1: String", "p2: String", "p3: String", "p4: String", "p5: String")
+        assertThat(signatureBlock).doesNotContain("optional")
+    }
+
+    @Test
+    fun `long parameter default value is compressed to stay within 56 characters per line`() {
+        val node = createMethodCallExpression("archiveLogs")
+        val longDefault = "'" + "a".repeat(60) + "'"
+        val params = linkedMapOf(
+            "path" to MergedParameter("path", "String", longDefault, "Target path", false, null, emptyList()),
+        )
+        val metadata = createMockMetadata("archiveLogs", "Archives logs.", "logs-plugin", params)
+        every { modeResolver.isJenkinsModeEnabled(jenkinsFileUri) } returns true
+        every { jenkinsCapabilities.getGlobalVariables() } returns emptyList()
+        every { jenkinsCapabilities.getAllMetadata(any()) } returns metadata
+
+        val value = requireNotNull(strategy.generateHover(node, context)).contents.right.value
+        val signatureBlock = value.substringAfter("```groovy\n").substringBefore("\n```")
+        assertThat(signatureBlock.lines().all { it.length <= 56 }).isTrue()
+        assertThat(signatureBlock).contains("…")
+    }
+
     // Helper function to create mock MergedJenkinsMetadata
     private fun createMockMetadata(
         stepName: String,
