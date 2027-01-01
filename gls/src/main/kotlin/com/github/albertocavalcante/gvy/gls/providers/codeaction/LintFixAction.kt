@@ -7,6 +7,7 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 import org.eclipse.lsp4j.CodeAction
 import org.eclipse.lsp4j.CodeActionKind
 import org.eclipse.lsp4j.Diagnostic
+import org.eclipse.lsp4j.Range
 import org.eclipse.lsp4j.TextEdit
 import org.eclipse.lsp4j.WorkspaceEdit
 
@@ -93,91 +94,50 @@ class LintFixAction {
      * @param ruleName The rule name for logging purposes
      * @return true if the range is valid, false otherwise
      */
-    @Suppress("ReturnCount") // Multiple early returns for clarity in validation chain
     private fun isValidRange(diagnostic: Diagnostic, lines: List<String>, ruleName: String): Boolean {
-        val range = diagnostic.range ?: run {
+        val range = diagnostic.range
+        if (range == null) {
             logger.warn { "Diagnostic for rule '$ruleName' has null range, skipping fix" }
             return false
         }
 
-        val startLine = range.start.line
-        val endLine = range.end.line
-        val lineCount = lines.size
-
-        // Validate start and end line order
-        if (startLine > endLine) {
-            logger.warn {
-                "Invalid range for rule '$ruleName': start line $startLine > end line $endLine, skipping fix"
-            }
-            return false
-        }
-
-        // Validate line numbers are non-negative
-        if (startLine < 0 || endLine < 0) {
-            logger.warn {
-                "Invalid range for rule '$ruleName': negative line number " +
-                    "(startLine=$startLine, endLine=$endLine), skipping fix"
-            }
-            return false
-        }
-
-        // Validate line numbers are within bounds
-        if (startLine >= lineCount) {
-            logger.warn {
-                "Invalid range for rule '$ruleName': start line $startLine exceeds " +
-                    "source line count $lineCount, skipping fix"
-            }
-            return false
-        }
-
-        if (endLine >= lineCount) {
-            logger.warn {
-                "Invalid range for rule '$ruleName': end line $endLine exceeds " +
-                    "source line count $lineCount, skipping fix"
-            }
-            return false
-        }
-
-        // Validate character positions
-        val startLineLength = lines[startLine].length
-        val endLineLength = lines[endLine].length
-        val startChar = range.start.character
-        val endChar = range.end.character
-
-        if (startChar < 0 || endChar < 0) {
-            logger.warn {
-                "Invalid range for rule '$ruleName': negative character offset " +
-                    "(startChar=$startChar, endChar=$endChar), skipping fix"
-            }
-            return false
-        }
-
-        if (startChar > startLineLength) {
-            logger.warn {
-                "Invalid range for rule '$ruleName': start character $startChar exceeds " +
-                    "line length $startLineLength on line $startLine, skipping fix"
-            }
-            return false
-        }
-
-        if (endChar > endLineLength) {
-            logger.warn {
-                "Invalid range for rule '$ruleName': end character $endChar exceeds " +
-                    "line length $endLineLength on line $endLine, skipping fix"
-            }
-            return false
-        }
-
-        // For single-line ranges, validate start <= end character
-        if (startLine == endLine && startChar > endChar) {
-            logger.warn {
-                "Invalid range for rule '$ruleName': start character $startChar > " +
-                    "end character $endChar on line $startLine, skipping fix"
-            }
+        val invalidReason = validateLineBounds(range, lines.size) ?: validateCharacterBounds(range, lines)
+        if (invalidReason != null) {
+            logger.warn { "Invalid range for rule '$ruleName': $invalidReason, skipping fix" }
             return false
         }
 
         return true
+    }
+
+    private fun validateLineBounds(range: Range, lineCount: Int): String? {
+        val startLine = range.start.line
+        val endLine = range.end.line
+        return when {
+            startLine > endLine -> "start line $startLine > end line $endLine"
+            startLine < 0 || endLine < 0 -> "negative line number (startLine=$startLine, endLine=$endLine)"
+            startLine >= lineCount -> "start line $startLine exceeds source line count $lineCount"
+            endLine >= lineCount -> "end line $endLine exceeds source line count $lineCount"
+            else -> null
+        }
+    }
+
+    private fun validateCharacterBounds(range: Range, lines: List<String>): String? {
+        val startLine = range.start.line
+        val endLine = range.end.line
+        val startLineLength = lines[startLine].length
+        val endLineLength = lines[endLine].length
+        val startChar = range.start.character
+        val endChar = range.end.character
+        return when {
+            startChar < 0 || endChar < 0 -> "negative character offset (startChar=$startChar, endChar=$endChar)"
+            startChar > startLineLength ->
+                "start character $startChar exceeds line length $startLineLength on line $startLine"
+            endChar > endLineLength -> "end character $endChar exceeds line length $endLineLength on line $endLine"
+            startLine == endLine && startChar > endChar ->
+                "start character $startChar > end character $endChar on line $startLine"
+            else -> null
+        }
     }
 
     /**

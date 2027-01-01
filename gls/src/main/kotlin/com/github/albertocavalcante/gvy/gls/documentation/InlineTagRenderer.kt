@@ -78,170 +78,170 @@ object InlineTagRenderer {
 
         return result.toString()
     }
+}
 
-    /**
-     * Result of processing an inline tag.
-     */
-    private data class TagProcessingResult(val rendered: String, val nextPosition: Int)
+/**
+ * Result of processing an inline tag.
+ */
+private data class TagProcessingResult(val rendered: String, val nextPosition: Int)
 
-    /**
-     * Process a single inline tag starting at the given position.
-     *
-     * This helper extracts the tag parsing and rendering logic to reduce complexity.
-     *
-     * @return TagProcessingResult with rendered text and next position, or null if parsing failed
-     */
-    private fun processInlineTag(text: String, tagStart: Int): TagProcessingResult? {
-        // Extract tag name
-        val tagNameStart = tagStart + 2
-        val tagNameEnd = text.indexOfAny(charArrayOf(' ', '\t', '\n', '}'), tagNameStart)
-        if (tagNameEnd == -1) {
-            return null
-        }
-
-        val tagName = text.substring(tagNameStart, tagNameEnd)
-
-        // Find matching closing brace with proper balance
-        val contentStart = if (text[tagNameEnd] == '}') tagNameEnd else tagNameEnd + 1
-        val closingBrace = findClosingBrace(text, contentStart)
-        if (closingBrace == -1) {
-            return null
-        }
-
-        val content = text.substring(contentStart, closingBrace).trim()
-        val rendered = renderByTagName(tagName, content)
-
-        return TagProcessingResult(rendered, closingBrace + 1)
+/**
+ * Process a single inline tag starting at the given position.
+ *
+ * This helper extracts the tag parsing and rendering logic to reduce complexity.
+ *
+ * @return TagProcessingResult with rendered text and next position, or null if parsing failed
+ */
+private fun processInlineTag(text: String, tagStart: Int): TagProcessingResult? {
+    // Extract tag name
+    val tagNameStart = tagStart + 2
+    val tagNameEnd = text.indexOfAny(charArrayOf(' ', '\t', '\n', '}'), tagNameStart)
+    if (tagNameEnd == -1) {
+        return null
     }
 
-    /**
-     * Render content based on tag name.
-     *
-     * This helper extracts the tag type branching logic.
-     */
-    private fun renderByTagName(tagName: String, content: String): String = when (tagName) {
-        "code" -> renderCode(content)
-        "link" -> renderLink(content)
-        "linkplain" -> renderLinkPlain(content)
-        "literal" -> renderLiteral(content)
-        "value" -> renderValue(content)
-        else -> if (content.isEmpty()) "{@$tagName}" else "{@$tagName $content}" // Unknown tag, keep as-is
+    val tagName = text.substring(tagNameStart, tagNameEnd)
+
+    // Find matching closing brace with proper balance
+    val contentStart = if (text[tagNameEnd] == '}') tagNameEnd else tagNameEnd + 1
+    val closingBrace = findClosingBrace(text, contentStart)
+    if (closingBrace == -1) {
+        return null
     }
 
-    /**
-     * Find the closing brace for an inline tag, handling nested braces.
-     */
-    private fun findClosingBrace(text: String, startPos: Int): Int {
-        var braceCount = 1
-        var pos = startPos
+    val content = text.substring(contentStart, closingBrace).trim()
+    val rendered = renderByTagName(tagName, content)
 
-        while (pos < text.length && braceCount > 0) {
-            when (text[pos]) {
-                '{' -> braceCount++
-                '}' -> {
-                    braceCount--
-                    if (braceCount == 0) return pos
-                }
-            }
-            pos++
-        }
+    return TagProcessingResult(rendered, closingBrace + 1)
+}
 
-        return -1 // No matching closing brace found
-    }
+/**
+ * Render content based on tag name.
+ *
+ * This helper extracts the tag type branching logic.
+ */
+private fun renderByTagName(tagName: String, content: String): String = when (tagName) {
+    "code" -> renderCode(content)
+    "link" -> renderLink(content)
+    "linkplain" -> renderLinkPlain(content)
+    "literal" -> renderLiteral(content)
+    "value" -> renderValue(content)
+    else -> if (content.isEmpty()) "{@$tagName}" else "{@$tagName $content}" // Unknown tag, keep as-is
+}
 
-    /**
-     * Render {@code ...} tag as inline code.
-     */
-    private fun renderCode(content: String): String = "`$content`"
+/**
+ * Find the closing brace for an inline tag, handling nested braces.
+ */
+private fun findClosingBrace(text: String, startPos: Int): Int {
+    var braceCount = 1
+    var pos = startPos
 
-    /**
-     * Render {@link ...} tag as formatted reference.
-     *
-     * Extracts class#method or Class notation and formats as code.
-     * Examples:
-     * - {@link java.util.List} → `List`
-     * - {@link String#length()} → `String.length()`
-     * - {@link #method()} → `method()`
-     */
-    private fun renderLink(content: String): String {
-        val formatted = formatReference(content)
-        return "`$formatted`"
-    }
-
-    /**
-     * Render {@linkplain ...} tag as plain text reference.
-     *
-     * Similar to {@link} but without code formatting.
-     */
-    private fun renderLinkPlain(content: String): String = formatReference(content)
-
-    /**
-     * Render {@literal ...} tag with HTML entity escaping.
-     *
-     * Escapes special characters that might be interpreted as markdown.
-     */
-    private fun renderLiteral(content: String): String = buildString(content.length) {
-        content.forEach { char ->
-            when (char) {
-                '&' -> append("&amp;")
-                '<' -> append("&lt;")
-                '>' -> append("&gt;")
-                '"' -> append("&quot;")
-                '\'' -> append("&#39;")
-                else -> append(char)
+    while (pos < text.length && braceCount > 0) {
+        when (text[pos]) {
+            '{' -> braceCount++
+            '}' -> {
+                braceCount--
+                if (braceCount == 0) return pos
             }
         }
+        pos++
     }
 
-    /**
-     * Render {@value ...} tag.
-     *
-     * For now, returns the reference as-is since we can't resolve constant values
-     * without full type resolution context.
-     */
-    private fun renderValue(content: String): String {
-        // Strip leading # if present
-        val reference = content.removePrefix("#")
-        return "`$reference`"
+    return -1 // No matching closing brace found
+}
+
+/**
+ * Render {@code ...} tag as inline code.
+ */
+private fun renderCode(content: String): String = "`$content`"
+
+/**
+ * Render {@link ...} tag as formatted reference.
+ *
+ * Extracts class#method or Class notation and formats as code.
+ * Examples:
+ * - {@link java.util.List} → `List`
+ * - {@link String#length()} → `String.length()`
+ * - {@link #method()} → `method()`
+ */
+private fun renderLink(content: String): String {
+    val formatted = formatReference(content)
+    return "`$formatted`"
+}
+
+/**
+ * Render {@linkplain ...} tag as plain text reference.
+ *
+ * Similar to {@link} but without code formatting.
+ */
+private fun renderLinkPlain(content: String): String = formatReference(content)
+
+/**
+ * Render {@literal ...} tag with HTML entity escaping.
+ *
+ * Escapes special characters that might be interpreted as markdown.
+ */
+private fun renderLiteral(content: String): String = buildString(content.length) {
+    content.forEach { char ->
+        when (char) {
+            '&' -> append("&amp;")
+            '<' -> append("&lt;")
+            '>' -> append("&gt;")
+            '"' -> append("&quot;")
+            '\'' -> append("&#39;")
+            else -> append(char)
+        }
+    }
+}
+
+/**
+ * Render {@value ...} tag.
+ *
+ * For now, returns the reference as-is since we can't resolve constant values
+ * without full type resolution context.
+ */
+private fun renderValue(content: String): String {
+    // Strip leading # if present
+    val reference = content.removePrefix("#")
+    return "`$reference`"
+}
+
+/**
+ * Render unknown inline tags.
+ *
+ * Keeps the original tag syntax for unknown tags to preserve information.
+ */
+private fun renderUnknownTag(tag: GroovydocInlineTag): String =
+    if (tag.content.isEmpty()) "{@${tag.tagName}}" else "{@${tag.tagName} ${tag.content}}"
+
+/**
+ * Format a reference (class, method, field) for display.
+ *
+ * Examples:
+ * - "java.util.List" → "List"
+ * - "String#length()" → "String.length()"
+ * - "#method()" → "method()"
+ * - "com.example.MyClass#CONSTANT" → "MyClass.CONSTANT"
+ */
+private fun formatReference(reference: String): String {
+    // Handle #method or #field (local reference)
+    if (reference.startsWith("#")) {
+        return reference.removePrefix("#")
     }
 
-    /**
-     * Render unknown inline tags.
-     *
-     * Keeps the original tag syntax for unknown tags to preserve information.
-     */
-    private fun renderUnknownTag(tag: GroovydocInlineTag): String =
-        if (tag.content.isEmpty()) "{@${tag.tagName}}" else "{@${tag.tagName} ${tag.content}}"
+    // Handle Class#member
+    val parts = reference.split("#", limit = 2)
+    val className = parts[0].trim()
+    val memberName = parts.getOrNull(1)?.trim()
 
-    /**
-     * Format a reference (class, method, field) for display.
-     *
-     * Examples:
-     * - "java.util.List" → "List"
-     * - "String#length()" → "String.length()"
-     * - "#method()" → "method()"
-     * - "com.example.MyClass#CONSTANT" → "MyClass.CONSTANT"
-     */
-    private fun formatReference(reference: String): String {
-        // Handle #method or #field (local reference)
-        if (reference.startsWith("#")) {
-            return reference.removePrefix("#")
-        }
+    // Extract simple class name (last part after '.')
+    val simpleClassName = className.substringAfterLast('.')
 
-        // Handle Class#member
-        val parts = reference.split("#", limit = 2)
-        val className = parts[0].trim()
-        val memberName = parts.getOrNull(1)?.trim()
-
-        // Extract simple class name (last part after '.')
-        val simpleClassName = className.substringAfterLast('.')
-
-        return if (memberName != null) {
-            // Format as ClassName.member
-            "$simpleClassName.$memberName"
-        } else {
-            // Just the class name
-            simpleClassName
-        }
+    return if (memberName != null) {
+        // Format as ClassName.member
+        "$simpleClassName.$memberName"
+    } else {
+        // Just the class name
+        simpleClassName
     }
 }

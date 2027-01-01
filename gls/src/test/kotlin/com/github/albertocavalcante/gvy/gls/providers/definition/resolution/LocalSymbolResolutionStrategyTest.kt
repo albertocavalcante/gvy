@@ -123,103 +123,67 @@ class LocalSymbolResolutionStrategyTest {
             }
         }
 
-    @Test
-    fun `should NOT resolve cross-file constructor call - defer to other strategies`(): Unit = runBlocking {
-        // Arrange: Calculator.groovy defines Calculator class
-        val calculatorContent = """
-            package com.example
-
-            class Calculator {
-                int value = 0
-
-                Calculator(int initial) {
-                    this.value = initial
-                }
-            }
-        """.trimIndent()
-
-        // Arrange: Main.groovy uses Calculator from another file
-        val mainContent = """
-            package com.example
-
-            class Main {
-                void run() {
-                    Calculator calc = new Calculator(10)
-                }
-            }
-        """.trimIndent()
-
-        // Compile both files so they're in the compilation service
+    private suspend fun compilePairAndBuildMainStrategy(calculatorContent: String, mainContent: String): ModuleNode {
         compilationService.compile(calculatorUri, calculatorContent)
-
         compilationService.compile(mainUri, mainContent)
-        val mainAst = compilationService.getAst(mainUri) as? ModuleNode
-
-        // Get the AST model and symbol table from compilation service
         val astVisitor = compilationService.getAstModel(mainUri)!!
         val symbolTable = compilationService.getSymbolTable(mainUri)!!
         strategy = LocalSymbolResolutionStrategy(astVisitor, symbolTable)
+        return compilationService.getAst(mainUri) as ModuleNode
+    }
 
-        // Find the ConstructorCallExpression at position (4, 30)
-        // Line 4: "        Calculator calc = new Calculator(10)"
-        //                                       ^-- char 30
-        val targetNode = mainAst!!.findNodeAt(4, 30)
+    @Test
+    fun `should NOT resolve cross-file constructor call - defer to other strategies`(): Unit = runBlocking {
+        val mainAst = compilePairAndBuildMainStrategy(
+            calculatorContent = """
+                package com.example
+
+                class Calculator {
+                    int value = 0
+
+                    Calculator(int initial) {
+                        this.value = initial
+                    }
+                }
+            """.trimIndent(),
+            mainContent = """
+                package com.example
+
+                class Main {
+                    void run() {
+                        Calculator calc = new Calculator(10)
+                    }
+                }
+            """.trimIndent(),
+        )
+
+        // Line 4: "        Calculator calc = new Calculator(10)" (char 30 is inside ConstructorCallExpression)
+        val targetNode = mainAst.findNodeAt(4, 30)
         assertInstanceOf(
             ConstructorCallExpression::class.java,
             targetNode,
             "Expected ConstructorCallExpression at position (4, 30)",
         )
-
         val constructorCall = targetNode as ConstructorCallExpression
 
-        // Debug: Check what the ClassNode looks like
-        val targetClass = constructorCall.type
-        println("=== DEBUG ===")
-        println("ConstructorCallExpression.type.name: ${targetClass.name}")
-        println("ConstructorCallExpression.type URI from astVisitor: ${astVisitor.getUri(targetClass)}")
-        println("ConstructorCallExpression.type position: ${targetClass.lineNumber}:${targetClass.columnNumber}")
-        println("ConstructorCallExpression.type redirect URI: ${astVisitor.getUri(targetClass.redirect())}")
-        println(
-            "ConstructorCallExpression.type redirect position: " +
-                "${targetClass.redirect().lineNumber}:${targetClass.redirect().columnNumber}",
-        )
-        println("All classes in AST model:")
-        astVisitor.getAllClassNodes().forEach { cls ->
-            println("  - ${cls.name} at ${astVisitor.getUri(cls)} position ${cls.lineNumber}:${cls.columnNumber}")
-        }
-
-        // Act: Try to resolve with LocalSymbolResolutionStrategy
-        val context = ResolutionContext(
-            targetNode = constructorCall,
-            documentUri = mainUri,
-            position = Position(4, 30),
-            isMemberTypeUse = false,
+        val result = strategy.resolve(
+            ResolutionContext(
+                targetNode = constructorCall,
+                documentUri = mainUri,
+                position = Position(4, 30),
+                isMemberTypeUse = false,
+            ),
         )
 
-        val result = strategy.resolve(context)
-
-        println("Resolution result: ${if (result.isLeft()) "Left" else "Right"}")
-        result.fold(
-            ifLeft = { error -> println("Error: ${error.source} - ${error.reason}") },
-            ifRight = { println("Success: $it") },
-        )
-
-        // Assert: Should return Left (not found) because Calculator is NOT defined in Main.groovy
-        // This allows the pipeline to continue to SemanticDB or GlobalClass strategies
+        // Should return Left (not found) so the pipeline continues to SemanticDB or GlobalClass strategies
         assertTrue(
             result.isLeft(),
             "CRITICAL BUG: LocalSymbolResolutionStrategy should return Left for cross-file class, " +
                 "but returned Right. This causes it to incorrectly resolve to Main.groovy!",
         )
-
         result.fold(
-            ifLeft = { error ->
-                assertEquals("LocalSymbol", error.source)
-                // The reason can be "No local definition found" or mention "Calculator" or "external"
-                // Both are acceptable as long as it returns Left (not found)
-            },
+            ifLeft = { error -> assertEquals("LocalSymbol", error.source) },
             ifRight = { definitionResult ->
-                // If we get here, the bug is present - check what URI it resolved to
                 if (definitionResult is DefinitionResolver.DefinitionResult.Source) {
                     throw AssertionError(
                         "BUG REPRODUCED! LocalSymbolResolutionStrategy incorrectly resolved to " +

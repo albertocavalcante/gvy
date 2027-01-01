@@ -12,6 +12,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.net.URI
+import java.nio.file.FileSystemNotFoundException
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.path.extension
@@ -155,8 +156,10 @@ class SourceNavigationService(
         // Now find the specific method within the source file
         val sourcePath = try {
             Path.of(sourceLocation.uri)
-        } catch (e: Exception) {
-            rethrowIfCancellationOrError(e)
+        } catch (e: IllegalArgumentException) {
+            logger.debug(e) { "Cannot convert URI to Path: ${sourceLocation.uri}" }
+            return sourceLocation // Fall back to class-level
+        } catch (e: FileSystemNotFoundException) {
             logger.debug(e) { "Cannot convert URI to Path: ${sourceLocation.uri}" }
             return sourceLocation // Fall back to class-level
         }
@@ -197,7 +200,10 @@ class SourceNavigationService(
         val fileUriPart = uriString.removePrefix("jar:").substringBefore("!")
         return try {
             Path.of(URI.create(fileUriPart))
-        } catch (e: Exception) {
+        } catch (e: IllegalArgumentException) {
+            logger.debug(e) { "Failed to parse JAR path from URI: $classpathUri" }
+            null
+        } catch (e: FileSystemNotFoundException) {
             logger.debug(e) { "Failed to parse JAR path from URI: $classpathUri" }
             null
         }
@@ -223,10 +229,11 @@ class SourceNavigationService(
                     logger.debug { "Resolved source JAR via Maven: $sourceJar" }
                     return sourceJar
                 }
-            } catch (e: Exception) {
+            } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
+                // External SourceArtifactResolver boundary; fall back to adjacent source JAR on resolver errors.
                 // A cancelled request must end cancelled, not fall back to an adjacent jar or "no source" (#1311)
                 rethrowIfCancellationOrError(e)
-                logger.debug { "Failed to resolve source JAR from Maven: ${e.message}" }
+                logger.debug(e) { "Failed to resolve source JAR from Maven: ${e.message}" }
             }
         } else {
             logger.debug { "Could not derive Maven coordinates from $binaryJarPath; skipping remote source lookup" }
@@ -330,62 +337,15 @@ class SourceNavigationService(
         var inBlockComment = false
 
         for ((index, line) in lines.withIndex()) {
-            var text = line
-
-            // Handle continuation of multi-line block comment
-            if (inBlockComment) {
-                val end = text.indexOf("*/")
-                if (end == -1) {
-                    continue
-                }
-                text = text.substring(end + 2)
-                inBlockComment = false
-            }
-
-            // Handle all block comments within the line (there may be multiple)
-            text = stripBlockComments(text) { inBlockComment = it }
-
-            // Skip line comments
-            if (text.trimStart().startsWith("//")) {
-                continue
-            }
-
-            // Check if pattern matches after removing comments
-            if (pattern.containsMatchIn(text)) {
+            val stripped = stripCommentsFromLine(line, inBlockComment)
+            inBlockComment = stripped.inBlockComment
+            val text = stripped.text
+            if (text != null && pattern.containsMatchIn(text)) {
                 return index + 1
             }
         }
 
         return null
-    }
-
-    /**
-     * Strip all block comments from a line of text.
-     *
-     * Handles multiple block comments on the same line (e.g., `def x /* c1 */ = foo /* c2 */ bar`).
-     * If an unclosed block comment is found, sets the callback to true to indicate continuation.
-     *
-     * @param text The line of text to process
-     * @param setBlockCommentState Callback to set whether we're in an unclosed block comment
-     * @return The text with all block comments removed
-     */
-    private inline fun stripBlockComments(text: String, setBlockCommentState: (Boolean) -> Unit): String {
-        var result = text
-        while (true) {
-            val start = result.indexOf("/*")
-            if (start < 0) break
-
-            val end = result.indexOf("*/", start + 2)
-            result = if (end >= 0) {
-                // Complete block comment found - remove it and continue looking for more
-                result.removeRange(start, end + 2)
-            } else {
-                // Unclosed block comment - rest of line is comment
-                setBlockCommentState(true)
-                result.substring(0, start)
-            }
-        }
-        return result
     }
 
     /**
@@ -500,4 +460,47 @@ class SourceNavigationService(
     fun getStatistics(): Map<String, Any> = mapOf(
         "extractorStats" to sourceExtractor.getStatistics(),
     )
+}
+
+private data class StrippedLine(val text: String?, val inBlockComment: Boolean)
+
+private fun stripCommentsFromLine(line: String, startsInBlockComment: Boolean): StrippedLine {
+    var inBlockComment = startsInBlockComment
+    var text = line
+
+    if (inBlockComment) {
+        val end = text.indexOf("*/")
+        if (end == -1) {
+            return StrippedLine(text = null, inBlockComment = true)
+        }
+        text = text.substring(end + 2)
+        inBlockComment = false
+    }
+
+    text = stripBlockComments(text) { inBlockComment = it }
+    val uncommented = text.takeUnless { it.trimStart().startsWith("//") }
+    return StrippedLine(text = uncommented, inBlockComment = inBlockComment)
+}
+
+/**
+ * Strip all block comments from a line of text.
+ *
+ * Handles multiple block comments on the same line (e.g., `def x /* c1 */ = foo /* c2 */ bar`).
+ * If an unclosed block comment is found, sets the callback to true to indicate continuation.
+ */
+private inline fun stripBlockComments(text: String, setBlockCommentState: (Boolean) -> Unit): String {
+    var result = text
+    while (true) {
+        val start = result.indexOf("/*")
+        if (start < 0) break
+
+        val end = result.indexOf("*/", start + 2)
+        result = if (end >= 0) {
+            result.removeRange(start, end + 2)
+        } else {
+            setBlockCommentState(true)
+            result.substring(0, start)
+        }
+    }
+    return result
 }

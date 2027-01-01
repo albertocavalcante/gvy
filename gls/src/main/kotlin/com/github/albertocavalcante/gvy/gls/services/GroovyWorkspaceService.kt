@@ -236,12 +236,7 @@ class GroovyWorkspaceService(
         // Handle GDSL file changes
         val jenkinsCapabilities = compilationService.workspaceManager.getJenkinsCapabilities()
         val shouldReloadGdsl = relevant.any { change ->
-            try {
-                val uri = URI.create(change.uri)
-                jenkinsCapabilities?.isGdslFile(uri) ?: false
-            } catch (e: Exception) {
-                false
-            }
+            uriOf(change.uri)?.let { jenkinsCapabilities?.isGdslFile(it) } == true
         }
 
         if (shouldReloadGdsl) {

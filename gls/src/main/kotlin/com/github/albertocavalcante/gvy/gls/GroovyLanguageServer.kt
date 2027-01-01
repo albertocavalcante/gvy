@@ -58,6 +58,7 @@ import com.github.albertocavalcante.gvy.gls.telemetry.measure
 import com.github.albertocavalcante.gvy.gls.telemetry.semanticDbStats
 import com.github.albertocavalcante.gvy.gls.telemetry.serverStats
 import com.github.albertocavalcante.gvy.gls.transport.lsp4j.configurationPayload
+import com.github.albertocavalcante.gvy.gls.utils.rethrowIfCancellationOrError
 import com.github.albertocavalcante.gvy.gls.verification.HoverEngineObservation
 import com.github.albertocavalcante.gvy.gls.verification.observeRuntime
 import com.github.albertocavalcante.gvy.gls.verification.runtimeFacts
@@ -105,7 +106,10 @@ private const val PARENT_EXIT_SHUTDOWN_TIMEOUT_SECONDS = 20L
 private const val MAX_PENDING_ANALYSIS_SESSIONS = 1024
 private const val MAX_ANALYSIS_SESSION_LENGTH = 128
 
-@Suppress("LongParameterList") // all defaulted: test seams, plus the launcher's BSP switch
+@Suppress(
+    "LongParameterList", // all defaulted: test seams, plus the launcher's BSP switch
+    "TooManyFunctions", // LSP4J LanguageServer overrides plus 14 @JsonRequest/@JsonNotification endpoints
+)
 class GroovyLanguageServer(
     private val parentClassLoader: ClassLoader = ClassLoader.getPlatformClassLoader(),
     private val dispatcher: CoroutineDispatcher = Dispatchers.Default,
@@ -367,10 +371,13 @@ class GroovyLanguageServer(
         try {
             groovyClient?.groovyStatus(notification)
             logger.debug {
-                "Sent status notification: health=${notification.health}, quiescent=${notification.quiescent}, message=${notification.message}"
+                "Sent status notification: health=${notification.health}, " +
+                    "quiescent=${notification.quiescent}, message=${notification.message}"
             }
-        } catch (e: Exception) {
-            logger.debug { "Could not send status notification: ${e.message}" }
+        } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
+            // Best-effort LSP notification boundary: client proxy failures must not abort server lifecycle.
+            rethrowIfCancellationOrError(e)
+            logger.debug(e) { "Could not send status notification: ${e.message}" }
         }
     }
 
@@ -401,7 +408,7 @@ class GroovyLanguageServer(
         )
 
         sessionAuthority.readInitializationOptions(params.initializationOptions)
-        val initOptionsMap = parseInitOptions(params.initializationOptions)
+        val initOptionsMap = parseInitOptions(params.initializationOptions, logger)
         savedInitOptionsMap = initOptionsMap
         workspaceService.initializeConfiguration(initOptionsMap)
 
@@ -414,19 +421,6 @@ class GroovyLanguageServer(
         implementationRequestsReady = true
         logger.info { "LSP initialized - ready for requests" }
         return CompletableFuture.completedFuture(initializeResult)
-    }
-
-    private fun workspaceFolderPaths(params: InitializeParams): List<java.nio.file.Path> =
-        params.workspaceFolders.orEmpty().mapNotNull { folder ->
-            runCatching { java.nio.file.Paths.get(URI.create(folder.uri)) }.getOrNull()
-        }
-
-    private fun parseInitOptions(options: Any?): Map<String, Any> {
-        if (options == null) return emptyMap()
-        return configurationPayload(options) ?: run {
-            logger.warn { "Invalid initialization options type or content: ${options.javaClass.name}" }
-            emptyMap()
-        }
     }
 
     override fun initialized(params: InitializedParams) {
@@ -476,47 +470,19 @@ class GroovyLanguageServer(
 
     internal fun doShutdown(
         shutdownStartup: () -> Unit = startupManager::shutdown,
-        shutdownSharedPool: () -> Unit = ::shutdownGradleConnectionPool,
+        shutdownSharedPool: () -> Unit = { shutdownGradleConnectionPool(logger) },
         cancelRequests: () -> Unit = { coroutineScope.cancel() },
         shutdownCompilation: () -> Unit = compilationService::shutdown,
     ): Any? {
         logger.info { "Shutting down Groovy Language Server..." }
-        runShutdownStep("startup manager", shutdownStartup)
+        runShutdownStep("startup manager", logger, shutdownStartup)
         if (shutdownSharedPools) {
-            runShutdownStep("Gradle connection pool", shutdownSharedPool)
+            runShutdownStep("Gradle connection pool", logger, shutdownSharedPool)
         }
         // Requests first, so none sees the compilation shutdown as a retirement to report.
-        runShutdownStep("coroutine scope", cancelRequests)
-        runShutdownStep("compilation service", shutdownCompilation)
+        runShutdownStep("coroutine scope", logger, cancelRequests)
+        runShutdownStep("compilation service", logger, shutdownCompilation)
         return null
-    }
-
-    private fun shutdownGradleConnectionPool() {
-        val poolShutdown = CompletableFuture.runAsync { GradleConnectionPool.shutdown() }
-        try {
-            poolShutdown.get(GRADLE_POOL_SHUTDOWN_TIMEOUT_SECONDS, TimeUnit.SECONDS)
-        } catch (e: TimeoutException) {
-            logger.warn(e) {
-                "Gradle connection pool shutdown exceeded $GRADLE_POOL_SHUTDOWN_TIMEOUT_SECONDS seconds; " +
-                    "continuing shutdown"
-            }
-            poolShutdown.cancel(true)
-        } catch (e: InterruptedException) {
-            poolShutdown.cancel(true)
-            Thread.currentThread().interrupt()
-            throw e
-        }
-    }
-
-    @Suppress("TooGenericExceptionCaught")
-    private fun runShutdownStep(stepName: String, action: () -> Unit) {
-        try {
-            action()
-        } catch (e: CancellationException) {
-            logger.debug(e) { "Shutdown step '$stepName' cancelled" }
-        } catch (e: Exception) {
-            logger.error(e) { "Shutdown step '$stepName' failed; continuing shutdown" }
-        }
     }
 
     /** LSP: the server process exits with 0 if `shutdown` was requested first, otherwise 1. */
@@ -686,4 +652,45 @@ class GroovyLanguageServer(
     fun waitForDependencies(timeoutSeconds: Long = 60): Boolean = startupManager.waitForDependencies(timeoutSeconds)
 
     fun waitForDependencyStatus(timeoutSeconds: Long = 60) = startupManager.waitForDependencyStatus(timeoutSeconds)
+}
+
+private fun workspaceFolderPaths(params: InitializeParams): List<Path> =
+    params.workspaceFolders.orEmpty().mapNotNull { folder ->
+        runCatching { java.nio.file.Paths.get(URI.create(folder.uri)) }.getOrNull()
+    }
+
+private fun parseInitOptions(options: Any?, logger: io.github.oshai.kotlinlogging.KLogger): Map<String, Any> {
+    if (options == null) return emptyMap()
+    return configurationPayload(options) ?: run {
+        logger.warn { "Invalid initialization options type or content: ${options.javaClass.name}" }
+        emptyMap()
+    }
+}
+
+private fun shutdownGradleConnectionPool(logger: io.github.oshai.kotlinlogging.KLogger) {
+    val poolShutdown = CompletableFuture.runAsync { GradleConnectionPool.shutdown() }
+    try {
+        poolShutdown.get(GRADLE_POOL_SHUTDOWN_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+    } catch (e: TimeoutException) {
+        logger.warn(e) {
+            "Gradle connection pool shutdown exceeded $GRADLE_POOL_SHUTDOWN_TIMEOUT_SECONDS seconds; " +
+                "continuing shutdown"
+        }
+        poolShutdown.cancel(true)
+    } catch (e: InterruptedException) {
+        poolShutdown.cancel(true)
+        Thread.currentThread().interrupt()
+        throw e
+    }
+}
+
+@Suppress("TooGenericExceptionCaught")
+private fun runShutdownStep(stepName: String, logger: io.github.oshai.kotlinlogging.KLogger, action: () -> Unit) {
+    try {
+        action()
+    } catch (e: CancellationException) {
+        logger.debug(e) { "Shutdown step '$stepName' cancelled" }
+    } catch (e: Exception) {
+        logger.error(e) { "Shutdown step '$stepName' failed; continuing shutdown" }
+    }
 }

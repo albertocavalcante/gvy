@@ -298,12 +298,19 @@ class CrossFileMemberCompletionTest {
             )
         }
 
+        private suspend fun writeAndCompileSource(fileName: String, content: String): java.net.URI {
+            val file = tempDir / fileName
+            file.writeText(content)
+            val uri = file.toUri()
+            compilationService.compile(uri, content)
+            return uri
+        }
+
         @Test
         @Disabled("Test infrastructure - needs WorkspaceSymbolIndex integration and inheritance support")
         fun `should show inherited method from parent class in another file`(): Unit = runBlocking {
-            // Arrange: Create parent class in one file
-            val parentFile = tempDir / "Vehicle.groovy"
-            parentFile.writeText(
+            writeAndCompileSource(
+                "Vehicle.groovy",
                 """
                 package com.example
 
@@ -318,10 +325,8 @@ class CrossFileMemberCompletionTest {
                 }
                 """.trimIndent(),
             )
-
-            // Arrange: Create child class in another file
-            val childFile = tempDir / "Car.groovy"
-            childFile.writeText(
+            writeAndCompileSource(
+                "Car.groovy",
                 """
                 package com.example
 
@@ -332,27 +337,14 @@ class CrossFileMemberCompletionTest {
                 }
                 """.trimIndent(),
             )
-
-            // Arrange: Create main file that uses Car
-            val mainFile = tempDir / "Main.groovy"
             val mainContent = """
                 package com.example
 
                 def car = new Car()
                 car.
             """.trimIndent()
-            mainFile.writeText(mainContent)
+            val mainUri = writeAndCompileSource("Main.groovy", mainContent)
 
-            val parentUri = parentFile.toUri()
-            val childUri = childFile.toUri()
-            val mainUri = mainFile.toUri()
-
-            // Compile all files
-            compilationService.compile(parentUri, parentFile.toFile().readText())
-            compilationService.compile(childUri, childFile.toFile().readText())
-            compilationService.compile(mainUri, mainContent)
-
-            // Act: Get completions after "car."
             val completions = CompletionProvider.getContextualCompletions(
                 mainUri.toString(),
                 3, // Line with "car."
@@ -362,7 +354,6 @@ class CrossFileMemberCompletionTest {
                 mainContent,
             )
 
-            // Assert: Should suggest both own and inherited methods
             val labels = completions.map { it.label }
             assertTrue(labels.contains("honk"), "Should suggest 'honk' method from Car class. Found: $labels")
             assertTrue(

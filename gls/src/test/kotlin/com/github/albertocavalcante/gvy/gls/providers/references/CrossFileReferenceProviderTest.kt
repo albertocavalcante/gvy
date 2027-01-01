@@ -41,13 +41,34 @@ class CrossFileReferenceProviderTest {
         referenceProvider = ReferenceProvider(compilationService, workspaceIndex)
     }
 
+    private suspend fun compileAndIndex(
+        uri: URI,
+        content: String,
+        symbols: List<SymbolInfo> = emptyList(),
+        occurrences: List<SymbolOccurrence> = emptyList(),
+    ) {
+        compilationService.compile(uri, content)
+        val doc = SemanticDocument(uri = uri, symbols = symbols, occurrences = occurrences)
+        workspaceIndex.updateDocument(uri, doc, sourceText = content)
+    }
+
+    private fun assertCrossFileReferences(
+        references: List<Location>,
+        defUri: URI,
+        refUri: URI,
+        minSize: Int,
+        sizeMessage: String,
+    ) {
+        assertTrue(references.size >= minSize, sizeMessage)
+        val uris = references.map { it.uri }.toSet()
+        assertTrue(uris.contains(defUri.toString()), "Should include definition file")
+        assertTrue(uris.contains(refUri.toString()), "Should include reference file")
+    }
+
     @Test
     fun `test find references to method defined in another file`(): Unit = runTest {
-        // Arrange - Create two files: one with method definition, one with method call
         val defUri = URI.create("file:///ServiceClass.groovy")
         val refUri = URI.create("file:///ClientClass.groovy")
-
-        // File 1: ServiceClass with method definition
         val defContent = """
             class ServiceClass {
                 def helperMethod() {
@@ -55,238 +76,130 @@ class CrossFileReferenceProviderTest {
                 }
             }
         """.trimIndent()
-
-        // File 2: ClientClass calling the method
         val refContent = """
             def service = new ServiceClass()
             def result = service.helperMethod()
         """.trimIndent()
 
-        // Compile both files
-        compilationService.compile(defUri, defContent)
-        compilationService.compile(refUri, refContent)
-
-        // Create semantic documents
         val methodSymbolId = "ServiceClass#helperMethod()."
-
-        // Definition file document
-        val defDoc = SemanticDocument(
+        compileAndIndex(
             uri = defUri,
+            content = defContent,
             symbols = listOf(
-                SymbolInfo(
-                    symbol = "ServiceClass#",
-                    kind = SymbolKind.CLASS,
-                    range = Range(0, 6, 0, 18),
-                    name = "ServiceClass",
-                    owner = null,
-                ),
-                SymbolInfo(
-                    symbol = methodSymbolId,
-                    kind = SymbolKind.METHOD,
-                    range = Range(1, 8, 1, 20),
-                    name = "helperMethod",
-                    owner = "ServiceClass#",
-                ),
+                SymbolInfo("ServiceClass#", SymbolKind.CLASS, Range(0, 6, 0, 18), "ServiceClass", null),
+                SymbolInfo(methodSymbolId, SymbolKind.METHOD, Range(1, 8, 1, 20), "helperMethod", "ServiceClass#"),
             ),
-            occurrences = listOf(
-                SymbolOccurrence(
-                    symbol = methodSymbolId,
-                    range = Range(1, 8, 1, 20),
-                    role = OccurrenceRole.DEFINITION,
-                ),
-            ),
+            occurrences = listOf(SymbolOccurrence(methodSymbolId, Range(1, 8, 1, 20), OccurrenceRole.DEFINITION)),
         )
-
-        // Reference file document
-        val refDoc = SemanticDocument(
+        compileAndIndex(
             uri = refUri,
-            symbols = emptyList(),
-            occurrences = listOf(
-                SymbolOccurrence(
-                    symbol = methodSymbolId,
-                    range = Range(1, 21, 1, 33),
-                    role = OccurrenceRole.CALL,
-                ),
-            ),
+            content = refContent,
+            occurrences = listOf(SymbolOccurrence(methodSymbolId, Range(1, 21, 1, 33), OccurrenceRole.CALL)),
         )
 
-        // Update workspace index
-        workspaceIndex.updateDocument(defUri, defDoc, sourceText = defContent)
-        workspaceIndex.updateDocument(refUri, refDoc, sourceText = refContent)
-
-        // Act - Find references from the definition location
         val references = referenceProvider.provideReferences(
             defUri.toString(),
             Position(1, 10), // in "helperMethod" definition
             includeDeclaration = true,
         ).toList()
 
-        // Assert - Should find both definition and call
-        assertTrue(references.size >= 2, "Should find at least definition + call across files")
-
-        val uris = references.map { it.uri }.toSet()
-        assertTrue(uris.contains(defUri.toString()), "Should include definition file")
-        assertTrue(uris.contains(refUri.toString()), "Should include reference file")
+        assertCrossFileReferences(
+            references,
+            defUri,
+            refUri,
+            minSize = 2,
+            sizeMessage = "Should find at least definition + call across files",
+        )
     }
 
     @Test
     fun `test find references to field defined in another file`(): Unit = runTest {
-        // Arrange - Create two files: one with field definition, one with field access
         val defUri = URI.create("file:///DataClass.groovy")
         val refUri = URI.create("file:///AccessorClass.groovy")
-
         val defContent = """
             class DataClass {
                 def myField = "data"
             }
         """.trimIndent()
-
         val refContent = """
             def data = new DataClass()
             println data.myField
         """.trimIndent()
 
-        // Compile both files
-        compilationService.compile(defUri, defContent)
-        compilationService.compile(refUri, refContent)
-
-        // Create semantic documents
         val fieldSymbolId = "DataClass#myField."
-
-        val defDoc = SemanticDocument(
+        compileAndIndex(
             uri = defUri,
+            content = defContent,
             symbols = listOf(
-                SymbolInfo(
-                    symbol = "DataClass#",
-                    kind = SymbolKind.CLASS,
-                    range = Range(0, 6, 0, 15),
-                    name = "DataClass",
-                    owner = null,
-                ),
-                SymbolInfo(
-                    symbol = fieldSymbolId,
-                    kind = SymbolKind.FIELD,
-                    range = Range(1, 8, 1, 15),
-                    name = "myField",
-                    owner = "DataClass#",
-                ),
+                SymbolInfo("DataClass#", SymbolKind.CLASS, Range(0, 6, 0, 15), "DataClass", null),
+                SymbolInfo(fieldSymbolId, SymbolKind.FIELD, Range(1, 8, 1, 15), "myField", "DataClass#"),
             ),
-            occurrences = listOf(
-                SymbolOccurrence(
-                    symbol = fieldSymbolId,
-                    range = Range(1, 8, 1, 15),
-                    role = OccurrenceRole.DEFINITION,
-                ),
-            ),
+            occurrences = listOf(SymbolOccurrence(fieldSymbolId, Range(1, 8, 1, 15), OccurrenceRole.DEFINITION)),
         )
-
-        val refDoc = SemanticDocument(
+        compileAndIndex(
             uri = refUri,
-            symbols = emptyList(),
-            occurrences = listOf(
-                SymbolOccurrence(
-                    symbol = fieldSymbolId,
-                    range = Range(1, 13, 1, 20),
-                    role = OccurrenceRole.REFERENCE,
-                ),
-            ),
+            content = refContent,
+            occurrences = listOf(SymbolOccurrence(fieldSymbolId, Range(1, 13, 1, 20), OccurrenceRole.REFERENCE)),
         )
 
-        workspaceIndex.updateDocument(defUri, defDoc, sourceText = defContent)
-        workspaceIndex.updateDocument(refUri, refDoc, sourceText = refContent)
-
-        // Act - Find references from the field definition
         val references = referenceProvider.provideReferences(
             defUri.toString(),
             Position(1, 10), // in "myField" definition
             includeDeclaration = true,
         ).toList()
 
-        // Assert - Should find both definition and reference
-        assertTrue(references.size >= 2, "Should find at least definition + reference across files")
-
-        val uris = references.map { it.uri }.toSet()
-        assertTrue(uris.contains(defUri.toString()), "Should include definition file")
-        assertTrue(uris.contains(refUri.toString()), "Should include reference file")
+        assertCrossFileReferences(
+            references,
+            defUri,
+            refUri,
+            minSize = 2,
+            sizeMessage = "Should find at least definition + reference across files",
+        )
     }
 
     @Test
     fun `test find references to class defined in another file`(): Unit = runTest {
-        // Arrange - Create two files: one with class definition, one with class usage
         val defUri = URI.create("file:///MyClass.groovy")
         val refUri = URI.create("file:///Usage.groovy")
-
         val defContent = """
             class MyClass {
                 def method() {}
             }
         """.trimIndent()
-
         val refContent = """
             def instance = new MyClass()
             MyClass another = null
         """.trimIndent()
 
-        // Compile both files
-        compilationService.compile(defUri, defContent)
-        compilationService.compile(refUri, refContent)
-
-        // Create semantic documents
         val classSymbolId = "MyClass#"
-
-        val defDoc = SemanticDocument(
+        compileAndIndex(
             uri = defUri,
-            symbols = listOf(
-                SymbolInfo(
-                    symbol = classSymbolId,
-                    kind = SymbolKind.CLASS,
-                    range = Range(0, 6, 0, 13),
-                    name = "MyClass",
-                    owner = null,
-                ),
-            ),
-            occurrences = listOf(
-                SymbolOccurrence(
-                    symbol = classSymbolId,
-                    range = Range(0, 6, 0, 13),
-                    role = OccurrenceRole.DEFINITION,
-                ),
-            ),
+            content = defContent,
+            symbols = listOf(SymbolInfo(classSymbolId, SymbolKind.CLASS, Range(0, 6, 0, 13), "MyClass", null)),
+            occurrences = listOf(SymbolOccurrence(classSymbolId, Range(0, 6, 0, 13), OccurrenceRole.DEFINITION)),
         )
-
-        val refDoc = SemanticDocument(
+        compileAndIndex(
             uri = refUri,
-            symbols = emptyList(),
+            content = refContent,
             occurrences = listOf(
-                SymbolOccurrence(
-                    symbol = classSymbolId,
-                    range = Range(0, 19, 0, 26),
-                    role = OccurrenceRole.TYPE_REF,
-                ),
-                SymbolOccurrence(
-                    symbol = classSymbolId,
-                    range = Range(1, 0, 1, 7),
-                    role = OccurrenceRole.TYPE_REF,
-                ),
+                SymbolOccurrence(classSymbolId, Range(0, 19, 0, 26), OccurrenceRole.TYPE_REF),
+                SymbolOccurrence(classSymbolId, Range(1, 0, 1, 7), OccurrenceRole.TYPE_REF),
             ),
         )
 
-        workspaceIndex.updateDocument(defUri, defDoc, sourceText = defContent)
-        workspaceIndex.updateDocument(refUri, refDoc, sourceText = refContent)
-
-        // Act - Find references from the class definition
         val references = referenceProvider.provideReferences(
             defUri.toString(),
             Position(0, 8), // in "MyClass" definition
             includeDeclaration = true,
         ).toList()
 
-        // Assert - Should find definition + 2 references
-        assertTrue(references.size >= 3, "Should find at least definition + 2 references across files")
-
-        val uris = references.map { it.uri }.toSet()
-        assertTrue(uris.contains(defUri.toString()), "Should include definition file")
-        assertTrue(uris.contains(refUri.toString()), "Should include reference file")
+        assertCrossFileReferences(
+            references,
+            defUri,
+            refUri,
+            minSize = 3,
+            sizeMessage = "Should find at least definition + 2 references across files",
+        )
     }
 
     @Test
