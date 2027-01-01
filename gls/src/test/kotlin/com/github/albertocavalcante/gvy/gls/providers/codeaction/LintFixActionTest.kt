@@ -36,7 +36,7 @@ class LintFixActionTest {
 
     @Test
     fun `returns empty list for non-CodeNarc diagnostics`() {
-        val diagnostic = TestDiagnosticFactory.createCodeNarcDiagnostic(
+        val diagnostic = TestDiagnosticFactory.createDiagnostic(
             code = "SomeRule",
             message = "Some issue",
             source = "PMD",
@@ -53,7 +53,7 @@ class LintFixActionTest {
 
     @Test
     fun `returns empty list when diagnostic source is null`() {
-        val diagnostic = TestDiagnosticFactory.createCodeNarcDiagnostic(
+        val diagnostic = TestDiagnosticFactory.createDiagnostic(
             code = "SomeRule",
             message = "Some issue",
             source = null,
@@ -73,7 +73,7 @@ class LintFixActionTest {
         val sources = listOf("CodeNarc", "codenarc", "CODENARC", "cOdEnArC")
 
         sources.forEach { source ->
-            val diagnostic = TestDiagnosticFactory.createCodeNarcDiagnostic(
+            val diagnostic = TestDiagnosticFactory.createDiagnostic(
                 code = "TrailingWhitespace",
                 message = "Found trailing whitespace",
                 source = source,
@@ -215,11 +215,11 @@ class LintFixActionTest {
                 message = "Unknown issue",
                 line = 2,
             ),
-            TestDiagnosticFactory.createCodeNarcDiagnostic(
+            TestDiagnosticFactory.createDiagnostic(
                 code = "SomeRule",
                 message = "PMD issue",
-                line = 3,
                 source = "PMD",
+                range = Range(Position(3, 0), Position(3, 10)),
             ),
         )
 
@@ -243,11 +243,10 @@ class LintFixActionTest {
             TestDiagnosticFactory.createCodeNarcDiagnostic(
                 code = "TrailingWhitespace",
                 message = "Found trailing whitespace",
-                source = "CodeNarc",
                 startChar = 0,
                 endChar = 12, // "def x = 1   " length
             ),
-            TestDiagnosticFactory.createCodeNarcDiagnostic(
+            TestDiagnosticFactory.createDiagnostic(
                 code = "SomeRule",
                 message = "Not CodeNarc",
                 source = "SomeOtherTool",
@@ -255,7 +254,6 @@ class LintFixActionTest {
             TestDiagnosticFactory.createCodeNarcDiagnostic(
                 code = "UnknownRule",
                 message = "Unknown CodeNarc rule",
-                source = "CodeNarc",
             ),
         )
 

@@ -244,41 +244,47 @@ class DefinitionProvider(
      */
     private fun computeMethodCallSelectionRange(node: MethodCallExpression): Range? {
         // First try: use method expression's position directly if valid
-        node.method.toLspRange()?.let {
+        val directRange = node.method.toLspRange()?.also {
             logger.debug { "MethodCall: using method.toLspRange()" }
-            return it
         }
+        if (directRange != null) return directRange
 
-        val methodName = node.methodAsString ?: return null
-        val line = (node.lineNumber - 1).takeIf { it >= 0 } ?: return null
+        val methodName = node.methodAsString
+        val line = (node.lineNumber - 1).takeIf { it >= 0 }
+        if (methodName == null || line == null) return null
 
-        // Second try: compute from objectExpression's end position
-        // For `obj.method()`, the method starts right after the dot
+        // Second try: compute from objectExpression's end position (method starts right after the dot)
         val objExpr = node.objectExpression
-        if (objExpr != null && !node.isImplicitThis && objExpr.lastColumnNumber > 0) {
+        val fromObjectEnd = if (objExpr != null && !node.isImplicitThis && objExpr.lastColumnNumber > 0) {
             // objExpr.lastColumnNumber is the 1-based exclusive end, so lastColumnNumber - 1 is the 0-based
             // column of '.'; method name starts one column later, i.e. at lastColumnNumber (0-based)
             val startCol = objExpr.lastColumnNumber
             logger.debug { "MethodCall: computed from objectExpression end ($methodName at col $startCol)" }
-            return Range(Position(line, startCol), Position(line, startCol + methodName.length))
+            Range(Position(line, startCol), Position(line, startCol + methodName.length))
+        } else {
+            null
         }
 
         // Third try: use node text to find method name position
-        val nodeStartCol = (node.columnNumber - 1).takeIf { it >= 0 } ?: return null
-        val text = node.text
-        if (text != null) {
-            val methodOffset = text.lastIndexOf(methodName)
-            if (methodOffset >= 0) {
+        val fromNodeText = if (fromObjectEnd == null) {
+            val nodeStartCol = (node.columnNumber - 1).takeIf { it >= 0 }
+            val methodOffset = node.text?.lastIndexOf(methodName)?.takeIf { it >= 0 }
+            if (nodeStartCol != null && methodOffset != null) {
                 logger.debug { "MethodCall: computed from node text ($methodName at offset $methodOffset)" }
-                return Range(
+                Range(
                     Position(line, nodeStartCol + methodOffset),
                     Position(line, nodeStartCol + methodOffset + methodName.length),
                 )
+            } else {
+                null
             }
+        } else {
+            null
         }
 
-        logger.debug { "MethodCall: could not compute range for $methodName" }
-        return null
+        return (fromObjectEnd ?: fromNodeText).also {
+            if (it == null) logger.debug { "MethodCall: could not compute range for $methodName" }
+        }
     }
 
     /**
@@ -287,41 +293,47 @@ class DefinitionProvider(
      */
     private fun computePropertySelectionRange(node: PropertyExpression): Range? {
         // First try: use property expression's position directly if valid
-        node.property.toLspRange()?.let {
+        val directRange = node.property.toLspRange()?.also {
             logger.debug { "Property: using property.toLspRange()" }
-            return it
         }
+        if (directRange != null) return directRange
 
-        val propertyName = node.propertyAsString ?: return null
-        val line = (node.lineNumber - 1).takeIf { it >= 0 } ?: return null
+        val propertyName = node.propertyAsString
+        val line = (node.lineNumber - 1).takeIf { it >= 0 }
+        if (propertyName == null || line == null) return null
 
-        // Second try: compute from objectExpression's end position
-        // For `obj.property`, the property starts right after the dot
+        // Second try: compute from objectExpression's end position (property starts right after the dot)
         val objExpr = node.objectExpression
-        if (objExpr != null && !node.isImplicitThis && objExpr.lastColumnNumber > 0) {
+        val fromObjectEnd = if (objExpr != null && !node.isImplicitThis && objExpr.lastColumnNumber > 0) {
             // objExpr.lastColumnNumber is the 1-based exclusive end, so lastColumnNumber - 1 is the 0-based
             // column of '.'; property name starts one column later, i.e. at lastColumnNumber (0-based)
             val startCol = objExpr.lastColumnNumber
             logger.debug { "Property: computed from objectExpression end ($propertyName at col $startCol)" }
-            return Range(Position(line, startCol), Position(line, startCol + propertyName.length))
+            Range(Position(line, startCol), Position(line, startCol + propertyName.length))
+        } else {
+            null
         }
 
         // Third try: use node text to find property name position
-        val nodeStartCol = (node.columnNumber - 1).takeIf { it >= 0 } ?: return null
-        val text = node.text
-        if (text != null) {
-            val propertyOffset = text.lastIndexOf(propertyName)
-            if (propertyOffset >= 0) {
+        val fromNodeText = if (fromObjectEnd == null) {
+            val nodeStartCol = (node.columnNumber - 1).takeIf { it >= 0 }
+            val propertyOffset = node.text?.lastIndexOf(propertyName)?.takeIf { it >= 0 }
+            if (nodeStartCol != null && propertyOffset != null) {
                 logger.debug { "Property: computed from node text ($propertyName at offset $propertyOffset)" }
-                return Range(
+                Range(
                     Position(line, nodeStartCol + propertyOffset),
                     Position(line, nodeStartCol + propertyOffset + propertyName.length),
                 )
+            } else {
+                null
             }
+        } else {
+            null
         }
 
-        logger.debug { "Property: could not compute range for $propertyName" }
-        return null
+        return (fromObjectEnd ?: fromNodeText).also {
+            if (it == null) logger.debug { "Property: could not compute range for $propertyName" }
+        }
     }
 
     /**

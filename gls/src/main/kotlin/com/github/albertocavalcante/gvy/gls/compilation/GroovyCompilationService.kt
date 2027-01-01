@@ -39,6 +39,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import org.codehaus.groovy.control.Phases
 import java.net.URI
+import java.net.URISyntaxException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.CancellationException
@@ -457,7 +458,7 @@ class GroovyCompilationService internal constructor(
         val resource = classLoader.getResource(resourceName) ?: return@withClassLoader null
         try {
             resource.toURI()
-        } catch (e: Exception) {
+        } catch (e: URISyntaxException) {
             logger.warn(e) { "Invalid classpath resource URI: $resource" }
             null
         }

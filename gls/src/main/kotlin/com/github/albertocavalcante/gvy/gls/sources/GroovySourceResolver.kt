@@ -39,6 +39,8 @@ class GroovySourceResolver(
     private val methodIndex = GdkMethodIndex()
 
     companion object {
+        private const val APACHE_GROOVY_MIN_MAJOR_VERSION = 4
+
         /**
          * GDK classes to index for parameter name resolution.
          * These are the main extension method providers in Groovy.
@@ -122,7 +124,10 @@ class GroovySourceResolver(
         val groovySystemClass = Class.forName("groovy.lang.GroovySystem")
         val versionMethod = groovySystemClass.getMethod("getVersion")
         versionMethod.invoke(null) as? String
-    } catch (e: Exception) {
+    } catch (e: ReflectiveOperationException) {
+        logger.debug(e) { "Failed to detect Groovy version via GroovySystem.getVersion()" }
+        null
+    } catch (e: SecurityException) {
         logger.debug(e) { "Failed to detect Groovy version via GroovySystem.getVersion()" }
         null
     }
@@ -134,9 +139,9 @@ class GroovySourceResolver(
      * Groovy 3.x/2.x: org.codehaus.groovy:groovy-all:X.Y.Z (fallback to groovy:X.Y.Z)
      */
     private fun getGroovyMavenCoordinates(version: String): MavenCoordinates {
-        val majorVersion = version.split(".").firstOrNull()?.toIntOrNull() ?: 4
+        val majorVersion = version.split(".").firstOrNull()?.toIntOrNull() ?: APACHE_GROOVY_MIN_MAJOR_VERSION
 
-        return if (majorVersion >= 4) {
+        return if (majorVersion >= APACHE_GROOVY_MIN_MAJOR_VERSION) {
             MavenCoordinates("org.apache.groovy", "groovy", version)
         } else {
             // For Groovy 3.x and earlier, try groovy-all first
@@ -156,44 +161,10 @@ class GroovySourceResolver(
             return false
         }
 
-        var indexedCount = 0
-
         @Suppress("TooGenericExceptionCaught") // Catch-all for JAR extraction errors
         try {
-            JarFile(sourcesJar.toFile()).use { jar ->
-                for (gdkClassName in GDK_CLASSES) {
-                    val extractedPath = extractSourceFromJar(jar, gdkClassName)
-                    if (extractedPath != null) {
-                        // Extract all method parameters from this GDK class
-                        val methodParams = javaSourceInspector.extractAllMethodParameters(extractedPath, gdkClassName)
-                        logger.debug { "Extracted ${methodParams.size} methods from $gdkClassName" }
-
-                        // Add to index
-                        val simpleClassName = gdkClassName.substringAfterLast('.')
-                        methodParams.forEach { (signature, paramNames) ->
-                            // signature format: "methodName(Type1,Type2,...)"
-                            val methodName = signature.substringBefore('(')
-                            val paramTypesStr = signature.substringAfter('(').substringBefore(')')
-                            val paramTypes = if (paramTypesStr.isBlank()) {
-                                emptyList()
-                            } else {
-                                paramTypesStr.split(',')
-                            }
-
-                            // GDK methods have the "self" parameter as the first parameter
-                            // We need to skip it when indexing
-                            if (paramNames.size > 1) {
-                                methodIndex.addMethod(
-                                    simpleClassName,
-                                    methodName,
-                                    paramTypes.drop(1), // Skip first "self" parameter type
-                                    paramNames.drop(1), // Skip first "self" parameter name
-                                )
-                                indexedCount++
-                            }
-                        }
-                    }
-                }
+            val indexedCount = JarFile(sourcesJar.toFile()).use { jar ->
+                GDK_CLASSES.sumOf { gdkClassName -> indexGdkClass(jar, gdkClassName) }
             }
 
             logger.info { "Successfully indexed $indexedCount GDK methods from sources" }
@@ -202,6 +173,31 @@ class GroovySourceResolver(
             logger.error(e) { "Failed to index GDK sources from JAR: $sourcesJar" }
             return false
         }
+    }
+
+    private fun indexGdkClass(jar: JarFile, gdkClassName: String): Int {
+        val extractedPath = extractSourceFromJar(jar, gdkClassName) ?: return 0
+        val methodParams = javaSourceInspector.extractAllMethodParameters(extractedPath, gdkClassName)
+        logger.debug { "Extracted ${methodParams.size} methods from $gdkClassName" }
+
+        val simpleClassName = gdkClassName.substringAfterLast('.')
+        var indexedCount = 0
+        for ((signature, paramNames) in methodParams) {
+            // GDK methods have the "self" parameter as the first parameter; skip it when indexing
+            if (paramNames.size <= 1) continue
+            // signature format: "methodName(Type1,Type2,...)"
+            val methodName = signature.substringBefore('(')
+            val paramTypesStr = signature.substringAfter('(').substringBefore(')')
+            val paramTypes = if (paramTypesStr.isBlank()) emptyList() else paramTypesStr.split(',')
+            methodIndex.addMethod(
+                simpleClassName,
+                methodName,
+                paramTypes.drop(1),
+                paramNames.drop(1),
+            )
+            indexedCount++
+        }
+        return indexedCount
     }
 
     /**

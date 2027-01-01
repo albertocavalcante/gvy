@@ -532,7 +532,8 @@ class CompilationOrchestrator(private val dependencies: CompilationOrchestratorD
                         )
                     } catch (e: CancellationException) {
                         throw e // the request was cancelled; not a failure to compile
-                    } catch (e: Exception) {
+                    } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
+                        // On-demand disk compilation boundary: worker/compiler failures degrade to null
                         logger.error(e) { "Failed to compile from disk for $uri: ${e.message}" }
                         null
                     }

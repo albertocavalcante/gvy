@@ -131,14 +131,21 @@ abstract class AbstractDiagnosticRule : DiagnosticRule {
     }
 
     /**
+     * Filtering options for [diagnosticsFromPattern].
+     *
+     * @property excludeComments Whether to skip matches inside comments (default: true)
+     * @property excludeStrings Whether to skip matches inside string literals (default: false)
+     */
+    data class PatternMatchOptions(val excludeComments: Boolean = true, val excludeStrings: Boolean = false)
+
+    /**
      * Create diagnostics from pattern matches with a custom message provider.
      *
      * @param content The source code content to search
      * @param pattern The regex pattern to match
      * @param messageProvider Function to generate diagnostic message from a match
      * @param severity The diagnostic severity level (default: rule's defaultSeverity)
-     * @param excludeComments Whether to skip matches inside comments (default: true)
-     * @param excludeStrings Whether to skip matches inside string literals (default: false)
+     * @param options Comment and string filtering options
      * @return List of diagnostics for all matches
      */
     protected fun diagnosticsFromPattern(
@@ -146,9 +153,8 @@ abstract class AbstractDiagnosticRule : DiagnosticRule {
         pattern: Regex,
         messageProvider: (LineMatch) -> String,
         severity: DiagnosticSeverity = defaultSeverity,
-        excludeComments: Boolean = true,
-        excludeStrings: Boolean = false,
-    ): List<Diagnostic> = findPatternMatches(content, pattern, excludeComments, excludeStrings)
+        options: PatternMatchOptions = PatternMatchOptions(),
+    ): List<Diagnostic> = findPatternMatches(content, pattern, options.excludeComments, options.excludeStrings)
         .map { lineMatch ->
             diagnostic(
                 lineMatch.lineIndex,

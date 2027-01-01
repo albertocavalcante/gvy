@@ -49,28 +49,27 @@ class GroovySemanticTokenProviderTest {
      * @param occurrence Which occurrence to find (1-based, default 1)
      */
     private fun findPosition(code: String, identifier: String, occurrence: Int = 1): Pair<Int, Int>? {
-        val lines = code.lines()
-        var found = 0
-        for ((lineIndex, line) in lines.withIndex()) {
-            var startIndex = 0
-            while (true) {
-                val col = line.indexOf(identifier, startIndex)
-                if (col < 0) break
-                // Check word boundaries using isJavaIdentifierPart() to handle underscores
+        if (occurrence < 1) return null
+        return code.lines()
+            .asSequence()
+            .flatMapIndexed { lineIndex, line ->
+                findIdentifierColumns(line, identifier).map { col -> Pair(lineIndex, col) }
+            }
+            .drop(occurrence - 1)
+            .firstOrNull()
+    }
+
+    private fun findIdentifierColumns(line: String, identifier: String): Sequence<Int> =
+        generateSequence(line.indexOf(identifier)) { prev ->
+            line.indexOf(identifier, prev + 1)
+        }
+            .takeWhile { it >= 0 }
+            .filter { col ->
                 val beforeOk = col == 0 || !Character.isJavaIdentifierPart(line[col - 1])
                 val afterOk = col + identifier.length >= line.length ||
                     !Character.isJavaIdentifierPart(line[col + identifier.length])
-                if (beforeOk && afterOk) {
-                    found++
-                    if (found == occurrence) {
-                        return Pair(lineIndex, col)
-                    }
-                }
-                startIndex = col + 1
+                beforeOk && afterOk
             }
-        }
-        return null
-    }
 
     /**
      * Finds a token by its expected position and length.

@@ -39,7 +39,8 @@ object WorkerRouterFactory {
         }
         if (maxVersion != null && maxVersion < minVersion) {
             logger.warn {
-                "Invalid worker descriptor range for ${config.id}: minVersion ${minVersion.raw} > maxVersion ${maxVersion.raw}"
+                "Invalid worker descriptor range for ${config.id}: " +
+                    "minVersion ${minVersion.raw} > maxVersion ${maxVersion.raw}"
             }
             return null
         }

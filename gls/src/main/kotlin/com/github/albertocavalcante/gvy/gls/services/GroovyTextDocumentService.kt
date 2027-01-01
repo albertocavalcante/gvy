@@ -614,7 +614,8 @@ class GroovyTextDocumentService(
 
                 logger.debug { "Found ${highlights.size} highlights" }
                 highlights
-            } catch (e: Exception) {
+            } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
+                // LSP documentHighlight boundary catch-all so unexpected errors return empty highlights
                 rethrowIfCancellationOrError(e) // a cancelled request ends cancelled, not with no highlights
                 when (e) {
                     is IllegalArgumentException -> logger.error(e) { "Invalid arguments finding highlights" }
@@ -730,7 +731,7 @@ class GroovyTextDocumentService(
                         e.message ?: "Invalid arguments for rename",
                         null,
                     ),
-                )
+                ).apply { initCause(e) }
             } catch (e: Exception) {
                 logger.error(e) { "Unexpected error during rename" }
                 throw ResponseErrorException(
@@ -739,7 +740,7 @@ class GroovyTextDocumentService(
                         e.message ?: "Unexpected error during rename",
                         null,
                     ),
-                )
+                ).apply { initCause(e) }
             }
         }
 

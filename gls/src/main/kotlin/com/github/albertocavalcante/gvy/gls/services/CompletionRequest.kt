@@ -6,6 +6,7 @@ package com.github.albertocavalcante.gvy.gls.services
 import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
 import com.github.albertocavalcante.gvy.gls.compilation.SnapshotSource
 import com.github.albertocavalcante.gvy.gls.providers.completion.CompletionProvider
+import com.github.albertocavalcante.gvy.gls.providers.completion.ContextualCompletionRequest
 import com.github.albertocavalcante.gvy.semantics.native.GroovySemantics
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -66,12 +67,14 @@ internal class CompletionRequest(
         if (!source.isCurrent() || documents.getSnapshot(source.uri) !== snapshot) return null
         val items = try {
             CompletionProvider.getContextualCompletions(
-                source.uri.toString(),
-                line,
-                character,
-                service,
-                semantics,
-                snapshot?.content.orEmpty(),
+                ContextualCompletionRequest(
+                    uri = source.uri.toString(),
+                    line = line,
+                    character = character,
+                    compilationService = service,
+                    semantics = semantics,
+                    content = snapshot?.content.orEmpty(),
+                ),
             )
         } catch (error: ResponseErrorException) {
             if (error.responseError.code != ResponseErrorCode.ContentModified.value) throw error

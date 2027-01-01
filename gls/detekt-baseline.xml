@@ -2,8 +2,6 @@
 <SmellBaseline>
   <ManuallySuppressedIssues/>
   <CurrentIssues>
-    <ID>ComplexCondition:TextImportParser.kt$TextImportParser$pending != null &amp;&amp; !state.pendingImportIsStatic &amp;&amp; pending.isNotBlank() &amp;&amp; !pending.endsWith(".")</ID>
-    <ID>CyclomaticComplexMethod:AbstractDiagnosticRule.kt$AbstractDiagnosticRule$protected fun findPatternMatches( content: String, pattern: Regex, excludeComments: Boolean = true, excludeStrings: Boolean = false, ): Sequence&lt;LineMatch></ID>
     <ID>GroovyCompilerImport:AstRequestHandler.kt$import org.codehaus.groovy.ast.ModuleNode</ID>
     <ID>GroovyCompilerImport:AstRequestHandler.kt$import org.codehaus.groovy.control.Phases</ID>
     <ID>GroovyCompilerImport:AutoImportCompletionProvider.kt$import org.codehaus.groovy.ast.ModuleNode</ID>
@@ -668,73 +666,19 @@
     <ID>LongMethod:LocalSymbolResolutionStrategyTest.kt$LocalSymbolResolutionStrategyTest$@Test fun `should NOT resolve cross-file constructor call - defer to other strategies`(): Unit</ID>
     <ID>LongMethod:SemanticDBResolutionStrategyTest.kt$SemanticDBResolutionStrategyTest$@Test fun `should resolve most specific occurrence when ranges overlap`(): Unit</ID>
     <ID>LongMethod:WorkspaceSymbolIndexTest.kt$WorkspaceSymbolIndexTest.ExtractParameterCountTests$@Test fun `findMethod with exact arity matches correct overload among many`()</ID>
-    <ID>LongParameterList:AbstractDiagnosticRule.kt$AbstractDiagnosticRule$( content: String, pattern: Regex, messageProvider: (LineMatch) -> String, severity: DiagnosticSeverity = defaultSeverity, excludeComments: Boolean = true, excludeStrings: Boolean = false, )</ID>
-    <ID>LongParameterList:CompletionProvider.kt$CompletionProvider$( uri: String, line: Int, character: Int, compilationService: GroovyCompilationService, semantics: GroovySemantics, content: String, )</ID>
-    <ID>LongParameterList:ImportCompletionStrategy.kt$ImportCompletionStrategy$( classSymbol: Symbol.Class, qualifier: String, memberPrefix: String?, range: Range, staticFieldNames: MutableSet&lt;String>, builder: CompletionsBuilder, )</ID>
-    <ID>LongParameterList:ImportCompletionStrategy.kt$ImportCompletionStrategy$( classSymbol: Symbol.Class, qualifier: String, memberPrefix: String?, range: Range, staticFieldNames: Set&lt;String>, builder: CompletionsBuilder, )</ID>
-    <ID>LongParameterList:ReferenceProvider.kt$ReferenceProvider$( uri: String, position: Position, includeDeclaration: Boolean, index: WorkspaceSymbolIndex, emittedLocations: MutableSet&lt;String>, symbolName: String?, )</ID>
-    <ID>LongParameterList:TestDiagnosticFactory.kt$TestDiagnosticFactory$( code: String, message: String, line: Int = 0, startChar: Int = 0, endChar: Int = 10, source: String? = "CodeNarc", severity: DiagnosticSeverity = DiagnosticSeverity.Warning, )</ID>
-    <ID>LoopWithTooManyJumpStatements:AbstractDiagnosticRule.kt$AbstractDiagnosticRule$while</ID>
     <ID>LoopWithTooManyJumpStatements:SourceNavigationService.kt$SourceNavigationService$for</ID>
-    <ID>MagicNumber:CompletionPriority.kt$CompletionPriority$99</ID>
-    <ID>MagicNumber:GdkMethodIndex.kt$GdkMethodIndex$5</ID>
-    <ID>MagicNumber:GroovySourceResolver.kt$GroovySourceResolver$4</ID>
     <ID>MagicNumber:LspCommand.kt$LspCommand$10</ID>
     <ID>MagicNumber:LspCommand.kt$LspCommand$5</ID>
-    <ID>MaxLineLength:ClasspathResolutionStrategy.kt$ClasspathResolutionStrategy$"(static=${importNode.isStatic}, field=${importNode.fieldName}, deps=${compilationService.workspaceManager.getDependencyClasspath().size})"</ID>
-    <ID>MaxLineLength:DependencyGraph.kt$DependencyGraph$"Bounded compilation sources for $uri: ${directDependencies.size} dependencies + ${directDependents.size} dependents = ${result.size} total"</ID>
     <ID>MaxLineLength:GroovyLanguageServer.kt$GroovyLanguageServer$"Gradle connection pool shutdown exceeded $GRADLE_POOL_SHUTDOWN_TIMEOUT_SECONDS seconds; continuing shutdown"</ID>
     <ID>MaxLineLength:GroovyLanguageServer.kt$GroovyLanguageServer$"Sent status notification: health=${notification.health}, quiescent=${notification.quiescent}, message=${notification.message}"</ID>
-    <ID>MaxLineLength:LocalSymbolResolutionStrategy.kt$LocalSymbolResolutionStrategy$"Attempting to resolve ${definition.javaClass.simpleName} locally (from ${context.targetNode.javaClass.simpleName})"</ID>
-    <ID>MaxLineLength:LocalSymbolResolutionStrategy.kt$LocalSymbolResolutionStrategy$"Attempting to resolve ClassNode locally: ${definition.name} (from ${context.targetNode.javaClass.simpleName})"</ID>
-    <ID>MaxLineLength:LocalSymbolResolutionStrategy.kt$LocalSymbolResolutionStrategy$"ClassNode ${classNode.name} redirects to ${redirected.name} in $redirectedUri (current: $currentUri), not local"</ID>
-    <ID>MaxLineLength:LocalSymbolResolutionStrategy.kt$LocalSymbolResolutionStrategy$"ClassNode ${definition.name} is not in current document ${context.documentUri}, deferring to other strategies"</ID>
-    <ID>MaxLineLength:LocalSymbolResolutionStrategy.kt$LocalSymbolResolutionStrategy$"Field/Property declaring class '${declaringClass.name}' is local to current document: $isDeclaringClassLocal"</ID>
-    <ID>MaxLineLength:LocalSymbolResolutionStrategy.kt$LocalSymbolResolutionStrategy$"Field/Property is defined in $definitionUri (current: ${context.documentUri}), deferring to other strategies"</ID>
-    <ID>MaxLineLength:LocalSymbolResolutionStrategy.kt$LocalSymbolResolutionStrategy$"Field/Property's declaring class is not local (current: ${context.documentUri}), deferring to other strategies"</ID>
-    <ID>MaxLineLength:LocalSymbolResolutionStrategy.kt$LocalSymbolResolutionStrategy$"Resolved local definition: ${filteredDefinition.javaClass.simpleName} at ${filteredDefinition.lineNumber}:${filteredDefinition.columnNumber}"</ID>
-    <ID>MaxLineLength:WorkerRouterFactory.kt$WorkerRouterFactory$"Invalid worker descriptor range for ${config.id}: minVersion ${minVersion.raw} > maxVersion ${maxVersion.raw}"</ID>
-    <ID>MaximumLineLength:ClasspathResolutionStrategy.kt$ClasspathResolutionStrategy$ </ID>
-    <ID>MaximumLineLength:DependencyGraph.kt$DependencyGraph$ </ID>
     <ID>MaximumLineLength:GroovyLanguageServer.kt$GroovyLanguageServer$ </ID>
-    <ID>MaximumLineLength:LocalSymbolResolutionStrategy.kt$LocalSymbolResolutionStrategy$ </ID>
-    <ID>MaximumLineLength:WorkerRouterFactory.kt$WorkerRouterFactory$ </ID>
-    <ID>NestedBlockDepth:GroovySemanticTokenProviderTest.kt$GroovySemanticTokenProviderTest$private fun findPosition(code: String, identifier: String, occurrence: Int = 1): Pair&lt;Int, Int>?</ID>
-    <ID>NestedBlockDepth:GroovySourceResolver.kt$GroovySourceResolver$private fun indexGdkSources(sourcesJar: Path): Boolean</ID>
-    <ID>NestedBlockDepth:JdkSourceResolver.kt$JdkSourceResolver$private fun extractSourceFromZip(srcZip: Path, moduleName: String, classPath: String, className: String): Path?</ID>
-    <ID>NestedBlockDepth:SourceJarExtractor.kt$SourceJarExtractor$@Suppress("ReturnCount") // Multiple validation checks require early returns fun extractAndIndex(sourceJarPath: Path): Map&lt;String, Path></ID>
-    <ID>ReturnCount:ClasspathResolutionStrategy.kt$ClasspathResolutionStrategy$@Suppress("TooGenericExceptionCaught") override suspend fun resolve(context: ResolutionContext): ResolutionResult</ID>
-    <ID>ReturnCount:DefinitionProvider.kt$DefinitionProvider$private fun computeMethodCallSelectionRange(node: MethodCallExpression): Range?</ID>
-    <ID>ReturnCount:DefinitionProvider.kt$DefinitionProvider$private fun computePropertySelectionRange(node: PropertyExpression): Range?</ID>
-    <ID>ReturnCount:GroovySourceResolver.kt$GroovySourceResolver$private fun extractSourceFromJar(jar: JarFile, className: String): Path?</ID>
-    <ID>ReturnCount:MemberAccessCompletionStrategy.kt$MemberAccessCompletionStrategy$private fun CompletionsBuilder.addMapLiteralKeyCompletions( qualifierName: String, ctx: CompletionStrategyContext, ): Boolean</ID>
     <ID>ReturnCount:SourceNavigationService.kt$SourceNavigationService$private fun extractFromMavenPath(jarPath: Path, fileName: String): MavenCoordinates?</ID>
-    <ID>ReturnCount:TextImportParser.kt$TextImportParser$private fun processLine(line: String, state: ParserState, result: ParseResult): Boolean</ID>
-    <ID>ReturnCount:TextImportParser.kt$TextImportParser$private fun stripBlockComment(trimmed: String, state: ParserState): String?</ID>
     <ID>SwallowedException:GroovyLanguageServer.kt$GroovyLanguageServer$e: TimeoutException</ID>
-    <ID>SwallowedException:GroovySourceResolverTest.kt$GroovySourceResolverTest.Companion$e: ClassNotFoundException</ID>
-    <ID>SwallowedException:GroovyTextDocumentService.kt$GroovyTextDocumentService$e: Exception</ID>
-    <ID>SwallowedException:GroovyTextDocumentService.kt$GroovyTextDocumentService$e: IllegalArgumentException</ID>
     <ID>SwallowedException:GroovyWorkspaceService.kt$GroovyWorkspaceService$e: Exception</ID>
     <ID>SwallowedException:SourceNavigationService.kt$SourceNavigationService$e: Exception</ID>
-    <ID>TooGenericExceptionCaught:CompilationOrchestrator.kt$CompilationOrchestrator$e: Exception</ID>
-    <ID>TooGenericExceptionCaught:DependencyRequestHandler.kt$DependencyRequestHandler$e: Exception</ID>
-    <ID>TooGenericExceptionCaught:DocumentationService.kt$DocumentationService$e: Exception</ID>
-    <ID>TooGenericExceptionCaught:GroovyCompilationService.kt$GroovyCompilationService$e: Exception</ID>
     <ID>TooGenericExceptionCaught:GroovyLanguageServer.kt$GroovyLanguageServer$e: Exception</ID>
-    <ID>TooGenericExceptionCaught:GroovySemanticTokenProvider.kt$GroovySemanticTokenProvider$e: IndexOutOfBoundsException</ID>
-    <ID>TooGenericExceptionCaught:GroovySemanticTokenProvider.kt$GroovySemanticTokenProvider$e: NullPointerException</ID>
-    <ID>TooGenericExceptionCaught:GroovySourceResolver.kt$GroovySourceResolver$e: Exception</ID>
-    <ID>TooGenericExceptionCaught:GroovyTextDocumentService.kt$GroovyTextDocumentService$e: Exception</ID>
     <ID>TooGenericExceptionCaught:GroovyWorkspaceService.kt$GroovyWorkspaceService$e: Exception</ID>
-    <ID>TooGenericExceptionCaught:HoverProvider.kt$HoverProvider$e: Exception</ID>
-    <ID>TooGenericExceptionCaught:JavaSourceInspector.kt$JavaSourceInspector$e: Exception</ID>
-    <ID>TooGenericExceptionCaught:JdkSourceResolver.kt$JdkSourceResolver$e: Exception</ID>
-    <ID>TooGenericExceptionCaught:JenkinsSemanticTokenProvider.kt$JenkinsSemanticTokenProvider$e: Exception</ID>
-    <ID>TooGenericExceptionCaught:SourceJarExtractor.kt$SourceJarExtractor$e: Exception</ID>
     <ID>TooGenericExceptionCaught:SourceNavigationService.kt$SourceNavigationService$e: Exception</ID>
-    <ID>TooGenericExceptionCaught:WorkspaceCompiler.kt$WorkspaceCompiler$e: Exception</ID>
-    <ID>TooGenericExceptionThrown:CompletionStrategyTest.kt$CompletionStrategyTest$throw RuntimeException("Test exception")</ID>
     <ID>TooManyFunctions:CompletionProvider.kt$CompletionProvider</ID>
     <ID>TooManyFunctions:DocFormatter.kt$DocFormatter</ID>
     <ID>TooManyFunctions:GroovyCompilationService.kt$GroovyCompilationService</ID>

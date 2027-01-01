@@ -70,7 +70,7 @@ class GdkMethodIndex {
      */
     fun getStatistics(): Map<String, Any> = mapOf(
         "indexedMethods" to index.size,
-        "sampleKeys" to index.keys.take(5).toList(),
+        "sampleKeys" to index.keys.take(SAMPLE_KEYS_LIMIT).toList(),
     )
 
     /**
@@ -79,5 +79,9 @@ class GdkMethodIndex {
     fun clear() {
         index.clear()
         logger.info { "Cleared GDK method index" }
+    }
+
+    private companion object {
+        private const val SAMPLE_KEYS_LIMIT = 5
     }
 }

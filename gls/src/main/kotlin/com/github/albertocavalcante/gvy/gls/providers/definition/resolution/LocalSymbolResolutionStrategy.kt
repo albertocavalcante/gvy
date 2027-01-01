@@ -123,7 +123,8 @@ class LocalSymbolResolutionStrategy(private val astVisitor: GroovyAstModel, priv
         }
 
         logger.debug {
-            "Resolved local definition: ${filteredDefinition.javaClass.simpleName} at ${filteredDefinition.lineNumber}:${filteredDefinition.columnNumber}"
+            "Resolved local definition: ${filteredDefinition.javaClass.simpleName} " +
+                "at ${filteredDefinition.lineNumber}:${filteredDefinition.columnNumber}"
         }
 
         return SymbolResolutionStrategy.found(
@@ -148,7 +149,8 @@ class LocalSymbolResolutionStrategy(private val astVisitor: GroovyAstModel, priv
             // For cross-file resolution, if the class is NOT in the current document, return null
             // so the pipeline continues to SemanticDB or GlobalClass strategies.
             logger.debug {
-                "Attempting to resolve ClassNode locally: ${definition.name} (from ${context.targetNode.javaClass.simpleName})"
+                "Attempting to resolve ClassNode locally: ${definition.name} " +
+                    "(from ${context.targetNode.javaClass.simpleName})"
             }
             logger.debug {
                 "ClassNode URI: ${astVisitor.getUri(definition)}, Current document: ${context.documentUri}"
@@ -156,7 +158,8 @@ class LocalSymbolResolutionStrategy(private val astVisitor: GroovyAstModel, priv
             logger.debug { "ClassNode position: ${definition.lineNumber}:${definition.columnNumber}" }
             if (!isLocallyDefinedClass(definition, context.documentUri)) {
                 logger.debug {
-                    "ClassNode ${definition.name} is not in current document ${context.documentUri}, deferring to other strategies"
+                    "ClassNode ${definition.name} is not in current document ${context.documentUri}, " +
+                        "deferring to other strategies"
                 }
                 null
             } else {
@@ -185,7 +188,8 @@ class LocalSymbolResolutionStrategy(private val astVisitor: GroovyAstModel, priv
         // Check if this field/property is defined in the current document or externally.
         val definitionUri = astVisitor.getUri(definition)
         logger.debug {
-            "Attempting to resolve ${definition.javaClass.simpleName} locally (from ${context.targetNode.javaClass.simpleName})"
+            "Attempting to resolve ${definition.javaClass.simpleName} locally " +
+                "(from ${context.targetNode.javaClass.simpleName})"
         }
         logger.debug {
             "Field/Property URI: $definitionUri, Current document: ${context.documentUri}"
@@ -207,12 +211,14 @@ class LocalSymbolResolutionStrategy(private val astVisitor: GroovyAstModel, priv
             // but we can determine locality by checking its declaring class
             val isDeclaringClassLocal = isLocallyDefinedClass(declaringClass, context.documentUri)
             logger.debug {
-                "Field/Property declaring class '${declaringClass.name}' is local to current document: $isDeclaringClassLocal"
+                "Field/Property declaring class '${declaringClass.name}' " +
+                    "is local to current document: $isDeclaringClassLocal"
             }
             if (!isDeclaringClassLocal) {
                 // Field/property's declaring class is in a different file - not local
                 logger.debug {
-                    "Field/Property's declaring class is not local (current: ${context.documentUri}), deferring to other strategies"
+                    "Field/Property's declaring class is not local (current: ${context.documentUri}), " +
+                        "deferring to other strategies"
                 }
                 return null
             } else {
@@ -222,7 +228,8 @@ class LocalSymbolResolutionStrategy(private val astVisitor: GroovyAstModel, priv
         } else if (definitionUri != null && definitionUri != context.documentUri) {
             // Field/property is defined in a different file - not local
             logger.debug {
-                "Field/Property is defined in $definitionUri (current: ${context.documentUri}), deferring to other strategies"
+                "Field/Property is defined in $definitionUri (current: ${context.documentUri}), " +
+                    "deferring to other strategies"
             }
             return null
         } else {
@@ -373,7 +380,8 @@ class LocalSymbolResolutionStrategy(private val astVisitor: GroovyAstModel, priv
             val redirectedUri = astVisitor.getUri(redirected)
             if (redirectedUri != null && redirectedUri != currentUri) {
                 logger.debug {
-                    "ClassNode ${classNode.name} redirects to ${redirected.name} in $redirectedUri (current: $currentUri), not local"
+                    "ClassNode ${classNode.name} redirects to ${redirected.name} " +
+                        "in $redirectedUri (current: $currentUri), not local"
                 }
                 return false
             }

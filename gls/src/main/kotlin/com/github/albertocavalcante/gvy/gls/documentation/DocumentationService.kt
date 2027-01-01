@@ -45,7 +45,8 @@ class DocumentationService(providers: List<PluggableDocProvider> = emptyList()) 
                 }
             } catch (e: CancellationException) {
                 throw e
-            } catch (e: Exception) {
+            } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
+                // Isolate failing pluggable documentation providers so remaining providers still run
                 logger.warn(e) { "Provider ${provider.name} failed for node ${node::class.simpleName}" }
             }
         }
@@ -69,7 +70,8 @@ class DocumentationService(providers: List<PluggableDocProvider> = emptyList()) 
                 }
             } catch (e: CancellationException) {
                 throw e
-            } catch (e: Exception) {
+            } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
+                // Isolate failing pluggable documentation providers so remaining providers still run
                 logger.warn(e) { "Provider ${provider.name} failed for quick info" }
             }
         }

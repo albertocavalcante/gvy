@@ -56,6 +56,9 @@ object CompletionPriority {
     /** Groovy keywords (def, abstract, etc.) */
     const val KEYWORD = 12
 
+    /** Maximum supported priority value for two-digit lexicographic sorting. */
+    const val MAX_PRIORITY = 99
+
     /**
      * Format a sortText string for LSP completion item.
      *
@@ -65,8 +68,8 @@ object CompletionPriority {
      * @throws IllegalArgumentException if priority is outside 0-99 range
      */
     fun sortText(priority: Int, label: String): String {
-        require(priority in 0..99) {
-            "Priority must be 0-99 for correct lexicographic sorting, was: $priority"
+        require(priority in 0..MAX_PRIORITY) {
+            "Priority must be 0-$MAX_PRIORITY for correct lexicographic sorting, was: $priority"
         }
         return "${priority.toString().padStart(2, '0')}-$label"
     }
