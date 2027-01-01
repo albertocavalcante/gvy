@@ -489,4 +489,38 @@ class SignatureFormatterTest {
         // Should not contain newlines in parameters
         assertTrue(!result.contains("\n    String"))
     }
+
+    @Test
+    fun `formatClass formats annotation definitions without abstract or implements Annotation`() {
+        val unit = CompilationUnit()
+        unit.addSource("Marker.groovy", "package demo\n@interface Marker {}")
+        unit.compile(Phases.SEMANTIC_ANALYSIS)
+        val marker = unit.ast.modules.single().classes.single { it.name == "demo.Marker" }
+
+        assertEquals("public @interface Marker", SignatureFormatter.formatClass(marker))
+    }
+
+    @Test
+    fun `formatClass formats enums without extends Enum`() {
+        val unit = CompilationUnit()
+        unit.addSource("Color.groovy", "package demo\nenum Color { RED, GREEN }")
+        unit.compile(Phases.SEMANTIC_ANALYSIS)
+        val color = unit.ast.modules.single().classes.single { it.name == "demo.Color" }
+
+        val formatted = SignatureFormatter.formatClass(color)
+        assertEquals("public enum Color", formatted)
+        assertFalse(formatted.contains("extends Enum"), formatted)
+    }
+
+    @Test
+    fun `formatField preserves quoted string initial value`() {
+        val unit = CompilationUnit()
+        unit.addSource("Release.groovy", "class Release { static final String KIND = 'final release' }")
+        unit.compile(Phases.SEMANTIC_ANALYSIS)
+        val release = unit.ast.modules.single().classes.single { it.name == "Release" }
+        val kindField = release.getField("KIND")
+
+        val formatted = SignatureFormatter.formatField(kindField)
+        assertTrue(formatted.contains("KIND = 'final release'"), formatted)
+    }
 }

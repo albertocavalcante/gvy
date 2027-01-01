@@ -215,15 +215,22 @@ private fun renderUnknownTag(tag: GroovydocInlineTag): String =
     if (tag.content.isEmpty()) "{@${tag.tagName}}" else "{@${tag.tagName} ${tag.content}}"
 
 /**
- * Format a reference (class, method, field) for display.
+ * Format a reference (class, method, field) for display, preserving any explicit label.
  *
  * Examples:
  * - "java.util.List" → "List"
  * - "String#length()" → "String.length()"
  * - "#method()" → "method()"
  * - "com.example.MyClass#CONSTANT" → "MyClass.CONSTANT"
+ * - "Release the owner of v1.2 files." → "the owner of v1.2 files."
+ * - "Foo#bar(String, int) custom label" → "custom label"
  */
-private fun formatReference(reference: String): String {
+private fun formatReference(content: String): String {
+    val (reference, label) = splitReferenceAndLabel(content)
+    if (label != null) {
+        return label
+    }
+
     // Handle #method or #field (local reference)
     if (reference.startsWith("#")) {
         return reference.removePrefix("#")
@@ -244,4 +251,21 @@ private fun formatReference(reference: String): String {
         // Just the class name
         simpleClassName
     }
+}
+
+private fun splitReferenceAndLabel(content: String): Pair<String, String?> {
+    val trimmed = content.trim()
+    var parenDepth = 0
+    for (index in trimmed.indices) {
+        when (trimmed[index]) {
+            '(' -> parenDepth++
+            ')' -> if (parenDepth > 0) parenDepth--
+            else -> if (parenDepth == 0 && trimmed[index].isWhitespace()) {
+                val reference = trimmed.substring(0, index)
+                val label = trimmed.substring(index).trim().takeIf { it.isNotEmpty() }
+                return reference to label
+            }
+        }
+    }
+    return trimmed to null
 }

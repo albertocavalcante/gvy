@@ -502,4 +502,99 @@ class UnusedImportDetectorTest {
             "HashMap should be detected as unused",
         )
     }
+
+    @Test
+    fun `detects statically imported field usages across all contexts`() {
+        val snippets = listOf(
+            // method body
+            """
+            import static java.nio.charset.StandardCharsets.UTF_8
+            class Example {
+                String encoding() { UTF_8.name() }
+            }
+            """.trimIndent(),
+            // field default value
+            """
+            import static java.nio.charset.StandardCharsets.UTF_8
+            class Example {
+                def charset = UTF_8
+            }
+            """.trimIndent(),
+            // closure
+            """
+            import static java.nio.charset.StandardCharsets.UTF_8
+            class Example {
+                def fn = { UTF_8 }
+            }
+            """.trimIndent(),
+            // GString interpolation
+            """
+            import static java.nio.charset.StandardCharsets.UTF_8
+            class Example {
+                String describe() { "charset=${'$'}{UTF_8}" }
+            }
+            """.trimIndent(),
+            // script statement
+            """
+            import static java.nio.charset.StandardCharsets.UTF_8
+            def cs = UTF_8
+            """.trimIndent(),
+        )
+
+        snippets.forEach { code ->
+            val ast = compile(code)
+            val unused = UnusedImportDetector.detectUnusedImports(ast)
+            assertTrue(unused.isEmpty(), "Expected no unused imports for:\n$code\nFound: $unused")
+        }
+    }
+
+    @Test
+    fun `detects aliased statically imported field usage`() {
+        val ast = compile(
+            """
+            import static java.lang.Math.PI as MP
+            class Example {
+                double circleArea(double r) { MP * r * r }
+            }
+            """.trimIndent(),
+        )
+
+        val unused = UnusedImportDetector.detectUnusedImports(ast)
+        assertTrue(unused.isEmpty(), "Expected aliased static field import to be used, found: $unused")
+    }
+
+    @Test
+    fun `does not credit unused static field import when another class has a field with the same name`() {
+        val ast = compile(
+            """
+            import static java.lang.Math.PI
+            class Other {
+                static final double PI = 3.0d
+            }
+            class Example {
+                double value() { Other.PI }
+            }
+            """.trimIndent(),
+        )
+
+        val unused = UnusedImportDetector.detectUnusedImports(ast)
+        assertEquals(1, unused.size)
+        assertEquals("java.lang.Math", unused.single().className)
+        assertEquals("PI", unused.single().fieldName)
+    }
+
+    @Test
+    fun `reports unused static field import alongside used static field import from same class`() {
+        val ast = compile(
+            """
+            import static java.nio.charset.StandardCharsets.UTF_8
+            import static java.nio.charset.StandardCharsets.ISO_8859_1
+            def cs = UTF_8
+            """.trimIndent(),
+        )
+
+        val unused = UnusedImportDetector.detectUnusedImports(ast)
+        assertEquals(1, unused.size)
+        assertEquals("ISO_8859_1", unused.single().fieldName)
+    }
 }

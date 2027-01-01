@@ -8,6 +8,8 @@ import org.codehaus.groovy.ast.ClassNode
 import org.codehaus.groovy.ast.MethodNode
 import org.codehaus.groovy.ast.Parameter
 import org.codehaus.groovy.ast.stmt.BlockStatement
+import org.codehaus.groovy.control.CompilationUnit
+import org.codehaus.groovy.control.Phases
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -231,5 +233,70 @@ class DocExtractorTest {
         val doc = DocExtractor.extractDocumentation(source, node)
 
         assertTrue(doc.isEmpty())
+    }
+
+    @Test
+    fun `does not treat glob string on previous line as doc comment`() {
+        val source = """
+            class BuildConfig {
+                def sources = 'src/**/*.groovy'
+                def output = 'build/out'
+            }
+        """.trimIndent()
+
+        val unit = CompilationUnit()
+        unit.addSource("BuildConfig.groovy", source)
+        unit.compile(Phases.CONVERSION)
+        val clazz = unit.ast.modules.single().classes.single { it.name == "BuildConfig" }
+        val outputField = clazz.getField("output")
+
+        val doc = DocExtractor.extractDocumentation(source, outputField)
+
+        assertTrue(doc.isEmpty(), "Expected no doc for output, got: $doc")
+    }
+
+    @Test
+    fun `keeps same-line doc comment for its declaration without leaking to next line`() {
+        val source = """
+            class Release {
+                /** Name of the release. */ String title
+                String owner
+            }
+        """.trimIndent()
+
+        val unit = CompilationUnit()
+        unit.addSource("Release.groovy", source)
+        unit.compile(Phases.CONVERSION)
+        val clazz = unit.ast.modules.single().classes.single { it.name == "Release" }
+        val titleField = clazz.getField("title")
+        val ownerField = clazz.getField("owner")
+
+        val titleDoc = DocExtractor.extractDocumentation(source, titleField)
+        val ownerDoc = DocExtractor.extractDocumentation(source, ownerField)
+
+        assertEquals("Name of the release", titleDoc.summary)
+        assertTrue(ownerDoc.isEmpty(), "Expected no doc for owner, got: $ownerDoc")
+    }
+
+    @Test
+    fun `does not treat trailing block comment on previous code line as doc comment`() {
+        val source = """
+            class Example {
+                /** Earlier doc. */
+                String first
+                String second /* inline note */
+                String third
+            }
+        """.trimIndent()
+
+        val unit = CompilationUnit()
+        unit.addSource("Example.groovy", source)
+        unit.compile(Phases.CONVERSION)
+        val clazz = unit.ast.modules.single().classes.single { it.name == "Example" }
+        val thirdField = clazz.getField("third")
+
+        val thirdDoc = DocExtractor.extractDocumentation(source, thirdField)
+
+        assertTrue(thirdDoc.isEmpty(), "Expected no doc for third, got: $thirdDoc")
     }
 }

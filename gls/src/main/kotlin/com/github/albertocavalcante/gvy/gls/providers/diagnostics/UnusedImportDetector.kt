@@ -80,30 +80,64 @@ object UnusedImportDetector {
         return unusedImports
     }
 
+    private data class StaticMemberRef(val ownerName: String, val memberName: String)
+
+    private data class UsedStaticMembers(
+        val unqualifiedNames: Set<String> = emptySet(),
+        val qualifiedRefs: Set<StaticMemberRef> = emptySet(),
+    ) {
+        fun matches(importNode: ImportNode): Boolean {
+            val fieldName = importNode.fieldName ?: return false
+            val className = importNode.className
+            val alias = importNode.alias
+            return fieldName in unqualifiedNames ||
+                (alias != null && alias in unqualifiedNames) ||
+                (className != null && StaticMemberRef(className, fieldName) in qualifiedRefs) ||
+                (className != null && alias != null && StaticMemberRef(className, alias) in qualifiedRefs)
+        }
+    }
+
     private fun isUnusedStaticImport(
         importNode: ImportNode,
-        usedStaticMembers: Set<String>,
+        usedStaticMembers: UsedStaticMembers,
         annotations: SourceAnnotationIndex,
     ): Boolean {
-        val fieldName = importNode.fieldName ?: return false
+        if (importNode.fieldName == null) return false
         if (annotations.isSourceAnnotated(importNode)) return false
-        val alias = importNode.alias
-        val isUsed = fieldName in usedStaticMembers || (alias != null && alias in usedStaticMembers)
+        val isUsed = usedStaticMembers.matches(importNode)
         return !isUsed && annotations.canRuleOutAnnotationUse(importNode)
     }
 
     /**
-     * Collect static member names used in the code.
-     * These are variable references that match static import field names.
+     * Collect static member usages in the code, including statically imported field accesses
+     * rewritten to `ClassExpression.field` property expressions by Groovy's static import visitor.
      */
-    private fun collectUsedStaticMembers(moduleNode: ModuleNode): Set<String> {
+    private fun collectUsedStaticMembers(moduleNode: ModuleNode): UsedStaticMembers {
         val staticImportNames = moduleNode.staticImports.values
             .flatMap { listOfNotNull(it.fieldName, it.alias) }
             .toSet()
-        if (staticImportNames.isEmpty()) return emptySet()
+        if (staticImportNames.isEmpty()) return UsedStaticMembers()
 
-        val usedMembers = mutableSetOf<String>()
-        val visitor = StaticMemberUsageVisitor(staticImportNames, usedMembers)
+        val importedQualifiedRefs = moduleNode.staticImports.values
+            .flatMap { importNode ->
+                val className = importNode.className ?: return@flatMap emptyList()
+                listOfNotNull(importNode.fieldName, importNode.alias)
+                    .map { memberName -> StaticMemberRef(className, memberName) }
+            }
+            .toSet()
+
+        val usedUnqualifiedNames = mutableSetOf<String>()
+        val usedQualifiedRefs = TypeUsageCollector.collectStaticFieldAccesses(moduleNode)
+            .mapNotNull { (ownerName, propertyName) ->
+                StaticMemberRef(ownerName, propertyName).takeIf { it in importedQualifiedRefs }
+            }
+            .toMutableSet()
+        val visitor = StaticMemberUsageVisitor(
+            staticImportNames = staticImportNames,
+            importedQualifiedRefs = importedQualifiedRefs,
+            usedUnqualifiedNames = usedUnqualifiedNames,
+            usedQualifiedRefs = usedQualifiedRefs,
+        )
 
         // Visit class contents - methods, constructors, initializers, and fields
         moduleNode.classes.forEach { classNode ->
@@ -130,12 +164,17 @@ object UnusedImportDetector {
             method.code?.visit(visitor)
         }
 
-        return usedMembers
+        return UsedStaticMembers(
+            unqualifiedNames = usedUnqualifiedNames,
+            qualifiedRefs = usedQualifiedRefs,
+        )
     }
 
     private class StaticMemberUsageVisitor(
         private val staticImportNames: Set<String>,
-        private val usedMembers: MutableSet<String>,
+        private val importedQualifiedRefs: Set<StaticMemberRef>,
+        private val usedUnqualifiedNames: MutableSet<String>,
+        private val usedQualifiedRefs: MutableSet<StaticMemberRef>,
     ) : CodeVisitorSupport() {
 
         override fun visitVariableExpression(expression: VariableExpression) {
@@ -145,7 +184,7 @@ object UnusedImportDetector {
             }
             if (name in staticImportNames) {
                 logger.debug { "Found static import usage: $name" }
-                usedMembers.add(name)
+                usedUnqualifiedNames += name
             }
             super.visitVariableExpression(expression)
         }
@@ -155,7 +194,7 @@ object UnusedImportDetector {
             // the call might be "sin(x)" without receiver
             val methodName = call.methodAsString
             if (methodName != null && methodName in staticImportNames) {
-                usedMembers.add(methodName)
+                usedUnqualifiedNames += methodName
             }
             super.visitMethodCallExpression(call)
         }
@@ -163,12 +202,13 @@ object UnusedImportDetector {
         override fun visitStaticMethodCallExpression(call: StaticMethodCallExpression) {
             // Static method calls via import like "emptyList()" become StaticMethodCallExpression
             val methodName = call.method
+            val ref = StaticMemberRef(call.ownerType.name, methodName)
             UnusedImportDetector.logger.debug {
-                "Visiting static method call: $methodName (checking against $staticImportNames)"
+                "Visiting static method call: ${ref.ownerName}.${ref.memberName}"
             }
-            if (methodName in staticImportNames) {
-                logger.debug { "Found static import method usage: $methodName" }
-                usedMembers.add(methodName)
+            if (ref in importedQualifiedRefs) {
+                logger.debug { "Found static import method usage: ${ref.ownerName}.${ref.memberName}" }
+                usedQualifiedRefs += ref
             }
             super.visitStaticMethodCallExpression(call)
         }

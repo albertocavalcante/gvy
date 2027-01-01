@@ -100,6 +100,47 @@ object TypeUsageCollector {
         return usedTypes
     }
 
+    /**
+     * Collects qualified static property accesses (`ClassName.FIELD`) as `(ownerClassName, propertyName)` pairs.
+     * Groovy's static import visitor rewrites statically imported field reads into `PropertyExpression`
+     * nodes with a `ClassExpression` receiver.
+     */
+    internal fun collectStaticFieldAccesses(moduleNode: ModuleNode): Set<Pair<String, String>> {
+        val accesses = mutableSetOf<Pair<String, String>>()
+        val visitor = object : CodeVisitorSupport() {
+            override fun visitPropertyExpression(expression: PropertyExpression) {
+                val ownerExpression = expression.objectExpression
+                val propertyName = expression.propertyAsString
+                if (ownerExpression is ClassExpression && propertyName != null) {
+                    accesses += ownerExpression.type.name to propertyName
+                }
+                super.visitPropertyExpression(expression)
+            }
+        }
+
+        moduleNode.classes.forEach { classNode ->
+            classNode.methods.forEach { method ->
+                method.parameters?.forEach { it.initialExpression?.visit(visitor) }
+                method.code?.visit(visitor)
+            }
+            classNode.declaredConstructors.forEach { ctor ->
+                ctor.parameters?.forEach { it.initialExpression?.visit(visitor) }
+                ctor.code?.visit(visitor)
+            }
+            classNode.objectInitializerStatements.forEach { it.visit(visitor) }
+            classNode.fields.forEach { field ->
+                field.initialExpression?.visit(visitor)
+            }
+        }
+        moduleNode.statementBlock?.visit(visitor)
+        moduleNode.methods.forEach { method ->
+            method.parameters?.forEach { it.initialExpression?.visit(visitor) }
+            method.code?.visit(visitor)
+        }
+
+        return accesses
+    }
+
     private class TypeUsageVisitor(
         private val usedTypes: MutableSet<String>,
         private val importAliases: Map<String, String>,

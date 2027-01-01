@@ -36,27 +36,41 @@ internal object DeclarationNodeRenderer {
     }
 
     fun MarkdownBuilder.renderClassNode(node: ClassNode) {
+        val visibleMethods = visibleMethods(node)
+        val visibleFields = visibleFields(node)
         section("Class") {
             code("groovy") { SignatureFormatter.formatClass(node) }
 
-            if (node.methods.isNotEmpty()) {
+            if (visibleMethods.isNotEmpty()) {
                 section("Methods") {
-                    list(node.methods.take(MAX_DISPLAYED_ITEMS).map { "${it.name}(${parametersString(it)})" })
-                    if (node.methods.size > MAX_DISPLAYED_ITEMS) {
-                        text("... and ${node.methods.size - MAX_DISPLAYED_ITEMS} more")
+                    list(visibleMethods.take(MAX_DISPLAYED_ITEMS).map { "${it.name}(${parametersString(it)})" })
+                    if (visibleMethods.size > MAX_DISPLAYED_ITEMS) {
+                        text("... and ${visibleMethods.size - MAX_DISPLAYED_ITEMS} more")
                     }
                 }
             }
 
-            if (node.fields.isNotEmpty()) {
+            if (visibleFields.isNotEmpty()) {
                 section("Fields") {
-                    list(node.fields.take(MAX_DISPLAYED_ITEMS).map { "${it.type.displayName()} ${it.name}" })
-                    if (node.fields.size > MAX_DISPLAYED_ITEMS) {
-                        text("... and ${node.fields.size - MAX_DISPLAYED_ITEMS} more")
+                    list(visibleFields.take(MAX_DISPLAYED_ITEMS).map { "${it.type.displayName()} ${it.name}" })
+                    if (visibleFields.size > MAX_DISPLAYED_ITEMS) {
+                        text("... and ${visibleFields.size - MAX_DISPLAYED_ITEMS} more")
                     }
                 }
             }
         }
+    }
+
+    private fun visibleMethods(node: ClassNode): List<MethodNode> = if (node.lineNumber > 0) {
+        node.methods.filter { it.lineNumber > 0 }
+    } else {
+        node.methods.filterNot { it.isSynthetic }
+    }
+
+    private fun visibleFields(node: ClassNode): List<FieldNode> = if (node.lineNumber > 0) {
+        node.fields.filter { it.lineNumber > 0 }
+    } else {
+        node.fields.filterNot { it.isSynthetic }
     }
 
     fun MarkdownBuilder.renderFieldNode(node: FieldNode) {
