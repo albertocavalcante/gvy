@@ -82,6 +82,7 @@ class FakeCancellationTokenSource implements DocsCancellationTokenSource {
 interface FakeEditorOptions {
   uri?: string;
   languageId?: string;
+  version?: number;
   line?: number;
   character?: number;
   selection?: {
@@ -110,6 +111,7 @@ function createFakeEditor(options: FakeEditorOptions = {}): vscode.TextEditor {
     document: {
       uri: { toString: () => uriStr },
       languageId: options.languageId ?? "groovy",
+      version: options.version ?? 1,
       getText: () => sel?.text ?? "",
     },
     selection: {
@@ -186,10 +188,12 @@ interface PanelTestHarness {
   disposeView: () => void;
   setActiveEditor: (editor: vscode.TextEditor | undefined) => void;
   fireSelectionChange: (editor: vscode.TextEditor) => void;
+  fireInactiveSelectionChange: (editor: vscode.TextEditor) => void;
   fireActiveEditorChange: (editor: vscode.TextEditor | undefined) => void;
   sendRequest: sinon.SinonStub;
   executeCommand: sinon.SinonStub;
   openExternal: sinon.SinonStub;
+  showInformationMessage: sinon.SinonStub;
   requestInitialStart: sinon.SinonStub;
   tokenSources: FakeCancellationTokenSource[];
 }
@@ -219,6 +223,7 @@ function createPanelHarness(
   const sendRequest = sinon.stub();
   const executeCommand = sinon.stub().resolves();
   const openExternal = sinon.stub().resolves(true);
+  const showInformationMessage = sinon.stub().resolves(undefined);
   const requestInitialStart = sinon.stub().resolves(true);
 
   const client: DocsPanelClient | undefined =
@@ -249,6 +254,7 @@ function createPanelHarness(
       },
       onDidChangeActiveTextEditor: activeEditorEmitter.event,
       onDidChangeTextEditorSelection: selectionEmitter.event,
+      showInformationMessage,
     },
     workspace: {
       workspaceFolders: workspaceRoots.map(
@@ -304,6 +310,13 @@ function createPanelHarness(
         kind: undefined,
       });
     },
+    fireInactiveSelectionChange: (editor: vscode.TextEditor) => {
+      selectionEmitter.fire({
+        textEditor: editor,
+        selections: [editor.selection],
+        kind: undefined,
+      });
+    },
     fireActiveEditorChange: (editor: vscode.TextEditor | undefined) => {
       activeEditor = editor;
       activeEditorEmitter.fire(editor);
@@ -311,6 +324,7 @@ function createPanelHarness(
     sendRequest,
     executeCommand,
     openExternal,
+    showInformationMessage,
     requestInitialStart,
     tokenSources,
   };
@@ -371,8 +385,13 @@ describe("features/hover/docsPanel", () => {
       );
       assert.ok(
         html.includes(
-          '<a href="https://docs.groovy-lang.org/latest/html/api/" data-external-url="https://docs.groovy-lang.org/latest/html/api/" title="API Reference" rel="noopener noreferrer">Groovy Docs</a>',
+          '<a href="#" data-external-url="https://docs.groovy-lang.org/latest/html/api/" title="API Reference (https://docs.groovy-lang.org/latest/html/api/)" rel="noopener noreferrer">Groovy Docs</a>',
         ),
+      );
+      assert.strictEqual(
+        html.includes('href="https://docs.groovy-lang.org/'),
+        false,
+        "external links must use href='#' so VS Code does not double-open them",
       );
       assert.ok(
         html.includes(
@@ -384,6 +403,39 @@ describe("features/hover/docsPanel", () => {
       assert.ok(!html.includes("<em>var</em>"));
       assert.ok(html.includes("<strong>bold</strong>"));
       assert.ok(html.includes("<em>italic</em>"));
+    });
+
+    it("decodes fixed HTML entities in prose without double-escaping while keeping code spans, fenced blocks, and raw tags verbatim", () => {
+      const md = [
+        "Returns List&lt;String&gt; &amp; Map&lt;K, V&gt; (literal &amp;lt;script&amp;gt;).",
+        "",
+        "Inline code stays verbatim: `List&lt;String&gt;` and `<script>alert(1)</script>`.",
+        "",
+        "```groovy",
+        "List&lt;String&gt; fenced",
+        "```",
+        "",
+        "Raw tag stays escaped: <script>alert(1)</script>.",
+      ].join("\n");
+
+      const html = renderDocsMarkdownToSafeHtml(md);
+
+      // Prose entities decoded once and re-escaped cleanly (no `&amp;lt;` for `List&lt;String&gt;`).
+      assert.ok(
+        html.includes(
+          "<p>Returns List&lt;String&gt; &amp; Map&lt;K, V&gt; (literal &amp;lt;script&amp;gt;).</p>",
+        ),
+      );
+      // Inline code & fenced code keep entities verbatim (escaped once to `&amp;lt;`).
+      assert.ok(html.includes("<code>List&amp;lt;String&amp;gt;</code>"));
+      assert.ok(
+        html.includes(
+          '<pre class="code-block"><code class="language-groovy">List&amp;lt;String&amp;gt; fenced</code></pre>',
+        ),
+      );
+      // Raw HTML tags stay 100% escaped.
+      assert.strictEqual(/<script\b/i.test(html), false);
+      assert.ok(html.includes("&lt;script&gt;alert(1)&lt;/script&gt;"));
     });
 
     it("neutralizes adversarial XSS, nested tags, event handlers, images, userinfo phishing, and dangerous link schemes", () => {
@@ -833,6 +885,8 @@ describe("features/hover/docsPanel", () => {
         /\b(?:innerHTML|outerHTML|document\.write|eval)\b/.test(scriptMatch[1]),
         false,
       );
+      assert.ok(scriptMatch[1].includes("event.preventDefault()"));
+      assert.ok(scriptMatch[1].includes("event.stopPropagation()"));
     });
   });
 
@@ -1451,9 +1505,20 @@ describe("features/hover/docsPanel", () => {
       });
       assert.ok(harness.webview.html.includes('id="btn-jump"'));
 
-      // jumpToSource delegates strictly to gvy.navigateToLocation (NEVER vscode.open).
+      // jumpToSource delegates strictly to gvy.navigateToLocation (NEVER vscode.open)
+      // and resolves textDocument/definition lazily on click (zero eager calls during hover).
+      assert.strictEqual(
+        harness.sendRequest.withArgs("textDocument/definition").callCount,
+        0,
+        "textDocument/definition must not be called eagerly during hover",
+      );
       harness.webview.emitMessage({ type: "jumpToSource" });
       await Promise.resolve();
+      await Promise.resolve();
+      assert.strictEqual(
+        harness.sendRequest.withArgs("textDocument/definition").callCount,
+        1,
+      );
       assert.ok(
         harness.executeCommand.calledOnceWithExactly(
           NAVIGATE_TO_LOCATION_COMMAND,
@@ -1482,6 +1547,7 @@ describe("features/hover/docsPanel", () => {
       harness.executeCommand.rejects(new Error("command unavailable"));
       harness.webview.emitMessage({ type: "jumpToSource" });
       harness.webview.emitMessage({ type: "focusEditor" });
+      await Promise.resolve();
       await Promise.resolve();
       await Promise.resolve();
 
@@ -1665,6 +1731,301 @@ describe("features/hover/docsPanel", () => {
         harness.webview.html.includes("Groovy Language Server is not running."),
       );
       assert.ok(harness.webview.html.includes("state-warning"));
+
+      harness.provider.dispose();
+    });
+
+    it("invalidates in-flight auto-follow when cursor moves back to A so late B response does not overwrite A (while preserving explicit loads)", async () => {
+      clock = sinon.useFakeTimers();
+      const editorA = createFakeEditor({
+        uri: "file:///ws/src/App.groovy",
+        line: 1,
+        character: 0,
+      });
+      const editorB = createFakeEditor({
+        uri: "file:///ws/src/App.groovy",
+        line: 2,
+        character: 0,
+      });
+      const harness = createPanelHarness({ visible: true, debounceMs: 50 });
+      harness.provider.resolveWebviewView(harness.view);
+
+      let resolveB!: (v: unknown) => void;
+      harness.sendRequest.callsFake(
+        (method: string, params: { position?: { line?: number } }) => {
+          if (method === "textDocument/hover") {
+            if (params.position?.line === 1) {
+              return Promise.resolve({ docs: "Docs for A" });
+            }
+            if (params.position?.line === 2) {
+              return new Promise((resolve) => {
+                resolveB = resolve;
+              });
+            }
+          }
+          return Promise.resolve(null);
+        },
+      );
+
+      // Load A first.
+      harness.fireSelectionChange(editorA);
+      await clock.tickAsync(60);
+      assert.ok(harness.webview.html.includes("Docs for A"));
+
+      // Move cursor to B -> auto-follow request B is in-flight.
+      harness.fireSelectionChange(editorB);
+      await clock.tickAsync(60);
+      const tokenB = harness.tokenSources[harness.tokenSources.length - 1];
+      assert.strictEqual(tokenB.cancelCount, 0);
+
+      // Move cursor BACK to A before B resolves -> B MUST be cancelled and its late response dropped!
+      harness.fireSelectionChange(editorA);
+      assert.strictEqual(
+        tokenB.cancelCount,
+        1,
+        "returning to A must cancel in-flight auto-follow B",
+      );
+      resolveB({ docs: "Stale docs for B" });
+      await Promise.resolve();
+      await Promise.resolve();
+      assert.ok(harness.webview.html.includes("Docs for A"));
+      assert.strictEqual(
+        harness.webview.html.includes("Stale docs for B"),
+        false,
+      );
+
+      // Verify returning to A does NOT cancel an explicit showCommand load!
+      let resolveExplicit!: (v: unknown) => void;
+      harness.sendRequest.callsFake(
+        (method: string, params: { position?: { line?: number } }) => {
+          if (method === "textDocument/hover" && params.position?.line === 9) {
+            return new Promise((resolve) => {
+              resolveExplicit = resolve;
+            });
+          }
+          return Promise.resolve(null);
+        },
+      );
+      const tokensBeforeExplicit = harness.tokenSources.length;
+      const explicitPromise = harness.provider.showCommand({
+        uri: "file:///ws/src/App.groovy",
+        line: 9,
+        character: 0,
+      });
+      await clock.tickAsync(0);
+      assert.strictEqual(
+        harness.tokenSources.length,
+        tokensBeforeExplicit + 1,
+        "explicit showCommand should have created a new cancellation token",
+      );
+      const explicitToken =
+        harness.tokenSources[harness.tokenSources.length - 1];
+      harness.fireSelectionChange(editorA);
+      await clock.tickAsync(100);
+      assert.strictEqual(
+        explicitToken.cancelCount,
+        0,
+        "auto-follow event on A must not cancel explicit showCommand load",
+      );
+      resolveExplicit({ docs: "Explicit target docs" });
+      await explicitPromise;
+      assert.ok(harness.webview.html.includes("Explicit target docs"));
+
+      harness.provider.dispose();
+    });
+
+    it("always restores terminal state (never stuck on loading) when client is unavailable during auto-follow or ContentModified occurs on initial load", async () => {
+      // 1. Unavailable client during initial auto-follow restores empty state.
+      const noClientHarness = createPanelHarness({
+        visible: true,
+        hasClient: false,
+      });
+      noClientHarness.provider.resolveWebviewView(noClientHarness.view);
+      const ok1 = await noClientHarness.provider.showForLocation(
+        { uri: "file:///ws/src/App.groovy", line: 1, character: 0 },
+        { autoFollow: true },
+      );
+      assert.strictEqual(ok1, false);
+      assert.strictEqual(
+        noClientHarness.webview.html.includes("Loading documentation…"),
+        false,
+      );
+      assert.ok(
+        noClientHarness.webview.html.includes(DOCS_PANEL_EMPTY_MESSAGE),
+      );
+      noClientHarness.provider.dispose();
+
+      // 2. ContentModified during an initial load restores empty state (not stuck on loading).
+      const modHarness = createPanelHarness({ visible: true });
+      modHarness.provider.resolveWebviewView(modHarness.view);
+      modHarness.sendRequest.rejects(
+        new ResponseError(LSPErrorCodes.ContentModified, "buffer edited"),
+      );
+      const ok2 = await modHarness.provider.showForLocation({
+        uri: "file:///ws/src/App.groovy",
+        line: 1,
+        character: 0,
+      });
+      assert.strictEqual(ok2, false);
+      assert.strictEqual(
+        modHarness.webview.html.includes("Loading documentation…"),
+        false,
+      );
+      assert.ok(modHarness.webview.html.includes(DOCS_PANEL_EMPTY_MESSAGE));
+      modHarness.provider.dispose();
+    });
+
+    it("invalidates auto-follow cache when documentVersion changes at the same (uri, line, character)", async () => {
+      clock = sinon.useFakeTimers();
+      const harness = createPanelHarness({ visible: true, debounceMs: 50 });
+      harness.provider.resolveWebviewView(harness.view);
+
+      let callNum = 0;
+      harness.sendRequest.callsFake(async (method: string) => {
+        if (method === "textDocument/hover") {
+          callNum++;
+          return { docs: `Version doc #${callNum}` };
+        }
+        return null;
+      });
+
+      const v1 = createFakeEditor({
+        uri: "file:///ws/src/App.groovy",
+        version: 1,
+        line: 3,
+        character: 2,
+      });
+      harness.fireSelectionChange(v1);
+      await clock.tickAsync(60);
+      assert.ok(harness.webview.html.includes("Version doc #1"));
+
+      // Pin, edit document (version -> 2 at identical line/char), then unpin -> MUST refresh!
+      harness.provider.togglePin();
+      const v2 = createFakeEditor({
+        uri: "file:///ws/src/App.groovy",
+        version: 2,
+        line: 3,
+        character: 2,
+      });
+      harness.setActiveEditor(v2);
+      harness.provider.togglePin();
+      await clock.tickAsync(60);
+      assert.strictEqual(
+        harness.sendRequest.withArgs("textDocument/hover").callCount,
+        2,
+      );
+      assert.ok(harness.webview.html.includes("Version doc #2"));
+
+      harness.provider.dispose();
+    });
+
+    it("handles Jump to Source fallback on rejected definition targets and notifies user when nothing can be opened", async () => {
+      const harness = createPanelHarness({
+        visible: true,
+        workspaceRoots: ["/ws"],
+      });
+      harness.provider.resolveWebviewView(harness.view);
+
+      // Definition resolves to an out-of-workspace Gradle cache path -> rejected by validator -> falls back to entry location!
+      harness.sendRequest.callsFake(async (method: string) => {
+        if (method === "textDocument/hover") {
+          return { docs: "External dependency method" };
+        }
+        if (method === "textDocument/definition") {
+          return {
+            uri: "file:///outside/gradle-cache/Foo.java",
+            range: {
+              start: { line: 10, character: 2 },
+              end: { line: 10, character: 5 },
+            },
+          };
+        }
+        return null;
+      });
+      harness.executeCommand.resolves(true);
+
+      await harness.provider.showForLocation({
+        uri: "file:///ws/src/App.groovy",
+        line: 5,
+        character: 4,
+      });
+      harness.webview.emitMessage({ type: "jumpToSource" });
+      await new Promise((resolve) => setImmediate(resolve));
+
+      assert.ok(
+        harness.executeCommand.calledOnceWithExactly(
+          NAVIGATE_TO_LOCATION_COMMAND,
+          {
+            uri: "file:///ws/src/App.groovy",
+            line: 5,
+            character: 4,
+          },
+        ),
+        "must fall back to navigable entry location when definition target is outside workspace",
+      );
+      assert.strictEqual(harness.showInformationMessage.callCount, 0);
+
+      // When gvy.navigateToLocation returns false for ALL candidates -> surfaces clear message (no silent no-op).
+      harness.executeCommand.resetHistory();
+      harness.executeCommand.resolves(false);
+      harness.webview.emitMessage({ type: "jumpToSource" });
+      await new Promise((resolve) => setImmediate(resolve));
+      assert.ok(
+        harness.showInformationMessage.calledOnceWithExactly(
+          "Unable to open source location for this symbol.",
+        ),
+      );
+
+      harness.provider.dispose();
+    });
+
+    it("ignores onDidChangeTextEditorSelection from inactive split editors", async () => {
+      clock = sinon.useFakeTimers();
+      const activeEditor = createFakeEditor({
+        uri: "file:///ws/src/Active.groovy",
+        line: 1,
+        character: 0,
+      });
+      const inactiveSplitEditor = createFakeEditor({
+        uri: "file:///ws/src/Inactive.groovy",
+        line: 20,
+        character: 3,
+      });
+      const harness = createPanelHarness({
+        visible: true,
+        activeEditor,
+        debounceMs: 50,
+      });
+      harness.sendRequest.callsFake(
+        async (method: string, params: { textDocument?: { uri?: string } }) =>
+          method === "textDocument/hover"
+            ? { docs: `Hover ${params.textDocument?.uri}` }
+            : null,
+      );
+      harness.provider.resolveWebviewView(harness.view);
+
+      // Inactive split editor fires selection change mid-debounce -> ignored completely; Active.groovy still loads!
+      await clock.tickAsync(20);
+      harness.fireInactiveSelectionChange(inactiveSplitEditor);
+      await clock.tickAsync(60);
+
+      assert.strictEqual(
+        harness.sendRequest.withArgs("textDocument/hover").callCount,
+        1,
+      );
+      assert.ok(
+        harness.webview.html.includes("Hover file:///ws/src/Active.groovy"),
+      );
+      assert.strictEqual(
+        harness.webview.html.includes("Inactive.groovy"),
+        false,
+      );
+
+      // Another inactive selection event after Active is loaded -> still ignored!
+      harness.sendRequest.resetHistory();
+      harness.fireInactiveSelectionChange(inactiveSplitEditor);
+      await clock.tickAsync(100);
+      assert.strictEqual(harness.sendRequest.callCount, 0);
 
       harness.provider.dispose();
     });

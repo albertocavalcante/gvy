@@ -62,6 +62,7 @@ export interface DocsHistoryEntry {
   readonly line: number;
   readonly character: number;
   readonly selectionRange?: LspRange;
+  readonly documentVersion?: number;
   readonly content: DocsPanelContent;
   readonly sourceLocation?: DocsLocation;
 }
@@ -73,6 +74,7 @@ export interface DocsPanelRenderState {
   readonly pinned: boolean;
   readonly canGoBack: boolean;
   readonly canGoForward: boolean;
+  readonly canJumpToSource?: boolean;
   readonly entry?: DocsHistoryEntry;
   readonly message?: string;
 }
@@ -131,6 +133,31 @@ function decodeFixedHtmlEntities(input: string): string {
     .replace(/&quot;/g, '"')
     .replace(/&#39;|&apos;/g, "'")
     .replace(/&amp;/g, "&");
+}
+
+const FIXED_PROSE_ENTITIES: ReadonlyArray<{
+  readonly entity: string;
+  readonly safeHtml: string;
+}> = [
+  { entity: "&lt;", safeHtml: "&lt;" },
+  { entity: "&gt;", safeHtml: "&gt;" },
+  { entity: "&quot;", safeHtml: "&quot;" },
+  { entity: "&#39;", safeHtml: "&#39;" },
+  { entity: "&apos;", safeHtml: "&#39;" },
+  { entity: "&nbsp;", safeHtml: " " },
+  { entity: "&amp;", safeHtml: "&amp;" },
+];
+
+function matchFixedProseEntityAt(
+  text: string,
+  index: number,
+): { readonly length: number; readonly safeHtml: string } | undefined {
+  for (const item of FIXED_PROSE_ENTITIES) {
+    if (text.startsWith(item.entity, index)) {
+      return { length: item.entity.length, safeHtml: item.safeHtml };
+    }
+  }
+  return undefined;
 }
 
 /**
@@ -767,11 +794,13 @@ function renderInlineMarkdown(
             : escapeHtml(parsedLink.label);
         if (safeUrl) {
           const escapedUrl = escapeHtml(safeUrl);
-          const titleAttr =
+          const tooltipText =
             parsedLink.title && parsedLink.title.trim().length > 0
-              ? ` title="${escapeHtml(parsedLink.title.trim())}"`
-              : "";
-          out += `<a href="${escapedUrl}" data-external-url="${escapedUrl}"${titleAttr} rel="noopener noreferrer">${labelHtml}</a>`;
+              ? `${parsedLink.title.trim()} (${safeUrl})`
+              : safeUrl;
+          // Use `href="#"` so VS Code's window-level click interceptor does not
+          // open the external URL a second time alongside our postMessage handler.
+          out += `<a href="#" data-external-url="${escapedUrl}" title="${escapeHtml(tooltipText)}" rel="noopener noreferrer">${labelHtml}</a>`;
         } else {
           out += labelHtml;
         }
@@ -810,6 +839,18 @@ function renderInlineMarkdown(
           continue;
         }
         unclosedEmphasis.add(marker);
+      }
+    }
+
+    // Decode fixed Markdown prose HTML entities (e.g. GLS MarkdownSanitizer's
+    // `List&lt;String&gt;`) once and emit their safe escaped HTML form so prose
+    // generics do not double-escape while code spans and raw `<tags>` stay verbatim.
+    if (ch === "&") {
+      const entity = matchFixedProseEntityAt(text, i);
+      if (entity) {
+        out += entity.safeHtml;
+        i += entity.length;
+        continue;
       }
     }
 
@@ -1231,7 +1272,10 @@ export function buildDocsPanelHtml(
     : "Auto-follow ON — click to pin current documentation";
   const backDisabled = state.canGoBack ? "" : " disabled";
   const forwardDisabled = state.canGoForward ? "" : " disabled";
-  const jumpButton = state.entry?.sourceLocation
+  const showJumpButton =
+    state.status === "ready" &&
+    (state.canJumpToSource ?? Boolean(state.entry?.sourceLocation));
+  const jumpButton = showJumpButton
     ? `<button id="btn-jump" type="button" class="toolbar-btn" title="Jump to symbol source">Jump to Source</button>`
     : "";
 
@@ -1542,6 +1586,7 @@ export function buildDocsPanelHtml(
           return;
         }
         event.preventDefault();
+        event.stopPropagation();
         const url = link.getAttribute("data-external-url");
         if (url) {
           post({ type: "openExternal", url: url });

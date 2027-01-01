@@ -88,7 +88,9 @@ export interface DocsPanelDeps {
     | "activeTextEditor"
     | "onDidChangeActiveTextEditor"
     | "onDidChangeTextEditorSelection"
-  >;
+  > & {
+    showInformationMessage?: typeof vscode.window.showInformationMessage;
+  };
   workspace: Pick<
     typeof vscode.workspace,
     "workspaceFolders" | "textDocuments"
@@ -107,6 +109,7 @@ export interface DocsPanelDeps {
 
 export interface ShowForLocationOptions {
   readonly selectionRange?: LspRange;
+  readonly documentVersion?: number;
   readonly sourceLocation?: DocsLocation;
   /** Internal flag: true when triggered by cursor auto-follow instead of explicit user action. */
   readonly autoFollow?: boolean;
@@ -227,7 +230,9 @@ export class GroovyDocsPanelProvider
   private _activeTokenSource: DocsCancellationTokenSource | undefined;
   private _debounceTimer: ReturnType<typeof setTimeout> | undefined;
   private _explicitLoadInFlight = 0;
+  private _inFlightAutoFollow = false;
   private _suppressNextVisibilityAutoFollow = false;
+  private _jumpGeneration = 0;
 
   constructor(deps: DocsPanelDeps) {
     this._deps = deps;
@@ -299,6 +304,9 @@ export class GroovyDocsPanelProvider
         this._view = undefined;
       }),
       this._deps.window.onDidChangeTextEditorSelection((event) => {
+        if (event.textEditor !== this._deps.window.activeTextEditor) {
+          return;
+        }
         this._scheduleAutoFollowFromEditor(event.textEditor);
       }),
       this._deps.window.onDidChangeActiveTextEditor((editor) => {
@@ -331,18 +339,10 @@ export class GroovyDocsPanelProvider
     }
 
     if (args !== undefined) {
-      const workspaceRoots = (this._deps.workspace.workspaceFolders ?? []).map(
-        (folder) => folder.uri.fsPath,
+      const validation = validateNavigateToLocationArgs(
+        args,
+        this._locationValidationContext(),
       );
-      const openDocumentUris = (this._deps.workspace.textDocuments ?? []).map(
-        (doc) => doc.uri.toString(),
-      );
-      const validation = validateNavigateToLocationArgs(args, {
-        workspaceRoots,
-        openDocumentUris,
-        realpathSync: this._deps.realpathSync,
-        platform: this._deps.platform,
-      });
       if (!validation.valid) {
         return false;
       }
@@ -381,6 +381,7 @@ export class GroovyDocsPanelProvider
 
     return this.showForLocation(editorSnapshot.location, {
       selectionRange: editorSnapshot.selectionRange,
+      documentVersion: editorSnapshot.documentVersion,
     });
   }
 
@@ -404,6 +405,7 @@ export class GroovyDocsPanelProvider
     this._clearDebounceTimer();
     const generation = ++this._generation;
     this._cancelInFlightToken();
+    this._inFlightAutoFollow = isAutoFollow;
 
     if (!isAutoFollow) {
       this._explicitLoadInFlight++;
@@ -451,6 +453,8 @@ export class GroovyDocsPanelProvider
           this._status = "error";
           this._statusMessage = "Groovy Language Server is not running.";
           this._render();
+        } else {
+          this._restoreTerminalStateIfLoading();
         }
         return false;
       }
@@ -527,59 +531,47 @@ export class GroovyDocsPanelProvider
             ? DOCS_PANEL_EMPTY_MESSAGE
             : "No documentation available at this position.";
           this._render();
+        } else {
+          this._restoreTerminalStateIfLoading();
         }
         return false;
       }
 
-      let sourceLocation = options.sourceLocation;
-      if (!sourceLocation) {
-        try {
-          const rawDef = await client.sendRequest(
-            "textDocument/definition",
-            {
-              textDocument: { uri: protocolUri },
-              position: lspPosition,
-            },
-            token,
-          );
-          if (isStillCurrent()) {
-            sourceLocation = extractDefinitionTarget(rawDef);
-          }
-        } catch {
-          if (!isStillCurrent()) {
-            return false;
-          }
-          // Non-fatal: documentation still renders even if definition lookup fails.
-        }
-      }
-
-      if (!isStillCurrent()) {
-        return false;
-      }
-
+      // Render immediately without blocking on textDocument/definition;
+      // definition lookup runs lazily only when the user clicks Jump to Source.
       this._pushHistory({
         uri: location.uri,
         line: location.line,
         character: location.character,
         selectionRange: options.selectionRange,
+        documentVersion: options.documentVersion,
         content,
-        sourceLocation,
+        sourceLocation: options.sourceLocation,
       });
       this._status = "ready";
       this._statusMessage = undefined;
       this._render();
       return true;
     } catch (error) {
-      if (!isStillCurrent() || isCancellationOrContentModified(error)) {
+      if (!isStillCurrent()) {
+        return false;
+      }
+      if (isCancellationOrContentModified(error)) {
+        this._restoreTerminalStateIfLoading();
         return false;
       }
       if (!isAutoFollow) {
         this._status = "error";
         this._statusMessage = "Failed to load documentation.";
         this._render();
+      } else {
+        this._restoreTerminalStateIfLoading();
       }
       return false;
     } finally {
+      if (generation === this._generation) {
+        this._inFlightAutoFollow = false;
+      }
       if (!isAutoFollow) {
         this._explicitLoadInFlight = Math.max(
           0,
@@ -670,6 +662,7 @@ export class GroovyDocsPanelProvider
   private _matchesCurrentEntry(
     location: DocsLocation,
     selectionRange: LspRange | undefined,
+    documentVersion: number | undefined,
   ): boolean {
     if (this._status !== "ready" || this._historyIndex < 0) {
       return false;
@@ -678,12 +671,149 @@ export class GroovyDocsPanelProvider
     if (!current) {
       return false;
     }
+    if (
+      documentVersion !== undefined &&
+      current.documentVersion !== documentVersion
+    ) {
+      return false;
+    }
     return (
       current.line === location.line &&
       current.character === location.character &&
       normalizeUriForComparison(current.uri, this._deps.platform) ===
         normalizeUriForComparison(location.uri, this._deps.platform) &&
       rangesEqual(current.selectionRange, selectionRange)
+    );
+  }
+
+  private _locationValidationContext() {
+    const workspaceRoots = (this._deps.workspace.workspaceFolders ?? []).map(
+      (folder) => folder.uri.fsPath,
+    );
+    const openDocumentUris = (this._deps.workspace.textDocuments ?? []).map(
+      (doc) => doc.uri.toString(),
+    );
+    return {
+      workspaceRoots,
+      openDocumentUris,
+      realpathSync: this._deps.realpathSync,
+      platform: this._deps.platform,
+    };
+  }
+
+  private _isNavigableLocation(target: DocsLocation): boolean {
+    return validateNavigateToLocationArgs(
+      target,
+      this._locationValidationContext(),
+    ).valid;
+  }
+
+  private _locationsEqual(a: DocsLocation, b: DocsLocation): boolean {
+    return (
+      a.line === b.line &&
+      a.character === b.character &&
+      normalizeUriForComparison(a.uri, this._deps.platform) ===
+        normalizeUriForComparison(b.uri, this._deps.platform)
+    );
+  }
+
+  private _canJumpToSource(entry: DocsHistoryEntry | undefined): boolean {
+    if (!entry) {
+      return false;
+    }
+    if (
+      entry.sourceLocation &&
+      this._isNavigableLocation(entry.sourceLocation)
+    ) {
+      return true;
+    }
+    return this._isNavigableLocation({
+      uri: entry.uri,
+      line: entry.line,
+      character: entry.character,
+    });
+  }
+
+  private async _tryNavigateValidated(target: DocsLocation): Promise<boolean> {
+    if (!this._isNavigableLocation(target)) {
+      return false;
+    }
+    try {
+      const result = await this._deps.commands.executeCommand(
+        NAVIGATE_TO_LOCATION_COMMAND,
+        {
+          uri: target.uri,
+          line: target.line,
+          character: target.character,
+        },
+      );
+      return result !== false;
+    } catch {
+      return false;
+    }
+  }
+
+  private async _jumpToSource(): Promise<void> {
+    const entry =
+      this._historyIndex >= 0 ? this._history[this._historyIndex] : undefined;
+    if (!entry) {
+      return;
+    }
+
+    const jumpGen = ++this._jumpGeneration;
+    let primaryTarget = entry.sourceLocation;
+    if (!primaryTarget) {
+      const client = this._deps.getClient();
+      if (client && (!client.isRunning || client.isRunning())) {
+        try {
+          const rawDef = await client.sendRequest("textDocument/definition", {
+            textDocument: {
+              uri: toProtocolUri(entry.uri, this._deps.platform),
+            },
+            position: {
+              line: entry.line,
+              character: entry.character,
+            },
+          });
+          if (
+            this._disposed ||
+            jumpGen !== this._jumpGeneration ||
+            this._history[this._historyIndex] !== entry
+          ) {
+            return;
+          }
+          primaryTarget = extractDefinitionTarget(rawDef);
+        } catch {
+          if (
+            this._disposed ||
+            jumpGen !== this._jumpGeneration ||
+            this._history[this._historyIndex] !== entry
+          ) {
+            return;
+          }
+        }
+      }
+    }
+
+    if (primaryTarget && (await this._tryNavigateValidated(primaryTarget))) {
+      return;
+    }
+
+    const fallbackTarget: DocsLocation = {
+      uri: entry.uri,
+      line: entry.line,
+      character: entry.character,
+    };
+    if (
+      (!primaryTarget ||
+        !this._locationsEqual(primaryTarget, fallbackTarget)) &&
+      (await this._tryNavigateValidated(fallbackTarget))
+    ) {
+      return;
+    }
+
+    this._deps.window.showInformationMessage?.(
+      "Unable to open source location for this symbol.",
     );
   }
 
@@ -697,9 +827,13 @@ export class GroovyDocsPanelProvider
     }
   }
 
-  private _captureEditorTarget(
-    editor: vscode.TextEditor | undefined,
-  ): { location: DocsLocation; selectionRange?: LspRange } | undefined {
+  private _captureEditorTarget(editor: vscode.TextEditor | undefined):
+    | {
+        location: DocsLocation;
+        selectionRange?: LspRange;
+        documentVersion?: number;
+      }
+    | undefined {
     if (!editor || !isGroovyLanguage(editor.document.languageId)) {
       return undefined;
     }
@@ -709,6 +843,10 @@ export class GroovyDocsPanelProvider
       line: selection.active.line,
       character: selection.active.character,
     };
+    const documentVersion =
+      typeof editor.document.version === "number"
+        ? editor.document.version
+        : undefined;
 
     let selectionRange: LspRange | undefined;
     if (!selection.isEmpty) {
@@ -741,37 +879,60 @@ export class GroovyDocsPanelProvider
       }
     }
 
-    return { location, selectionRange };
+    return { location, selectionRange, documentVersion };
   }
 
   private _scheduleAutoFollowFromEditor(
     editor: vscode.TextEditor | undefined,
   ): void {
-    if (this._disposed || !this._view?.visible || this._pinned) {
+    if (
+      this._disposed ||
+      !this._view?.visible ||
+      this._pinned ||
+      this._explicitLoadInFlight > 0
+    ) {
       return;
     }
     const target = this._captureEditorTarget(editor);
     if (!target) {
       this._clearDebounceTimer();
+      this._cancelInFlightAutoFollow();
       return;
     }
-    if (this._matchesCurrentEntry(target.location, target.selectionRange)) {
+    if (
+      this._matchesCurrentEntry(
+        target.location,
+        target.selectionRange,
+        target.documentVersion,
+      )
+    ) {
       this._clearDebounceTimer();
+      this._cancelInFlightAutoFollow();
       return;
     }
     this._clearDebounceTimer();
+    this._cancelInFlightAutoFollow();
     this._debounceTimer = setTimeout(() => {
       this._debounceTimer = undefined;
+      if (this._disposed || !this._view?.visible || this._pinned) {
+        return;
+      }
+      const activeTarget = this._captureEditorTarget(
+        this._deps.window.activeTextEditor,
+      );
       if (
-        this._disposed ||
-        !this._view?.visible ||
-        this._pinned ||
-        this._matchesCurrentEntry(target.location, target.selectionRange)
+        !activeTarget ||
+        this._matchesCurrentEntry(
+          activeTarget.location,
+          activeTarget.selectionRange,
+          activeTarget.documentVersion,
+        )
       ) {
         return;
       }
-      void this.showForLocation(target.location, {
-        selectionRange: target.selectionRange,
+      void this.showForLocation(activeTarget.location, {
+        selectionRange: activeTarget.selectionRange,
+        documentVersion: activeTarget.documentVersion,
         autoFollow: true,
       });
     }, this._debounceMs);
@@ -828,24 +989,9 @@ export class GroovyDocsPanelProvider
         case "togglePin":
           this.togglePin();
           return;
-        case "jumpToSource": {
-          const entry =
-            this._historyIndex >= 0
-              ? this._history[this._historyIndex]
-              : undefined;
-          if (!entry?.sourceLocation) {
-            return;
-          }
-          await this._deps.commands.executeCommand(
-            NAVIGATE_TO_LOCATION_COMMAND,
-            {
-              uri: entry.sourceLocation.uri,
-              line: entry.sourceLocation.line,
-              character: entry.sourceLocation.character,
-            },
-          );
+        case "jumpToSource":
+          await this._jumpToSource();
           return;
-        }
         case "focusEditor":
           await this._deps.commands.executeCommand(
             "workbench.action.focusActiveEditorGroup",
@@ -885,6 +1031,7 @@ export class GroovyDocsPanelProvider
       pinned: this._pinned,
       canGoBack: this._canGoBack(),
       canGoForward: this._canGoForward(),
+      canJumpToSource: this._canJumpToSource(currentEntry),
       entry: currentEntry,
       message: this._statusMessage,
     };
@@ -906,8 +1053,32 @@ export class GroovyDocsPanelProvider
     }
   }
 
+  private _restoreTerminalStateIfLoading(): void {
+    if (this._status === "loading") {
+      if (this._historyIndex >= 0) {
+        this._status = "ready";
+        this._statusMessage = undefined;
+      } else {
+        this._status = "empty";
+        this._statusMessage = DOCS_PANEL_EMPTY_MESSAGE;
+      }
+      this._render();
+    }
+  }
+
+  private _cancelInFlightAutoFollow(): void {
+    if (!this._inFlightAutoFollow) {
+      return;
+    }
+    this._inFlightAutoFollow = false;
+    this._generation += 1;
+    this._cancelInFlightToken();
+    this._restoreTerminalStateIfLoading();
+  }
+
   private _cancelPendingWork(): void {
     this._clearDebounceTimer();
+    this._inFlightAutoFollow = false;
     this._generation += 1;
     this._cancelInFlightToken();
     if (this._status === "loading") {
