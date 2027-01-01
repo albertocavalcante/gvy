@@ -18,4 +18,5 @@ internal fun WorkerSessionManager.delegateCapturedSessionToParseStub() {
     }
     every { manager.current() } returns session
     every { manager.editorCompilations } returns EditorCompilations()
+    every { manager.selectedVersion } returns null
 }

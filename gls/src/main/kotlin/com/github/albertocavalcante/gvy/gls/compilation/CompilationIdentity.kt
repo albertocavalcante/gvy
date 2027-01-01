@@ -5,6 +5,7 @@ package com.github.albertocavalcante.gvy.gls.compilation
 
 import com.github.albertocavalcante.gvy.gls.services.DocumentIncarnation
 import com.github.albertocavalcante.gvy.gls.services.DocumentSnapshot
+import com.github.albertocavalcante.gvy.gls.version.GroovyVersionInfo
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.selects.select
@@ -18,10 +19,12 @@ internal class CompilationIdentity(
     val document: DocumentSnapshot?,
     /** The open/close lifecycle [document] was read from; its work publishes only while that lifecycle is open. */
     val incarnation: DocumentIncarnation? = null,
+    /** Selected Groovy version when this compile was requested; a version switch must not join stale findings. */
+    val selected: GroovyVersionInfo? = null,
 ) {
     fun matches(other: CompilationIdentity): Boolean = content == other.content &&
         configurationFingerprint == other.configurationFingerprint && document === other.document &&
-        incarnation === other.incarnation
+        incarnation === other.incarnation && selected == other.selected
 }
 
 /**
