@@ -93,64 +93,17 @@ describe("server settings map", () => {
     );
   });
 
-  it("forwards all 19 server-consumed groovy.hover.* settings with contributed defaults and user overrides", () => {
-    const defaults = client.buildServerSettingsMap();
-    const expectedDefaults: Record<string, unknown> = {
-      "groovy.hover.enabled": true,
-      "groovy.hover.showFullyQualifiedNames": "breadcrumb",
-      "groovy.hover.showModifiers": "minimal",
-      "groovy.hover.showAnnotations": true,
-      "groovy.hover.showInferredTypes": true,
-      "groovy.hover.showOverloadCount": true,
-      "groovy.hover.maxSubstitutionLength": 28,
-      "groovy.hover.evaluateConstants": true,
-      "groovy.hover.showAstTransformDetails": true,
-      "groovy.hover.literals": "contextual",
-      "groovy.hover.maxDocumentationLines": 6,
-      "groovy.hover.themeColors.enable": true,
-      "groovy.hover.actions.enable": true,
-      "groovy.hover.actions.run.enable": true,
-      "groovy.hover.actions.gotoTypeDef.enable": true,
-      "groovy.hover.actions.superMethod.enable": true,
-      "groovy.hover.actions.implementations.enable": true,
-      "groovy.hover.actions.references.enable": true,
-      "groovy.hover.actions.showAst.enable": false,
-    };
-    assert.strictEqual(Object.keys(expectedDefaults).length, 19);
-    for (const [key, value] of Object.entries(expectedDefaults)) {
-      assert.strictEqual(defaults[key], value, `default mismatch for ${key}`);
-    }
-    // Client-only selectionRange setting must not be forwarded to the server.
-    assert.strictEqual("groovy.hover.selectionRange.enable" in defaults, false);
-
-    const overrides: Record<string, unknown> = {
-      "hover.enabled": false,
-      "hover.showFullyQualifiedNames": "always",
-      "hover.showModifiers": "all",
-      "hover.showAnnotations": false,
-      "hover.showInferredTypes": false,
-      "hover.showOverloadCount": false,
-      "hover.maxSubstitutionLength": 64,
-      "hover.evaluateConstants": false,
-      "hover.showAstTransformDetails": false,
-      "hover.literals": "all",
-      "hover.maxDocumentationLines": 12,
-      "hover.themeColors.enable": false,
-      "hover.actions.enable": false,
-      "hover.actions.run.enable": false,
-      "hover.actions.gotoTypeDef.enable": false,
-      "hover.actions.superMethod.enable": false,
-      "hover.actions.implementations.enable": false,
-      "hover.actions.references.enable": false,
-      "hover.actions.showAst.enable": true,
-    };
-    Object.assign(configured, overrides);
-    const overridden = client.buildServerSettingsMap();
-    for (const [key, value] of Object.entries(overrides)) {
+  it("does not forward client-enforced groovy.hover.* settings to the server map", () => {
+    configured["hover.themeColors.enable"] = false;
+    configured["hover.selectionRange.enable"] = false;
+    configured["hover.actions.enable"] = false;
+    configured["hover.actions.showAst.enable"] = true;
+    const settings = client.buildServerSettingsMap();
+    for (const key of Object.keys(settings)) {
       assert.strictEqual(
-        overridden[`groovy.${key}`],
-        value,
-        `override mismatch for groovy.${key}`,
+        key.startsWith("groovy.hover."),
+        false,
+        `client-only hover setting ${key} must not be forwarded to the server`,
       );
     }
   });

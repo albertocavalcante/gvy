@@ -9,6 +9,7 @@ import {
   ResponseError,
 } from "vscode-languageserver-protocol";
 import {
+  createShowExpressionTypeController,
   executeShowExpressionType,
   extractExpressionTypeSummary,
 } from "../../../src/commands/showExpressionType";
@@ -16,6 +17,14 @@ import { GROOVY_HOVER_METHOD } from "../../../src/features/hover/hoverTrust";
 
 describe("commands/showExpressionType", () => {
   describe("extractExpressionTypeSummary", () => {
+    it("prefers explicit expressionType field when present on groovy/hover responses", () => {
+      const summary = extractExpressionTypeSummary({
+        expressionType: "Map<String, List<Integer>>",
+        header: "```groovy\nObject\n```",
+      });
+      assert.strictEqual(summary, "Map<String, List<Integer>>");
+    });
+
     it("extracts concise signature from structured hover header code block", () => {
       const summary = extractExpressionTypeSummary({
         header:
@@ -23,6 +32,32 @@ describe("commands/showExpressionType", () => {
         docs: "Collection of strings",
       });
       assert.strictEqual(summary, "List<String>");
+    });
+
+    it("preserves inferred type notes alongside the declared signature", () => {
+      const summary = extractExpressionTypeSummary({
+        contents: {
+          kind: "markdown",
+          value: "```groovy\nAnimal a\n```\n\n**Inferred:** `Dog`",
+        },
+      });
+      assert.strictEqual(summary, "Animal a (inferred: Dog)");
+
+      const structured = extractExpressionTypeSummary({
+        header: "```groovy\ndef result\n```",
+        docs: "**Inferred:** `List<String>`\n\nComputed items.",
+      });
+      assert.strictEqual(structured, "def result (inferred: List<String>)");
+    });
+
+    it("preserves generic arguments verbatim in MarkupKind.PlainText hover summaries", () => {
+      const summary = extractExpressionTypeSummary({
+        contents: {
+          kind: "plaintext",
+          value: "Map<String, Integer> x\n\nCounts by key.",
+        },
+      });
+      assert.strictEqual(summary, "Map<String, Integer> x");
     });
 
     it("supports dynamic 4+ backtick fences containing triple backticks without truncation", () => {
@@ -92,6 +127,8 @@ describe("commands/showExpressionType", () => {
       sendRequest?: sinon.SinonStub;
       getText?: sinon.SinonStub;
       isClosed?: boolean;
+      version?: number;
+      controller?: ReturnType<typeof createShowExpressionTypeController>;
     }) {
       const showInformationMessage = sinon.stub();
       const showWarningMessage = sinon.stub();
@@ -99,14 +136,18 @@ describe("commands/showExpressionType", () => {
       const getText =
         options.getText ??
         sinon.stub().returns(options.selectedText ?? "items.size()");
-      const disposeToken = sinon.stub();
-      const token = { isCancellationRequested: false };
+      const tokenSources: Array<{
+        token: { isCancellationRequested: boolean };
+        cancel: sinon.SinonStub;
+        dispose: sinon.SinonStub;
+      }> = [];
       const editor = options.noEditor
         ? undefined
         : {
             document: {
               languageId: options.languageId ?? "groovy",
               isClosed: options.isClosed ?? false,
+              version: options.version ?? 1,
               uri: { toString: () => "file:///ws/Main.groovy" },
               getText,
             },
@@ -127,13 +168,18 @@ describe("commands/showExpressionType", () => {
             },
           };
 
+      const windowObj = {
+        activeTextEditor: editor as never,
+        showInformationMessage,
+        showWarningMessage,
+      };
+
+      const controller =
+        options.controller ?? createShowExpressionTypeController();
+
       return {
         deps: {
-          window: {
-            activeTextEditor: editor as never,
-            showInformationMessage,
-            showWarningMessage,
-          },
+          window: windowObj,
           getClient: () =>
             options.clientRunning === false
               ? undefined
@@ -151,18 +197,28 @@ describe("commands/showExpressionType", () => {
                   sendRequest,
                 },
           requestInitialStart: sinon.stub().resolves(true),
-          createCancellationTokenSource: () => ({
-            token: token as never,
-            cancel: sinon.stub(),
-            dispose: disposeToken,
-          }),
+          createCancellationTokenSource: () => {
+            const token = { isCancellationRequested: false };
+            const src = {
+              token,
+              cancel: sinon.stub().callsFake(() => {
+                token.isCancellationRequested = true;
+              }),
+              dispose: sinon.stub(),
+            };
+            tokenSources.push(src);
+            return src as never;
+          },
+          controller,
         },
+        windowObj,
+        editor,
         showInformationMessage,
         showWarningMessage,
         sendRequest,
         getText,
-        disposeToken,
-        token,
+        tokenSources,
+        controller,
       };
     }
 
@@ -222,61 +278,104 @@ describe("commands/showExpressionType", () => {
       assert.strictEqual(result, "int");
       assert.ok(sendRequest.calledOnce);
       assert.strictEqual(sendRequest.firstCall.args[0], GROOVY_HOVER_METHOD);
-      assert.strictEqual(sendRequest.firstCall.args[2], harness.token);
-      assert.ok(harness.disposeToken.calledOnce);
+      assert.strictEqual(
+        sendRequest.firstCall.args[2],
+        harness.tokenSources[0].token,
+      );
+      assert.ok(harness.tokenSources[0].dispose.calledOnce);
       assert.ok(harness.showInformationMessage.calledOnceWithExactly("int"));
     });
 
-    it("falls back to textDocument/hover at selection.start (not selection.active) on MethodNotFound or missing capability", async () => {
-      const sendRequest = sinon.stub();
-      sendRequest
-        .onFirstCall()
-        .rejects(new ResponseError(ErrorCodes.MethodNotFound, "not found"));
-      sendRequest.onSecondCall().resolves({
-        contents: { kind: "markdown", value: "```groovy\nString\n```" },
-      });
-
-      const harness = makeDeps({
-        selectedText: "user.name",
-        startLine: 2,
-        startCharacter: 4,
-        endLine: 2,
-        endCharacter: 13,
-        rangeHoverCap: true,
-        sendRequest,
-      });
-
-      const result = await executeShowExpressionType(harness.deps);
-      assert.strictEqual(result, "String");
-      assert.strictEqual(sendRequest.callCount, 2);
-      assert.strictEqual(sendRequest.firstCall.args[0], GROOVY_HOVER_METHOD);
-      assert.strictEqual(sendRequest.secondCall.args[0], "textDocument/hover");
-      assert.deepStrictEqual(sendRequest.secondCall.args[1].position, {
-        line: 2,
-        character: 4,
-      });
-
-      const fallbackSend = sinon.stub().resolves({
-        contents: { kind: "markdown", value: "```groovy\nboolean\n```" },
+    it("does NOT fall back to receiver textDocument/hover for non-empty selections when rangeHover is unavailable or returns MethodNotFound", async () => {
+      // Case 1: server does not advertise rangeHover -> inform user, zero LSP calls
+      const noCapSend = sinon.stub().resolves({
+        contents: {
+          kind: "markdown",
+          value: "```groovy\nArrayList<Integer> items\n```",
+        },
       });
       const noCap = makeDeps({
-        selectedText: "flag",
-        startLine: 5,
-        startCharacter: 2,
-        endLine: 5,
-        endCharacter: 6,
+        selectedText: "items.size()",
         rangeHoverCap: false,
-        sendRequest: fallbackSend,
+        sendRequest: noCapSend,
       });
       assert.strictEqual(
         await executeShowExpressionType(noCap.deps),
-        "boolean",
+        undefined,
       );
-      assert.strictEqual(fallbackSend.firstCall.args[0], "textDocument/hover");
-      assert.deepStrictEqual(fallbackSend.firstCall.args[1].position, {
-        line: 5,
-        character: 2,
+      assert.ok(noCapSend.notCalled);
+      assert.match(
+        noCap.showInformationMessage.firstCall.args[0],
+        /range-hover support \(groovy\/hover\)/,
+      );
+
+      // Case 2: server advertises rangeHover but replies MethodNotFound -> inform user, NO textDocument/hover fallback
+      const methodNotFoundSend = sinon
+        .stub()
+        .rejects(new ResponseError(ErrorCodes.MethodNotFound, "not found"));
+      const mnf = makeDeps({
+        selectedText: "items.size()",
+        rangeHoverCap: true,
+        sendRequest: methodNotFoundSend,
       });
+      assert.strictEqual(await executeShowExpressionType(mnf.deps), undefined);
+      assert.strictEqual(methodNotFoundSend.callCount, 1);
+      assert.strictEqual(
+        methodNotFoundSend.firstCall.args[0],
+        GROOVY_HOVER_METHOD,
+      );
+      assert.match(
+        mnf.showInformationMessage.firstCall.args[0],
+        /range-hover support \(groovy\/hover\)/,
+      );
+    });
+
+    it("suppresses stale results when document version, selection, or newer invocation supersedes an in-flight request", async () => {
+      let resolveFirst!: (value: unknown) => void;
+      let resolveSecond!: (value: unknown) => void;
+      const sendRequest = sinon.stub();
+      sendRequest.onFirstCall().returns(
+        new Promise((resolve) => {
+          resolveFirst = resolve;
+        }),
+      );
+      sendRequest.onSecondCall().returns(
+        new Promise((resolve) => {
+          resolveSecond = resolve;
+        }),
+      );
+
+      const harness = makeDeps({
+        isEmpty: true,
+        sendRequest,
+      });
+
+      // Start first request, then edit document version before it resolves -> suppressed
+      const p1 = executeShowExpressionType(harness.deps);
+      await Promise.resolve();
+      harness.editor!.document.version = 2;
+      resolveFirst({
+        contents: { kind: "markdown", value: "```groovy\nStale\n```" },
+      });
+      assert.strictEqual(await p1, undefined);
+      assert.ok(harness.showInformationMessage.notCalled);
+
+      // Concurrent invocation cancels the first token and suppresses superseded result
+      const p2 = executeShowExpressionType(harness.deps);
+      await Promise.resolve();
+      sendRequest.onThirdCall().resolves({
+        contents: { kind: "markdown", value: "```groovy\nFresh\n```" },
+      });
+      const p3 = executeShowExpressionType(harness.deps);
+      assert.ok(harness.tokenSources[1].cancel.calledOnce);
+      assert.strictEqual(await p3, "Fresh");
+
+      resolveSecond({
+        contents: { kind: "markdown", value: "```groovy\nSuperseded\n```" },
+      });
+      assert.strictEqual(await p2, undefined);
+      assert.strictEqual(harness.showInformationMessage.callCount, 1);
+      assert.ok(harness.showInformationMessage.calledOnceWithExactly("Fresh"));
     });
 
     it("shows warning on LSP failure and stays silent on RequestCancelled", async () => {
@@ -293,7 +392,7 @@ describe("commands/showExpressionType", () => {
           "Failed to resolve expression type: server crashed",
         ),
       );
-      assert.ok(failing.disposeToken.calledOnce);
+      assert.ok(failing.tokenSources[0].dispose.calledOnce);
 
       const cancelled = makeDeps({
         isEmpty: true,
@@ -309,7 +408,7 @@ describe("commands/showExpressionType", () => {
       );
       assert.ok(cancelled.showWarningMessage.notCalled);
       assert.ok(cancelled.showInformationMessage.notCalled);
-      assert.ok(cancelled.disposeToken.calledOnce);
+      assert.ok(cancelled.tokenSources[0].dispose.calledOnce);
     });
 
     it("queries textDocument/hover at cursor when selection is empty and handles null response", async () => {

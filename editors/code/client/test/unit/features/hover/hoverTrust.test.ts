@@ -13,6 +13,7 @@ import {
   BASE_HOVER_COMMAND_IDS,
   buildGroovyHoverClientCapabilities,
   buildTrustIsolatedHoverParts,
+  convertGroovyHoverResponse,
   createHoverMiddleware,
   DEBUG_TEST_HOVER_COMMAND_ID,
   extractRawHoverContents,
@@ -66,34 +67,41 @@ const fakeFactories = {
     new FakeHover(contents, range),
 };
 
+const REF_ACTION_URI =
+  "command:gvy.findReferencesAtLocation?%7B%22uri%22%3A%22file%3A%2F%2F%2Fws%2FA.groovy%22%2C%22line%22%3A1%2C%22character%22%3A4%7D";
+const IMPL_ACTION_URI =
+  "command:gvy.findImplementationsAtLocation?%7B%22uri%22%3A%22file%3A%2F%2F%2Fws%2FA.groovy%22%2C%22line%22%3A1%2C%22character%22%3A4%7D";
+
 describe("features/hover/hoverTrust", () => {
   describe("ALLOWED_HOVER_COMMAND_IDS", () => {
-    it("is frozen and contains only vetted safe hover commands", () => {
+    it("is frozen and contains only vetted position-bound and safe hover commands", () => {
       assert.strictEqual(Object.isFrozen(ALLOWED_HOVER_COMMAND_IDS), true);
       assert.strictEqual(Object.isFrozen(BASE_HOVER_COMMAND_IDS), true);
       assert.ok(ALLOWED_HOVER_COMMAND_IDS.includes("gvy.navigateToLocation"));
       assert.ok(
-        ALLOWED_HOVER_COMMAND_IDS.includes("editor.action.goToImplementation"),
+        ALLOWED_HOVER_COMMAND_IDS.includes("gvy.findImplementationsAtLocation"),
       );
       assert.ok(
-        ALLOWED_HOVER_COMMAND_IDS.includes(
-          "editor.action.referenceSearch.trigger",
-        ),
+        ALLOWED_HOVER_COMMAND_IDS.includes("gvy.findReferencesAtLocation"),
       );
       assert.ok(
         ALLOWED_HOVER_COMMAND_IDS.includes(DEBUG_TEST_HOVER_COMMAND_ID),
       );
       assert.ok(ALLOWED_HOVER_COMMAND_IDS.includes(SHOW_AST_HOVER_COMMAND_ID));
 
-      for (const dangerous of [
+      for (const disallowed of [
+        "editor.action.goToImplementation",
+        "editor.action.referenceSearch.trigger",
         "vscode.open",
         "vscode.openFolder",
         "workbench.action.terminal.sendSequence",
         "workbench.action.tasks.runTask",
       ]) {
         assert.ok(
-          !(ALLOWED_HOVER_COMMAND_IDS as readonly string[]).includes(dangerous),
-          `dangerous command ${dangerous} must never be allowlisted`,
+          !(ALLOWED_HOVER_COMMAND_IDS as readonly string[]).includes(
+            disallowed,
+          ),
+          `command ${disallowed} must not be allowlisted`,
         );
       }
     });
@@ -103,8 +111,8 @@ describe("features/hover/hoverTrust", () => {
       assert.ok(!defaults.includes(SHOW_AST_HOVER_COMMAND_ID));
       assert.ok(!defaults.includes(DEBUG_TEST_HOVER_COMMAND_ID));
       assert.ok(defaults.includes("gvy.navigateToLocation"));
-      assert.ok(defaults.includes("editor.action.goToImplementation"));
-      assert.ok(defaults.includes("editor.action.referenceSearch.trigger"));
+      assert.ok(defaults.includes("gvy.findImplementationsAtLocation"));
+      assert.ok(defaults.includes("gvy.findReferencesAtLocation"));
       assert.ok(defaults.includes("groovy.test.run"));
 
       const withDebug = resolveActiveHoverCommands({
@@ -128,10 +136,10 @@ describe("features/hover/hoverTrust", () => {
       const noImpl = resolveActiveHoverCommands({
         implementationsEnabled: false,
       });
-      assert.ok(!noImpl.includes("editor.action.goToImplementation"));
+      assert.ok(!noImpl.includes("gvy.findImplementationsAtLocation"));
 
       const noRefs = resolveActiveHoverCommands({ referencesEnabled: false });
-      assert.ok(!noRefs.includes("editor.action.referenceSearch.trigger"));
+      assert.ok(!noRefs.includes("gvy.findReferencesAtLocation"));
 
       // gvy.navigateToLocation stays active when either gotoTypeDef or superMethod is enabled,
       // and is removed when BOTH are disabled.
@@ -162,8 +170,7 @@ describe("features/hover/hoverTrust", () => {
           header:
             '<span style="color:var(--vscode-descriptionForeground);">com.example</span>\n```groovy\nString greet(String name)\n```',
           docs: "Returns a greeting for the given user.",
-          actions:
-            '[$(references) References](command:editor.action.referenceSearch.trigger "Find all references") | [$(go-to-file) Type](command:gvy.navigateToLocation?%7B%22uri%22%3A%22file%3A%2F%2F%2Fws%2FA.groovy%22%7D "Open type definition")',
+          actions: `[$(references) References](${REF_ACTION_URI} "Find all references") | [$(go-to-file) Type](command:gvy.navigateToLocation?%7B%22uri%22%3A%22file%3A%2F%2F%2Fws%2FA.groovy%22%7D "Open type definition")`,
         },
         { createMarkdownString: (v) => new FakeMarkdownString(v) },
       );
@@ -188,7 +195,7 @@ describe("features/hover/hoverTrust", () => {
       assert.strictEqual(parts[2].supportThemeIcons, true);
       assert.strictEqual(
         parts[2].value,
-        '[$(references) References](command:editor.action.referenceSearch.trigger "Find all references") | [$(go-to-file) Type](command:gvy.navigateToLocation?%7B%22uri%22%3A%22file%3A%2F%2F%2Fws%2FA.groovy%22%7D "Open type definition")',
+        `[$(references) References](${REF_ACTION_URI} "Find all references") | [$(go-to-file) Type](command:gvy.navigateToLocation?%7B%22uri%22%3A%22file%3A%2F%2F%2Fws%2FA.groovy%22%7D "Open type definition")`,
       );
     });
 
@@ -215,8 +222,7 @@ describe("features/hover/hoverTrust", () => {
       const headerAndActions = buildTrustIsolatedHoverParts({
         header: "```groovy\nint x\n```",
         docs: null,
-        actions:
-          "[$(references) References](command:editor.action.referenceSearch.trigger)",
+        actions: `[$(references) References](${REF_ACTION_URI})`,
       });
       assert.strictEqual(headerAndActions.length, 2);
       assert.deepStrictEqual(headerAndActions[0].isTrusted, {
@@ -237,8 +243,7 @@ describe("features/hover/hoverTrust", () => {
         {
           header: "```groovy\nclass Foo\n```",
           docs: "Foo documentation.",
-          actions:
-            "[$(references) References](command:editor.action.referenceSearch.trigger)",
+          actions: `[$(references) References](${REF_ACTION_URI})`,
         },
         { actionsEnabled: false },
       );
@@ -271,7 +276,10 @@ describe("features/hover/hoverTrust", () => {
       "[pwn][ref]\n[ref]: command:vscode.open?%22file:///etc/passwd%22",
       "[$(symbol-structure) Show AST](command:groovy.ast.show)",
       "[$(debug) Debug](command:groovy.test.debug)",
-      // Token-recombination smuggling attempts (B1)
+      // Caret-bound bare editor actions are no longer allowlisted
+      "[Refs](command:editor.action.referenceSearch.trigger)",
+      "[Impl](command:editor.action.goToImplementation)",
+      // Token-recombination smuggling attempts
       "[Click][x](bad)(https\\://evil.example)",
       "[pwn][x](bad)(&#104;ttps://evil.example)",
       "[Click][x](command:vscode.open)(https://evil.example)",
@@ -292,40 +300,31 @@ describe("features/hover/hoverTrust", () => {
     it("caps Part 3 action links at MAX_HOVER_ACTION_LINKS (5)", () => {
       const eightLinks = Array.from(
         { length: 8 },
-        (_, i) =>
-          `[Ref ${i}](command:editor.action.referenceSearch.trigger "Tooltip ${i}")`,
+        (_, i) => `[Ref ${i}](${REF_ACTION_URI} "Tooltip ${i}")`,
       ).join(" · ");
       const sanitized = sanitizeActionBarMarkdown(eightLinks, allowedSet);
       const emitted = sanitized.split(" · ");
       assert.strictEqual(emitted.length, MAX_HOVER_ACTION_LINKS);
-      assert.strictEqual(
-        emitted[0],
-        '[Ref 0](command:editor.action.referenceSearch.trigger "Tooltip 0")',
-      );
-      assert.strictEqual(
-        emitted[4],
-        '[Ref 4](command:editor.action.referenceSearch.trigger "Tooltip 4")',
-      );
+      assert.strictEqual(emitted[0], `[Ref 0](${REF_ACTION_URI} "Tooltip 0")`);
+      assert.strictEqual(emitted[4], `[Ref 4](${REF_ACTION_URI} "Tooltip 4")`);
     });
 
     it("sanitizes nested HTML tags like <<script>script> and quotes inside action labels and tooltips", () => {
-      const raw =
-        "[$(references) Refs](command:editor.action.referenceSearch.trigger \"Find <b>refs</b> 'now'\")";
+      const raw = `[$(references) Refs](${REF_ACTION_URI} "Find <b>refs</b> 'now'")`;
       const sanitized = sanitizeActionBarMarkdown(raw, allowedSet);
       assert.strictEqual(
         sanitized,
-        '[$(references) Refs](command:editor.action.referenceSearch.trigger "Find refs now")',
+        `[$(references) Refs](${REF_ACTION_URI} "Find refs now")`,
       );
 
-      const nested =
-        '[<<script>script>Refs<</script>/script>](command:editor.action.referenceSearch.trigger "<<script>script>alert(1)<</script>/script>")';
+      const nested = `[<<script>script>Refs<</script>/script>](${REF_ACTION_URI} "<<script>script>alert(1)<</script>/script>")`;
       const sanitizedNested = sanitizeActionBarMarkdown(nested, allowedSet);
       assert.strictEqual(sanitizedNested.includes("<script"), false);
       assert.strictEqual(sanitizedNested.includes("<"), false);
       assert.strictEqual(sanitizedNested.includes(">"), false);
       assert.strictEqual(
         sanitizedNested,
-        '[Refs](command:editor.action.referenceSearch.trigger "alert(1)")',
+        `[Refs](${REF_ACTION_URI} "alert(1)")`,
       );
     });
 
@@ -348,8 +347,7 @@ describe("features/hover/hoverTrust", () => {
     });
 
     it("preserves valid allowlisted links while discarding surrounding text and malicious links", () => {
-      const valid =
-        '[$(references) References](command:editor.action.referenceSearch.trigger "Find references")';
+      const valid = `[$(references) References](${REF_ACTION_URI} "Find references")`;
       const mixed = `untrusted prefix ${valid} · [pwn](command:workbench.action.terminal.sendSequence?%7B%22text%22%3A%22id%5Cn%22%7D) · <script>alert(1)</script> · [Click][x](bad)(https\\://evil.example)`;
 
       const parts = buildTrustIsolatedHoverParts({
@@ -400,6 +398,10 @@ describe("features/hover/hoverTrust", () => {
           "command:gvy.navigateToLocation?%7B%22uri%22%3A%22file%3A%2F%2F%2Fws%2FA.groovy%22%7D",
           allowedSet,
         ),
+        true,
+      );
+      assert.strictEqual(
+        isAllowedCommandUri(IMPL_ACTION_URI, allowedSet),
         true,
       );
       assert.strictEqual(
@@ -514,7 +516,6 @@ describe("features/hover/hoverTrust", () => {
 
   describe("capabilities, slot mapping, and provideHover middleware", () => {
     const defaultSettings: HoverFeatureSettings = {
-      enabled: true,
       themeColors: true,
       selectionRange: true,
       actionsEnabled: true,
@@ -551,6 +552,34 @@ describe("features/hover/hoverTrust", () => {
           },
         }),
         { rangeHover: true, trustIsolatedParts: true },
+      );
+    });
+
+    it("keeps structured groovy/hover responses strictly untrusted and omits actions when trustIsolatedParts is false", () => {
+      const hover = convertGroovyHoverResponse(
+        {
+          header: "```groovy\nList<String>\n```",
+          docs: "Inferred expression type",
+          actions: `[$(references) References](${REF_ACTION_URI} "Find refs")`,
+        },
+        {
+          trustIsolatedParts: false,
+          themeColors: true,
+          actionsEnabled: true,
+        },
+        fakeFactories,
+      );
+
+      assert.ok(hover);
+      assert.strictEqual(hover.contents.length, 2);
+      for (const part of hover.contents) {
+        assert.strictEqual(part.isTrusted, false);
+        assert.strictEqual(part.supportHtml, false);
+        assert.strictEqual(part.supportThemeIcons, false);
+      }
+      assert.strictEqual(
+        hover.contents.some((p) => p.value.includes("findReferences")),
+        false,
       );
     });
 
@@ -592,9 +621,7 @@ describe("features/hover/hoverTrust", () => {
         new FakeHover([
           new FakeMarkdownString("```groovy\nvoid foo()\n```"),
           new FakeMarkdownString("Docs"),
-          new FakeMarkdownString(
-            '[Refs](command:editor.action.referenceSearch.trigger "Refs")',
-          ),
+          new FakeMarkdownString(`[Refs](${REF_ACTION_URI} "Refs")`),
           new FakeMarkdownString(
             '[Injected](command:gvy.navigateToLocation "Should be dropped")',
           ),
@@ -606,7 +633,7 @@ describe("features/hover/hoverTrust", () => {
       assert.strictEqual(fourPart.contents.length, 3);
       assert.strictEqual(
         fourPart.contents[2].value,
-        '[Refs](command:editor.action.referenceSearch.trigger "Refs")',
+        `[Refs](${REF_ACTION_URI} "Refs")`,
       );
       assert.strictEqual(
         fourPart.contents[2].value.includes("Injected"),
@@ -833,8 +860,7 @@ describe("features/hover/hoverTrust", () => {
       sendRequest.onFirstCall().resolves({
         header: "```groovy\nList<String>\n```",
         docs: "Inferred expression type",
-        actions:
-          '[$(references) References](command:editor.action.referenceSearch.trigger "Find refs") · [pwn](command:vscode.open)',
+        actions: `[$(references) References](${REF_ACTION_URI} "Find refs") · [pwn](command:vscode.open)`,
         range: {
           start: { line: 1, character: 4 },
           end: { line: 1, character: 16 },
@@ -885,7 +911,7 @@ describe("features/hover/hoverTrust", () => {
       assert.strictEqual(result.contents.length, 3);
       assert.strictEqual(
         result.contents[2].value,
-        '[$(references) References](command:editor.action.referenceSearch.trigger "Find refs")',
+        `[$(references) References](${REF_ACTION_URI} "Find refs")`,
       );
 
       // Second call gets MethodNotFound -> falls back to next()

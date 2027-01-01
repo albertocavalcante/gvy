@@ -8,7 +8,11 @@ import {
   LSPErrorCodes,
   ResponseError,
 } from "vscode-languageserver-protocol";
-import { NAVIGATE_TO_LOCATION_COMMAND } from "../../commands/constants";
+import {
+  FIND_IMPLEMENTATIONS_AT_LOCATION_COMMAND,
+  FIND_REFERENCES_AT_LOCATION_COMMAND,
+  NAVIGATE_TO_LOCATION_COMMAND,
+} from "../../commands/constants";
 import { normalizeUriForComparison, toProtocolUri } from "../../server/uri";
 
 /**
@@ -17,8 +21,8 @@ import { normalizeUriForComparison, toProtocolUri } from "../../server/uri";
  */
 export const BASE_HOVER_COMMAND_IDS = Object.freeze([
   NAVIGATE_TO_LOCATION_COMMAND,
-  "editor.action.goToImplementation",
-  "editor.action.referenceSearch.trigger",
+  FIND_IMPLEMENTATIONS_AT_LOCATION_COMMAND,
+  FIND_REFERENCES_AT_LOCATION_COMMAND,
   "groovy.test.run",
   "groovy.test.runWithCoverage",
   "groovy.runFile",
@@ -164,6 +168,7 @@ export interface StructuredHoverResponse {
   header?: string | null;
   docs?: string | null;
   actions?: string | null;
+  expressionType?: string | null;
   range?: LspRange | null;
 }
 
@@ -179,7 +184,6 @@ export interface HoverSelectionCheck {
 }
 
 export interface HoverFeatureSettings {
-  enabled: boolean;
   themeColors: boolean;
   selectionRange: boolean;
   actionsEnabled: boolean;
@@ -226,10 +230,10 @@ export function resolveActiveHoverCommands(
       if (id === NAVIGATE_TO_LOCATION_COMMAND) {
         return allowNavigation;
       }
-      if (id === "editor.action.goToImplementation") {
+      if (id === FIND_IMPLEMENTATIONS_AT_LOCATION_COMMAND) {
         return allowImplementations;
       }
-      if (id === "editor.action.referenceSearch.trigger") {
+      if (id === FIND_REFERENCES_AT_LOCATION_COMMAND) {
         return allowReferences;
       }
       return false;
@@ -861,6 +865,20 @@ export function convertGroovyHoverResponse<
   }
 
   if (isStructuredHoverResponse(raw)) {
+    const range = toVscodeRange(raw.range, factories.createRange);
+    if (!options.trustIsolatedParts) {
+      // Server advertised rangeHover without trustIsolatedParts: omit action
+      // links and keep header/docs strictly untrusted (`isTrusted = false`).
+      const untrusted = buildUntrustedMarkdownParts(
+        [raw.header, raw.docs].filter(
+          (part): part is string => typeof part === "string",
+        ),
+        factories.createMarkdownString,
+      );
+      return untrusted.length > 0
+        ? factories.createHover(untrusted, range)
+        : null;
+    }
     const parts = buildTrustIsolatedHoverParts(
       {
         header: raw.header,
@@ -875,10 +893,7 @@ export function convertGroovyHoverResponse<
     if (parts.length === 0) {
       return null;
     }
-    return factories.createHover(
-      parts,
-      toVscodeRange(raw.range, factories.createRange),
-    );
+    return factories.createHover(parts, range);
   }
 
   const lspHover = raw as { contents?: unknown; range?: LspRange | null };
@@ -1005,10 +1020,6 @@ export function createHoverMiddleware(
     }
 
     const settings = deps.getHoverSettings();
-    if (!settings.enabled) {
-      return null;
-    }
-
     const client = deps.getClient();
     const serverCaps = readGroovyHoverServerCapabilities(
       client?.initializeResult,

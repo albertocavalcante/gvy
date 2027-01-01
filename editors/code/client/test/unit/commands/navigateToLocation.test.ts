@@ -4,6 +4,8 @@
 import * as assert from "assert";
 import * as sinon from "sinon";
 import {
+  executeFindImplementationsAtLocation,
+  executeFindReferencesAtLocation,
   executeNavigateToLocation,
   validateNavigateToLocationArgs,
 } from "../../../src/commands/navigateToLocation";
@@ -19,6 +21,13 @@ class FakeSelection {
   constructor(
     public readonly anchor: FakePosition,
     public readonly active: FakePosition,
+  ) {}
+}
+
+class FakeLocation {
+  constructor(
+    public readonly uri: unknown,
+    public readonly range: { start: FakePosition; end: FakePosition },
   ) {}
 }
 
@@ -134,6 +143,7 @@ describe("commands/navigateToLocation", () => {
         "file:///workspace/project/src/../../etc/passwd",
         "file:///workspace/project/%2e%2e/%2e%2e/etc/passwd",
         "file:///workspace/project/%252e%252e/etc/passwd",
+        "file:///workspace/project/100%25/%252e%252e/etc/passwd",
         "file:///workspace/project/src/../Main.groovy",
         "jar:file:///cache/lib-sources.jar!/../../etc/passwd",
         "jar:file:///cache/lib-sources.jar!/%252e%252e/etc/passwd",
@@ -271,6 +281,25 @@ describe("commands/navigateToLocation", () => {
         assert.strictEqual(nonExistentInSymlinkDir.reason, "outside-workspace");
       }
 
+      // Symlink to a differently-cased sibling directory on a case-sensitive macOS volume must be rejected
+      const caseSensitiveDarwinEscape = validateNavigateToLocationArgs(
+        { uri: "file:///ws/Project/link.groovy" },
+        {
+          workspaceRoots: ["/ws/Project"],
+          openDocumentUris: [],
+          platform: "darwin",
+          realpathSync: (p: string) =>
+            p === "/ws/Project/link.groovy" ? "/ws/project/Secret.groovy" : p,
+        },
+      );
+      assert.strictEqual(caseSensitiveDarwinEscape.valid, false);
+      if (!caseSensitiveDarwinEscape.valid) {
+        assert.strictEqual(
+          caseSensitiveDarwinEscape.reason,
+          "outside-workspace",
+        );
+      }
+
       // Unresolvable workspace root fails closed
       const unresolvableRoot = validateNavigateToLocationArgs(
         { uri: "file:///workspace/project/src/Main.groovy" },
@@ -325,9 +354,11 @@ describe("commands/navigateToLocation", () => {
   });
 
   describe("validateNavigateToLocationArgs — valid URIs", () => {
-    it("accepts in-workspace file URIs, already-open document URIs, and read-only virtual source schemes", () => {
+    it("accepts in-workspace file URIs (including literal %25 filenames), already-open document URIs, and virtual source schemes", () => {
       const accepted = [
         "file:///workspace/project/src/Main.groovy",
+        "file:///workspace/project/..hidden/Main.groovy",
+        "file:///workspace/project/100%25/Main.groovy",
         "file:///readonly-cache/External.groovy",
         "untitled:Untitled-1",
         "jar:file:///cache/lib-sources.jar!/com/example/Greeter.java",
@@ -426,6 +457,233 @@ describe("commands/navigateToLocation", () => {
       assert.strictEqual(ok, false);
       assert.ok(openTextDocument.notCalled);
       assert.ok(showTextDocument.notCalled);
+    });
+  });
+
+  describe("position-bound provider commands (implementations & references)", () => {
+    it("queries implementations at the hovered symbol position rather than the editor caret", async () => {
+      const targetUri = {
+        toString: () => "file:///workspace/project/src/Service.groovy",
+      };
+      const impl1 = {
+        uri: { toString: () => "file:///workspace/project/src/ImplA.groovy" },
+        range: {
+          start: new FakePosition(4, 2),
+          end: new FakePosition(4, 10),
+        },
+      };
+      const impl2 = {
+        targetUri: {
+          toString: () => "file:///workspace/project/src/ImplB.groovy",
+        },
+        targetSelectionRange: {
+          start: new FakePosition(8, 0),
+          end: new FakePosition(8, 5),
+        },
+      };
+      const executeCommand = sinon.stub();
+      executeCommand
+        .withArgs("vscode.executeImplementationProvider")
+        .resolves([impl1, impl2]);
+      executeCommand.withArgs("editor.action.showReferences").resolves();
+
+      const fakeDoc = {
+        lineCount: 30,
+        lineAt: () => ({ text: "interface Service { void bar() }" }),
+      };
+
+      const ok = await executeFindImplementationsAtLocation(
+        {
+          uri: "file:///workspace/project/src/Service.groovy",
+          line: 12,
+          character: 25,
+        },
+        {
+          workspace: {
+            workspaceFolders: [{ uri: { fsPath: workspaceRoot } }] as never,
+            textDocuments: [],
+            openTextDocument: sinon.stub().resolves(fakeDoc) as never,
+          },
+          window: {
+            showTextDocument: sinon.stub().resolves() as never,
+            showInformationMessage: sinon.stub() as never,
+          },
+          commands: { executeCommand: executeCommand as never },
+          Uri: { parse: () => targetUri as never },
+          Position: FakePosition as never,
+          Selection: FakeSelection as never,
+          Location: FakeLocation as never,
+          realpathSync: (p: string) => p,
+          platform: "darwin",
+        },
+      );
+
+      assert.strictEqual(ok, true);
+      assert.strictEqual(
+        executeCommand.firstCall.args[0],
+        "vscode.executeImplementationProvider",
+      );
+      assert.strictEqual(executeCommand.firstCall.args[1], targetUri);
+      assert.deepStrictEqual(
+        executeCommand.firstCall.args[2],
+        new FakePosition(12, 25),
+      );
+      assert.strictEqual(
+        executeCommand.secondCall.args[0],
+        "editor.action.showReferences",
+      );
+      assert.strictEqual(executeCommand.secondCall.args[3].length, 2);
+    });
+
+    it("opens a single implementation directly and reports cleanly when none exist", async () => {
+      const targetUri = {
+        toString: () => "file:///workspace/project/src/Service.groovy",
+      };
+      const implUri = {
+        toString: () => "file:///workspace/project/src/OnlyImpl.groovy",
+      };
+      const implDoc = {
+        lineCount: 10,
+        lineAt: () => ({ text: "class Impl {}" }),
+      };
+      const openTextDocument = sinon.stub();
+      openTextDocument.onFirstCall().resolves(implDoc);
+      openTextDocument.onSecondCall().resolves(implDoc);
+      const showTextDocument = sinon.stub().resolves();
+      const showInformationMessage = sinon.stub();
+      const executeCommand = sinon.stub();
+      executeCommand.onFirstCall().resolves([
+        {
+          uri: implUri,
+          range: {
+            start: new FakePosition(3, 6),
+            end: new FakePosition(3, 10),
+          },
+        },
+      ]);
+      executeCommand.onSecondCall().resolves([]);
+
+      const deps = {
+        workspace: {
+          workspaceFolders: [{ uri: { fsPath: workspaceRoot } }] as never,
+          textDocuments: [],
+          openTextDocument: openTextDocument as never,
+        },
+        window: {
+          showTextDocument: showTextDocument as never,
+          showInformationMessage: showInformationMessage as never,
+        },
+        commands: { executeCommand: executeCommand as never },
+        Uri: { parse: () => targetUri as never },
+        Position: FakePosition as never,
+        Selection: FakeSelection as never,
+        Location: FakeLocation as never,
+        realpathSync: (p: string) => p,
+        platform: "darwin" as NodeJS.Platform,
+      };
+
+      assert.strictEqual(
+        await executeFindImplementationsAtLocation(
+          {
+            uri: "file:///workspace/project/src/Service.groovy",
+            line: 2,
+            character: 4,
+          },
+          deps,
+        ),
+        true,
+      );
+      assert.ok(showTextDocument.calledOnce);
+
+      openTextDocument.onThirdCall().resolves(implDoc);
+      assert.strictEqual(
+        await executeFindImplementationsAtLocation(
+          {
+            uri: "file:///workspace/project/src/Service.groovy",
+            line: 2,
+            character: 4,
+          },
+          deps,
+        ),
+        true,
+      );
+      assert.ok(
+        showInformationMessage.calledOnceWithExactly(
+          "No implementations found.",
+        ),
+      );
+    });
+
+    it("queries references at the hovered symbol position and rejects untrusted URIs", async () => {
+      const targetUri = {
+        toString: () => "file:///workspace/project/src/Main.groovy",
+      };
+      const refLoc = {
+        uri: targetUri,
+        range: {
+          start: new FakePosition(9, 2),
+          end: new FakePosition(9, 5),
+        },
+      };
+      const executeCommand = sinon.stub();
+      executeCommand
+        .withArgs("vscode.executeReferenceProvider")
+        .resolves([refLoc]);
+      executeCommand.withArgs("editor.action.showReferences").resolves();
+      const fakeDoc = {
+        lineCount: 20,
+        lineAt: () => ({ text: "def bar = foo()" }),
+      };
+
+      const deps = {
+        workspace: {
+          workspaceFolders: [{ uri: { fsPath: workspaceRoot } }] as never,
+          textDocuments: [],
+          openTextDocument: sinon.stub().resolves(fakeDoc) as never,
+        },
+        window: {
+          showTextDocument: sinon.stub().resolves() as never,
+          showInformationMessage: sinon.stub() as never,
+        },
+        commands: { executeCommand: executeCommand as never },
+        Uri: { parse: () => targetUri as never },
+        Position: FakePosition as never,
+        Selection: FakeSelection as never,
+        Location: FakeLocation as never,
+        realpathSync: (p: string) => p,
+        platform: "darwin" as NodeJS.Platform,
+      };
+
+      const ok = await executeFindReferencesAtLocation(
+        {
+          uri: "file:///workspace/project/src/Main.groovy",
+          line: 7,
+          character: 4,
+        },
+        deps,
+      );
+      assert.strictEqual(ok, true);
+      assert.strictEqual(
+        executeCommand.firstCall.args[0],
+        "vscode.executeReferenceProvider",
+      );
+      assert.strictEqual(executeCommand.firstCall.args[1], targetUri);
+      assert.deepStrictEqual(
+        executeCommand.firstCall.args[2],
+        new FakePosition(7, 4),
+      );
+      assert.strictEqual(
+        executeCommand.secondCall.args[0],
+        "editor.action.showReferences",
+      );
+
+      // Disallowed URI is rejected without executing provider
+      const rejected = await executeFindReferencesAtLocation(
+        { uri: "file:///etc/passwd", line: 0, character: 0 },
+        deps,
+      );
+      assert.strictEqual(rejected, false);
+      assert.strictEqual(executeCommand.callCount, 2);
     });
   });
 });

@@ -7,7 +7,11 @@ import { fileURLToPath } from "url";
 import type * as vscode from "vscode";
 import { normalizeUriForComparison, toProtocolUri } from "../server/uri";
 
-export { NAVIGATE_TO_LOCATION_COMMAND } from "./constants";
+export {
+  FIND_IMPLEMENTATIONS_AT_LOCATION_COMMAND,
+  FIND_REFERENCES_AT_LOCATION_COMMAND,
+  NAVIGATE_TO_LOCATION_COMMAND,
+} from "./constants";
 
 /**
  * Explicitly allowed URI schemes for hover-triggered location navigation.
@@ -85,7 +89,8 @@ function hasTraversalSegment(value: string): boolean {
 /**
  * Decodes percent-encoding iteratively (up to `MAX_DECODE_PASSES`) and returns
  * every distinct intermediate/final decoded form so single- and double-encoded
- * traversal (`%2e%2e`, `%252e%252e`) and NUL bytes (`%2500`) are caught.
+ * traversal (`%2e%2e`, `%252e%252e`) and NUL bytes (`%2500`) are caught while
+ * preserving valid filenames containing literal `%` (e.g. `100%25` -> `100%`).
  */
 function decodeUriForms(value: string): string[] | undefined {
   const forms: string[] = [value];
@@ -95,7 +100,16 @@ function decodeUriForms(value: string): string[] | undefined {
     try {
       next = decodeURIComponent(current);
     } catch {
-      return undefined;
+      if (pass === 0) {
+        // Malformed percent-encoding in the raw input URI is always rejected.
+        return undefined;
+      }
+      // After pass 1, a valid literal `%` (from `%25`) can make full
+      // decodeURIComponent throw; still decode any remaining ASCII escapes
+      // (such as `%2e` / `%00` left by `%252e` / `%2500`) to catch double-encoding.
+      next = current.replace(/%[0-7][0-9A-Fa-f]/g, (hex) =>
+        decodeURIComponent(hex),
+      );
     }
     if (containsControlChars(next)) {
       return undefined;
@@ -137,17 +151,21 @@ function isPathInsideRoot(
   const normalizedRoot = pathApi.resolve(rootPath);
   const normalizedTarget = pathApi.resolve(targetPath);
 
+  // Only fold case on win32; on darwin, realpathSync already returns canonical
+  // on-disk casing on case-insensitive APFS/HFS+ while preserving distinct case
+  // on case-sensitive macOS volumes.
   const cmpRoot =
-    platform === "win32" || platform === "darwin"
-      ? normalizedRoot.toLowerCase()
-      : normalizedRoot;
+    platform === "win32" ? normalizedRoot.toLowerCase() : normalizedRoot;
   const cmpTarget =
-    platform === "win32" || platform === "darwin"
-      ? normalizedTarget.toLowerCase()
-      : normalizedTarget;
+    platform === "win32" ? normalizedTarget.toLowerCase() : normalizedTarget;
 
   const rel = pathApi.relative(cmpRoot, cmpTarget);
-  return rel === "" || (!rel.startsWith("..") && !pathApi.isAbsolute(rel));
+  return (
+    rel === "" ||
+    (rel !== ".." &&
+      !rel.startsWith(`..${pathApi.sep}`) &&
+      !pathApi.isAbsolute(rel))
+  );
 }
 
 function tryRealpath(
@@ -467,14 +485,25 @@ export interface NavigateToLocationDeps {
   platform?: NodeJS.Platform;
 }
 
-/**
- * Validates `args` and navigates to the target document and clamped position.
- * Returns `true` when navigation succeeds, or `false` when rejected or failed.
- */
-export async function executeNavigateToLocation(
+export interface ProviderAtLocationDeps extends NavigateToLocationDeps {
+  window: Pick<
+    typeof vscode.window,
+    "showTextDocument" | "showInformationMessage"
+  >;
+  commands: Pick<typeof vscode.commands, "executeCommand">;
+  Location: typeof vscode.Location;
+}
+
+interface ResolvedTarget {
+  uri: vscode.Uri;
+  document: vscode.TextDocument;
+  position: vscode.Position;
+}
+
+async function resolveValidatedTarget(
   args: unknown,
   deps: NavigateToLocationDeps,
-): Promise<boolean> {
+): Promise<ResolvedTarget | undefined> {
   const workspaceRoots = (deps.workspace.workspaceFolders ?? []).map(
     (folder) => folder.uri.fsPath,
   );
@@ -489,14 +518,14 @@ export async function executeNavigateToLocation(
     platform: deps.platform,
   });
   if (!validation.valid) {
-    return false;
+    return undefined;
   }
 
   let parsedUri: vscode.Uri;
   try {
     parsedUri = deps.Uri.parse(validation.location.uri, true);
   } catch {
-    return false;
+    return undefined;
   }
 
   try {
@@ -510,8 +539,147 @@ export async function executeNavigateToLocation(
       lineLength,
     );
     const position = new deps.Position(clampedLine, clampedCharacter);
-    const selection = new deps.Selection(position, position);
-    await deps.window.showTextDocument(document, { selection, preview: true });
+    return { uri: parsedUri, document, position };
+  } catch {
+    return undefined;
+  }
+}
+
+function normalizeProviderLocations(
+  raw: unknown,
+  LocationCtor: typeof vscode.Location,
+): vscode.Location[] {
+  const items = Array.isArray(raw) ? raw : raw ? [raw] : [];
+  const locations: vscode.Location[] = [];
+
+  for (const item of items) {
+    if (!item || typeof item !== "object") {
+      continue;
+    }
+    const candidate = item as {
+      uri?: vscode.Uri;
+      range?: vscode.Range;
+      targetUri?: vscode.Uri;
+      targetSelectionRange?: vscode.Range;
+      targetRange?: vscode.Range;
+    };
+    if (candidate.uri && candidate.range) {
+      locations.push(new LocationCtor(candidate.uri, candidate.range));
+    } else if (
+      candidate.targetUri &&
+      (candidate.targetSelectionRange || candidate.targetRange)
+    ) {
+      locations.push(
+        new LocationCtor(
+          candidate.targetUri,
+          (candidate.targetSelectionRange ?? candidate.targetRange)!,
+        ),
+      );
+    }
+  }
+  return locations;
+}
+
+/**
+ * Validates `args` and navigates to the target document and clamped position.
+ * Returns `true` when navigation succeeds, or `false` when rejected or failed.
+ */
+export async function executeNavigateToLocation(
+  args: unknown,
+  deps: NavigateToLocationDeps,
+): Promise<boolean> {
+  const target = await resolveValidatedTarget(args, deps);
+  if (!target) {
+    return false;
+  }
+
+  try {
+    const selection = new deps.Selection(target.position, target.position);
+    await deps.window.showTextDocument(target.document, {
+      selection,
+      preview: true,
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Validates `args`, queries `vscode.executeImplementationProvider` at the hovered
+ * symbol's exact `(uri, line, character)` (independent of the editor caret), and
+ * navigates to a single implementation or opens the references peek view.
+ */
+export async function executeFindImplementationsAtLocation(
+  args: unknown,
+  deps: ProviderAtLocationDeps,
+): Promise<boolean> {
+  const target = await resolveValidatedTarget(args, deps);
+  if (!target) {
+    return false;
+  }
+
+  try {
+    const raw = await deps.commands.executeCommand(
+      "vscode.executeImplementationProvider",
+      target.uri,
+      target.position,
+    );
+    const locations = normalizeProviderLocations(raw, deps.Location);
+    if (locations.length === 0) {
+      deps.window.showInformationMessage("No implementations found.");
+      return true;
+    }
+    if (locations.length === 1) {
+      const only = locations[0];
+      const implDoc = await deps.workspace.openTextDocument(only.uri);
+      const selection = new deps.Selection(only.range.start, only.range.start);
+      await deps.window.showTextDocument(implDoc, { selection, preview: true });
+      return true;
+    }
+    await deps.commands.executeCommand(
+      "editor.action.showReferences",
+      target.uri,
+      target.position,
+      locations,
+    );
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Validates `args`, queries `vscode.executeReferenceProvider` at the hovered
+ * symbol's exact `(uri, line, character)` (independent of the editor caret), and
+ * opens the references peek view.
+ */
+export async function executeFindReferencesAtLocation(
+  args: unknown,
+  deps: ProviderAtLocationDeps,
+): Promise<boolean> {
+  const target = await resolveValidatedTarget(args, deps);
+  if (!target) {
+    return false;
+  }
+
+  try {
+    const raw = await deps.commands.executeCommand(
+      "vscode.executeReferenceProvider",
+      target.uri,
+      target.position,
+    );
+    const locations = normalizeProviderLocations(raw, deps.Location);
+    if (locations.length === 0) {
+      deps.window.showInformationMessage("No references found.");
+      return true;
+    }
+    await deps.commands.executeCommand(
+      "editor.action.showReferences",
+      target.uri,
+      target.position,
+      locations,
+    );
     return true;
   } catch {
     return false;

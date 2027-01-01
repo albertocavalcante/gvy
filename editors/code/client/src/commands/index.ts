@@ -4,6 +4,7 @@
 import {
   ExtensionContext,
   CancellationTokenSource,
+  Location,
   commands,
   Disposable,
   window,
@@ -21,11 +22,17 @@ import { UpdateService } from "../features/update/UpdateService";
 import { showStatusMenu, getStatusBarManager } from "../ui/statusBar";
 import { toggleDebugLogs, selectLogLevel } from "./logLevel";
 import {
+  FIND_IMPLEMENTATIONS_AT_LOCATION_COMMAND,
+  FIND_REFERENCES_AT_LOCATION_COMMAND,
   NAVIGATE_TO_LOCATION_COMMAND,
   RETRY_DEPENDENCY_RESOLUTION,
   SHOW_EXPRESSION_TYPE_COMMAND,
 } from "./constants";
-import { executeNavigateToLocation } from "./navigateToLocation";
+import {
+  executeFindImplementationsAtLocation,
+  executeFindReferencesAtLocation,
+  executeNavigateToLocation,
+} from "./navigateToLocation";
 import { executeShowExpressionType } from "./showExpressionType";
 import { registerJavaCommands } from "../java/commands";
 
@@ -33,6 +40,8 @@ import { registerJavaCommands } from "../java/commands";
 export {
   RETRY_DEPENDENCY_RESOLUTION,
   NAVIGATE_TO_LOCATION_COMMAND,
+  FIND_IMPLEMENTATIONS_AT_LOCATION_COMMAND,
+  FIND_REFERENCES_AT_LOCATION_COMMAND,
   SHOW_EXPRESSION_TYPE_COMMAND,
 } from "./constants";
 
@@ -258,19 +267,36 @@ export function registerCommands(
   );
   disposables.push(retryDependencyResolutionCommand);
 
-  // Register validated hover navigation command (internal, not in Command Palette)
+  // Register validated hover navigation and position-bound provider commands (internal)
+  const locationCommandDeps = {
+    workspace,
+    window,
+    commands,
+    Uri,
+    Position,
+    Selection,
+    Location,
+  };
   const navigateToLocationCommand = commands.registerCommand(
     NAVIGATE_TO_LOCATION_COMMAND,
     async (args: unknown) =>
-      executeNavigateToLocation(args, {
-        workspace,
-        window,
-        Uri,
-        Position,
-        Selection,
-      }),
+      executeNavigateToLocation(args, locationCommandDeps),
   );
   disposables.push(navigateToLocationCommand);
+
+  const findImplementationsAtLocationCommand = commands.registerCommand(
+    FIND_IMPLEMENTATIONS_AT_LOCATION_COMMAND,
+    async (args: unknown) =>
+      executeFindImplementationsAtLocation(args, locationCommandDeps),
+  );
+  disposables.push(findImplementationsAtLocationCommand);
+
+  const findReferencesAtLocationCommand = commands.registerCommand(
+    FIND_REFERENCES_AT_LOCATION_COMMAND,
+    async (args: unknown) =>
+      executeFindReferencesAtLocation(args, locationCommandDeps),
+  );
+  disposables.push(findReferencesAtLocationCommand);
 
   // Register expression type inspection command (literal kept for manifest.test.ts regex check)
   const showExpressionTypeCommand = commands.registerCommand(
