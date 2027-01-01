@@ -16,8 +16,15 @@ import com.github.albertocavalcante.gvy.gls.providers.hover.model.SemanticNote
 import com.github.albertocavalcante.gvy.gls.providers.hover.model.SignatureBlock
 import com.github.albertocavalcante.gvy.semantics.SemanticType
 import com.github.albertocavalcante.gvy.semantics.SemanticTypeFormatter
+import com.github.albertocavalcante.gvy.semantics.native.CompositeTraitInfo
+import com.github.albertocavalcante.gvy.semantics.native.DestructuredVariableInfo
 import com.github.albertocavalcante.gvy.semantics.native.GroovySemantics
+import com.github.albertocavalcante.gvy.semantics.native.detectCompositeTraitBinding
+import com.github.albertocavalcante.gvy.semantics.native.detectCompositeTraitExpression
 import com.github.albertocavalcante.gvy.semantics.native.displayName
+import com.github.albertocavalcante.gvy.semantics.native.findDestructuringDeclaration
+import com.github.albertocavalcante.gvy.semantics.native.resolveDestructuredDeclaration
+import com.github.albertocavalcante.gvy.semantics.native.resolveDestructuredVariable
 import com.github.albertocavalcante.gvy.semantics.toSemanticType
 import org.codehaus.groovy.ast.ClassHelper
 import org.codehaus.groovy.ast.ClassNode
@@ -50,19 +57,37 @@ internal object ExpressionNodeRenderer {
         moduleNode: ModuleNode?,
         semantics: GroovySemantics,
     ): HoverModel {
-        if (!node.type.isDynamic() || node.declaresObject()) {
-            return HoverModel(
+        val special = moduleNode?.let { renderSpecialVariableModel(node, it, semantics) }
+        if (special != null) return special
+
+        return if (!node.type.isDynamic() || node.declaresObject()) {
+            HoverModel(
                 kind = HoverSymbolKind.LOCAL_VARIABLE,
                 signature = SignatureBlock("${SignatureFormatter.formatType(node.writtenType())} ${node.name}"),
             )
-        }
-
-        val type = if (moduleNode != null) {
-            semantics.resolveType(node, moduleNode)
         } else {
-            node.type.toSemanticType()
+            val type = if (moduleNode != null) {
+                semantics.resolveType(node, moduleNode)
+            } else {
+                node.type.toSemanticType()
+            }
+            buildDynamicLocalModel(node.name, type)
         }
-        return buildDynamicLocalModel(node.name, type)
+    }
+
+    private fun renderSpecialVariableModel(
+        node: VariableExpression,
+        moduleNode: ModuleNode,
+        semantics: GroovySemantics,
+    ): HoverModel? {
+        val traitInfo = detectCompositeTraitBinding(node, moduleNode) { expr ->
+            resolveBaseExprTypeForTrait(expr, moduleNode, semantics)
+        }
+        if (traitInfo != null) return renderCompositeTraitCard(traitInfo, variableName = node.name)
+
+        return findDestructuringDeclaration(node, moduleNode)?.let { decl ->
+            semantics.resolveDestructuredVariable(node, decl, moduleNode)?.let(::buildDestructuredVariableModel)
+        }
     }
 
     fun renderDeclarationExpression(
@@ -70,8 +95,18 @@ internal object ExpressionNodeRenderer {
         moduleNode: ModuleNode?,
         semantics: GroovySemantics,
     ): HoverModel {
+        if (node.isMultipleAssignmentDeclaration) {
+            return renderDestructuringDeclaration(node, moduleNode, semantics)
+        }
+
         val varExpr = node.leftExpression as? VariableExpression
         val name = varExpr?.name ?: "unknown"
+
+        if (varExpr != null && varExpr.isDynamicTyped) {
+            detectCompositeTraitExpression(node.rightExpression) { expr ->
+                resolveBaseExprTypeForTrait(expr, moduleNode, semantics)
+            }?.let { return renderCompositeTraitCard(it, variableName = name) }
+        }
 
         val inferred = if (moduleNode != null) {
             semantics.resolveType(node.rightExpression, moduleNode)
@@ -100,6 +135,22 @@ internal object ExpressionNodeRenderer {
             kind = HoverSymbolKind.LOCAL_VARIABLE,
             signature = SignatureBlock("$displayType $name"),
             semanticNotes = notes,
+        )
+    }
+
+    fun renderCompositeTraitCard(info: CompositeTraitInfo, variableName: String? = null): HoverModel {
+        val code = if (variableName != null) {
+            "${info.compositeSignature} $variableName"
+        } else {
+            info.compositeSignature
+        }
+        return HoverModel(
+            kind = if (variableName != null) HoverSymbolKind.LOCAL_VARIABLE else HoverSymbolKind.TRAIT,
+            provenance = ProvenanceHeader(
+                container = if (variableName != null) "local" else null,
+                tags = listOf(ProvenanceTag("composite trait", BadgeTone.TYPE_ACCENT)),
+            ),
+            signature = SignatureBlock(code = code),
         )
     }
 
@@ -197,6 +248,74 @@ internal object ExpressionNodeRenderer {
                 ),
             ),
         )
+    }
+}
+
+private fun buildDestructuredVariableModel(info: DestructuredVariableInfo): HoverModel {
+    val rhsDisplay = info.rhsDisplayType
+    val noteValue = if (rhsDisplay != null) {
+        "element ${info.index} of ${CodeFence.inlineCode(rhsDisplay)}"
+    } else {
+        "element ${info.index}"
+    }
+    val destructuredNote = SemanticNote("Destructured", noteValue)
+    if (info.isExplicitlyTyped) {
+        val displayType = if (info.variable.declaresObject()) {
+            "Object"
+        } else {
+            SignatureFormatter.formatType(info.variable.originType)
+        }
+        return HoverModel(
+            kind = HoverSymbolKind.LOCAL_VARIABLE,
+            signature = SignatureBlock("$displayType ${info.variable.name}"),
+            semanticNotes = listOf(destructuredNote),
+        )
+    }
+    val base = buildDynamicLocalModel(info.variable.name, info.elementType)
+    return base.copy(semanticNotes = base.semanticNotes + destructuredNote)
+}
+
+private fun renderDestructuringDeclaration(
+    node: DeclarationExpression,
+    moduleNode: ModuleNode?,
+    semantics: GroovySemantics,
+): HoverModel {
+    val entries = if (moduleNode != null) {
+        semantics.resolveDestructuredDeclaration(node, moduleNode)
+    } else {
+        emptyList()
+    }
+    val tupleText = entries.joinToString(", ", "(", ")") { (variable, type) ->
+        val typeText = if (!variable.isDynamicTyped) {
+            SignatureFormatter.formatType(variable.originType)
+        } else {
+            SemanticTypeFormatter.formatForDeclaration(type)
+        }
+        if (typeText == "def") variable.name else "$typeText ${variable.name}"
+    }
+    val signature = if (entries.isNotEmpty()) "def $tupleText" else node.text
+    return HoverModel(
+        kind = HoverSymbolKind.LOCAL_VARIABLE,
+        provenance = ProvenanceHeader(
+            container = "local",
+            tags = listOf(ProvenanceTag("destructured", BadgeTone.MUTED)),
+        ),
+        signature = SignatureBlock(signature),
+    )
+}
+
+internal fun resolveBaseExprTypeForTrait(
+    expression: Expression,
+    moduleNode: ModuleNode?,
+    semantics: GroovySemantics,
+): String? {
+    if (!ClassHelper.isDynamicTyped(expression.type)) {
+        return expression.type.displayName()
+    }
+    moduleNode ?: return null
+    return when (val type = semantics.resolveType(expression, moduleNode)) {
+        is SemanticType.Dynamic, is SemanticType.Unknown, is SemanticType.Null -> null
+        else -> SemanticTypeFormatter.formatForHover(type)
     }
 }
 

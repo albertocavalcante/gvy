@@ -37,34 +37,44 @@ fun ClassNode.displayName(): String {
     return outer.displayName() + separator + own
 }
 
+private const val MAX_TYPE_DISPLAY_DEPTH = 12
+
 /**
  * A type as source writes it, with its type arguments: `String`, `List<String>`, `Map<String, List<Integer>>`,
  * `List<String>[]`. [displayName] is the same type without the arguments.
  */
-fun ClassNode.displayNameWithArguments(): String {
-    if (isArray) return componentType.displayNameWithArguments() + "[]"
+fun ClassNode.displayNameWithArguments(): String = displayNameWithArguments(depth = 0)
+
+private fun ClassNode.displayNameWithArguments(depth: Int): String {
+    if (isArray) return componentType.displayNameWithArguments(depth) + "[]"
     // A type variable carries its own declaration (`K extends Comparable<K>`) where a type carries arguments.
-    if (isGenericsPlaceHolder) return displayName()
+    if (isGenericsPlaceHolder || depth >= MAX_TYPE_DISPLAY_DEPTH) return displayName()
     val arguments = genericsTypes?.takeIf { it.isNotEmpty() } ?: return displayName()
-    return displayName() + arguments.joinToString(", ", "<", ">") { it.displayText() }
+    return displayName() + arguments.joinToString(", ", "<", ">") { it.displayText(depth + 1) }
 }
 
 /**
  * A type argument or type parameter as source writes it: `String`, `List<Integer>`, `T`,
  * `T extends Comparable<T> & Serializable`, `? extends Number`, `? super Integer`, `?`.
  */
-fun GenericsType.displayText(): String {
+fun GenericsType.displayText(): String = displayText(depth = 0)
+
+private fun GenericsType.displayText(depth: Int): String {
+    if (depth >= MAX_TYPE_DISPLAY_DEPTH) return name ?: "?"
     val lower = lowerBound
     // A concrete argument is a type of its own and may carry arguments: `Map<String, List<Integer>>`. Only a
     // parameter or a wildcard has bounds, and before resolution a parameter is not yet marked as a placeholder.
     val concrete = type?.takeUnless { isPlaceholder || isWildcard || upperBounds != null || lower != null }
-    if (concrete != null) return concrete.displayNameWithArguments()
+    if (concrete != null) return concrete.displayNameWithArguments(depth)
     if (isWildcard && upperBounds == null && lower == null) return "?"
     val upper = upperBounds?.filter { it.name != "java.lang.Object" }.orEmpty()
     return buildString {
         append(name)
-        if (upper.isNotEmpty()) append(" extends ").append(upper.joinToString(" & ") { it.displayNameWithArguments() })
-        if (lower != null) append(" super ").append(lower.displayNameWithArguments())
+        if (upper.isNotEmpty()) {
+            append(" extends ")
+            append(upper.joinToString(" & ") { it.displayNameWithArguments(depth + 1) })
+        }
+        if (lower != null) append(" super ").append(lower.displayNameWithArguments(depth + 1))
     }
 }
 

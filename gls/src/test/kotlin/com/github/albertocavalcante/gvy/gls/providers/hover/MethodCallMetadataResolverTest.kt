@@ -45,7 +45,9 @@ class MethodCallMetadataResolverTest {
 
     @BeforeEach
     fun setup() {
-        classpathService = mockk()
+        classpathService = mockk {
+            every { loadClass(any()) } returns null
+        }
         gdkProvider = mockk {
             every { getQualifiedMethodsForType(any()) } answers {
                 getMethodsForType(firstArg()).map { method ->

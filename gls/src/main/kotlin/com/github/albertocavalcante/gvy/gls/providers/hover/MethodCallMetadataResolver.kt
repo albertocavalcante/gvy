@@ -14,10 +14,20 @@ import com.github.albertocavalcante.gvy.gls.services.ClasspathService
 import com.github.albertocavalcante.gvy.gls.services.GdkExtensionMethod
 import com.github.albertocavalcante.gvy.gls.services.GroovyGdkProvider
 import com.github.albertocavalcante.gvy.gls.services.ReflectedMethod
+import com.github.albertocavalcante.gvy.gls.services.reflectSafely
 import com.github.albertocavalcante.gvy.gls.utils.rethrowIfCancellationOrError
 import com.github.albertocavalcante.gvy.semantics.Receiver
 import com.github.albertocavalcante.gvy.semantics.SemanticType
 import com.github.albertocavalcante.gvy.semantics.native.GroovySemantics
+import com.github.albertocavalcante.gvy.semantics.native.attachInferredTypeArguments
+import com.github.albertocavalcante.gvy.semantics.native.countDistinctMethodOverloads
+import com.github.albertocavalcante.gvy.semantics.native.defaultHoverDisplayModifiers
+import com.github.albertocavalcante.gvy.semantics.native.extractCallArguments
+import com.github.albertocavalcante.gvy.semantics.native.formatSubstitutedExtensionSignature
+import com.github.albertocavalcante.gvy.semantics.native.formatSubstitutedMethodSignature
+import com.github.albertocavalcante.gvy.semantics.native.hasDynamicOrSpreadArgument
+import com.github.albertocavalcante.gvy.semantics.native.matchDecompiledMethod
+import com.github.albertocavalcante.gvy.semantics.native.methodOverloadKey
 import com.github.albertocavalcante.gvy.semantics.receiverOf
 import org.codehaus.groovy.ast.ClassHelper
 import org.codehaus.groovy.ast.ClassNode
@@ -50,7 +60,22 @@ class MethodCallMetadataResolver(
         val parameterTypes: List<String>? = null,
         val targetMethodNode: MethodNode? = null,
         val sourceClassName: String? = null,
+        val otherOverloadCount: Int = 0,
     )
+
+    data class CandidateResolution(
+        val container: String?,
+        val signatures: List<String>,
+        val totalCount: Int,
+        val isExtension: Boolean = false,
+    )
+
+    internal fun loadBinaryClass(fqn: String): Class<*>? = classpathService.loadClass(fqn)
+
+    internal fun loadClassFileNode(fqn: String): ClassNode? = reflectSafely({ "loading class file $fqn" }, null) {
+        classpathService.loadClass(fqn)?.let(ClassFileClassNodes::of)
+            ?: ClassFileClassNodes.resolve(fqn, ClassFileClassNodes::class.java.classLoader)
+    }
 
     fun resolveMethodCall(
         call: MethodCallExpression,
@@ -59,7 +84,53 @@ class MethodCallMetadataResolver(
     ): MethodMetadata? {
         val name = call.methodAsString?.takeIf { it.isNotBlank() } ?: return null
         val target = call.methodTarget ?: call.getNodeMetaData<Any>("targetMethod") as? MethodNode
-        return target?.toHoverMetadata() ?: resolveCall(call, moduleNode, receiverFor(call, moduleNode, model), name)
+        if (target != null) {
+            return resolveAttachedTarget(call, target, moduleNode, model)
+        }
+        return resolveCall(call, moduleNode, receiverFor(call, moduleNode, model), name)
+    }
+
+    /**
+     * Collects the top [maxCandidates] distinct candidate signatures for an ambiguous or dynamic
+     * method call on a known receiver, preserving declared-method priority over GDK extensions.
+     */
+    fun resolveCandidateSignatures(
+        call: MethodCallExpression,
+        moduleNode: ModuleNode?,
+        model: GroovyAstModel? = null,
+        maxCandidates: Int = MAX_AMBIGUOUS_CANDIDATES,
+    ): CandidateResolution? {
+        val name = call.methodAsString?.takeIf { it.isNotBlank() } ?: return null
+        val evidence = receiverFor(call, moduleNode, model)
+        val receiver = resolveReceiverNode(call, moduleNode, evidence) ?: return null
+        val arguments = (call.arguments as? TupleExpression)?.expressions ?: return null
+        return CandidateResolver(this, classpathService, gdkProvider)
+            .collect(evidence.isStatic, receiver, arguments, name, maxCandidates)
+    }
+
+    private fun resolveAttachedTarget(
+        call: MethodCallExpression,
+        target: MethodNode,
+        moduleNode: ModuleNode?,
+        model: GroovyAstModel?,
+    ): MethodMetadata {
+        val base = target.toHoverMetadata()
+        val evidence = receiverFor(call, moduleNode, model)
+        val receiver = resolveReceiverNode(call, moduleNode, evidence)
+        val arguments = extractCallArguments(call)
+        val substituted = if (receiver != null) {
+            formatSubstitutedMethodSignature(
+                method = target,
+                receiver = receiver,
+                arguments = arguments,
+                displayModifiers = defaultHoverDisplayModifiers(target),
+                maxLineLength = HOVER_SIGNATURE_MAX_LINE_LENGTH,
+            )
+        } else {
+            base.signature
+        }
+        val otherCount = receiver?.let { countOtherOverloadsForAttached(target, it, evidence.isStatic) } ?: 0
+        return base.copy(signature = substituted, otherOverloadCount = otherCount)
     }
 
     private fun resolveCall(
@@ -68,16 +139,28 @@ class MethodCallMetadataResolver(
         evidence: Receiver,
         name: String,
     ): MethodMetadata? {
-        val receiver = when (evidence) {
-            is Receiver.ImplicitThis -> moduleNode?.classes?.find { it.name == evidence.owner.value }
-            is Receiver.Resolved -> {
-                val type = evidence.memberOwner.value
-                call.objectExpression.type.takeIf { it.name == type } ?: lookupType(type, moduleNode)
-            }
-            Receiver.OwnerOrDelegate, is Receiver.Unknown -> null
-        } ?: return null
+        val receiver = resolveReceiverNode(call, moduleNode, evidence) ?: return null
         val arguments = (call.arguments as? TupleExpression)?.expressions ?: return null
         return resolveOnReceiver(evidence.isStatic, receiver, arguments, name)
+    }
+
+    private fun resolveReceiverNode(
+        call: MethodCallExpression,
+        moduleNode: ModuleNode?,
+        evidence: Receiver,
+    ): ClassNode? = when (evidence) {
+        is Receiver.ImplicitThis -> moduleNode?.classes?.find { it.name == evidence.owner.value }
+        is Receiver.Resolved -> {
+            val type = evidence.memberOwner.value
+            val base = call.objectExpression.type.takeIf { it.name == type } ?: lookupType(type, moduleNode)
+            val hasCallSiteGenerics = base !== base.redirect() && !base.genericsTypes.isNullOrEmpty()
+            if (!hasCallSiteGenerics && moduleNode != null) {
+                attachInferredTypeArguments(base, inferReceiver(call.objectExpression, moduleNode))
+            } else {
+                base
+            }
+        }
+        Receiver.OwnerOrDelegate, is Receiver.Unknown -> null
     }
 
     private fun resolveOnReceiver(
@@ -96,7 +179,14 @@ class MethodCallMetadataResolver(
         val nativeMatches = HoverMethodSelection.select(receiver, methods, arguments)
         // Current source, including its inherited methods, shadows binary outputs with the same class name.
         return when {
-            nativeMatches.isNotEmpty() -> nativeMatches.singleOrNull()?.takeIf { it.isPublic }?.toHoverMetadata()
+            nativeMatches.isNotEmpty() -> nativeMatches.singleOrNull()?.takeIf { it.isPublic }?.let { selected ->
+                val publicCount = countDistinctMethodOverloads(methods.filter { it.isPublic })
+                selected.toHoverMetadata(
+                    receiver = receiver,
+                    arguments = arguments,
+                    otherOverloadCount = (publicCount - 1).coerceAtLeast(0),
+                )
+            }
             sourceReceiver && staticCall -> null
             sourceReceiver -> resolveExtension(receiver, arguments, name)
             else -> resolveExternal(staticCall, receiver, arguments, name)
@@ -119,11 +209,18 @@ class MethodCallMetadataResolver(
         } else {
             metadataType(receiver) ?: return null
         }
-        val reflectedNodes = reflected.map { it.toMethodNode(matchingReceiver) ?: return null }
+        val reflectedNodes = reflected.map { toMethodNode(it, matchingReceiver) ?: return null }
         val reflectedMatches = HoverMethodSelection.select(matchingReceiver, reflectedNodes, arguments)
         return when {
             reflectedMatches.isNotEmpty() -> reflectedMatches.singleOrNull()?.let { selected ->
-                reflected[reflectedNodes.indexOf(selected)].toMethodMetadata()
+                val chosen = reflected[reflectedNodes.indexOf(selected)]
+                val distinctCount = reflected.distinctBy { it.qualifiedParameters }.size
+                toMethodMetadata(
+                    method = chosen,
+                    receiver = receiver,
+                    arguments = arguments,
+                    otherOverloadCount = (distinctCount - 1).coerceAtLeast(0),
+                )
             }
 
             staticCall -> null
@@ -138,7 +235,20 @@ class MethodCallMetadataResolver(
         }
         val extension = HoverMethodSelection.select(receiver, extensionNodes, arguments).singleOrNull() ?: return null
         val chosen = extensions[extensionNodes.indexOf(extension)]
-        return chosen.display.toMethodMetadata(listOf(chosen.selfType) + chosen.qualifiedParameters)
+        val distinctCount = extensions.distinctBy { it.qualifiedParameters }.size
+        val sourceParameterTypes = listOf(chosen.selfType) + chosen.qualifiedParameters
+        val substitutedSignature = resolveDecompiledExtensionSignature(
+            classpathService = classpathService,
+            method = chosen.display,
+            sourceParameterTypes = sourceParameterTypes,
+            receiver = receiver,
+            arguments = arguments,
+        )
+        return chosen.display.toMethodMetadata(
+            sourceParameterTypes = sourceParameterTypes,
+            otherOverloadCount = (distinctCount - 1).coerceAtLeast(0),
+            signatureOverride = substitutedSignature,
+        )
     }
 
     internal fun receiverFor(call: MethodCallExpression, module: ModuleNode?, model: GroovyAstModel?): Receiver =
@@ -154,19 +264,22 @@ class MethodCallMetadataResolver(
         SemanticType.Unknown("Receiver inference failed")
     }
 
-    // Groovy uses JVM array names for extension lookup. Preserve source nodes for component types.
-    private fun lookupType(name: String, module: ModuleNode?): ClassNode = when {
-        name.endsWith("[]") -> lookupType(name.removeSuffix("[]"), module).makeArray()
-        else -> module?.classes?.find { it.name == name } ?: ClassHelper.make(name)
+    internal fun toMethodNode(method: ReflectedMethod, receiver: ClassNode): MethodNode? {
+        val declaredOwner = ClassHelper.make(method.declaringClass)
+        val owner = if (method.declaringClass == receiver.name) {
+            declaredOwner
+        } else {
+            metadataType(declaredOwner) ?: return null
+        }
+        return methodNode(
+            method.name,
+            method.qualifiedParameters,
+            owner,
+            Modifier.PUBLIC or if (method.isStatic) Modifier.STATIC else 0,
+        )
     }
 
-    private fun ReflectedMethod.toMethodNode(receiver: ClassNode): MethodNode? {
-        val declaredOwner = ClassHelper.make(declaringClass)
-        val owner = if (declaringClass == receiver.name) declaredOwner else metadataType(declaredOwner) ?: return null
-        return methodNode(name, qualifiedParameters, owner, Modifier.PUBLIC or if (isStatic) Modifier.STATIC else 0)
-    }
-
-    private fun methodNode(name: String, types: List<String>, owner: ClassNode, modifiers: Int): MethodNode? {
+    internal fun methodNode(name: String, types: List<String>, owner: ClassNode, modifiers: Int): MethodNode? {
         val parameters = types.mapIndexed { index, type ->
             Parameter(parameterType(type) ?: return null, "arg$index")
         }
@@ -186,67 +299,130 @@ class MethodCallMetadataResolver(
         else -> metadataType(ClassHelper.make(type))
     }
 
-    private fun metadataType(type: ClassNode): ClassNode? =
+    internal fun metadataType(type: ClassNode): ClassNode? =
         if (type.redirect().isResolved || type.redirect().isPrimaryClassNode) {
             type
         } else {
             // Retain a distinct reference per erased snapshot while borrowing the class's hierarchy and generics.
             // Overload ranking reads only those, so the node comes from the class file: a reflective node would
             // read every annotation of the class and its members, and so initialise project enums.
-            classpathService.loadClass(type.name)?.let(ClassFileClassNodes::of)?.plainNodeReference
+            classpathService.loadClass(type.name)?.let(ClassFileClassNodes::of)?.plainNodeReference?.also { copy ->
+                if (type !== type.redirect() && !type.genericsTypes.isNullOrEmpty()) {
+                    copy.setGenericsTypes(type.genericsTypes)
+                }
+            }
         }
 
-    private fun GdkExtensionMethod.toMethodMetadata(sourceParameterTypes: List<String>): MethodMetadata {
-        val formattedParams = displayParameterTypes.mapIndexed { index, type ->
-            "$type ${parameterNames.getOrNull(index) ?: "arg$index"}"
+    internal fun toMethodMetadata(
+        method: ReflectedMethod,
+        receiver: ClassNode,
+        arguments: List<Expression>,
+        otherOverloadCount: Int = 0,
+    ): MethodMetadata {
+        val decompiledSignature = decompileReflectedMethodSignature(classpathService, method, receiver, arguments)
+        val signature = decompiledSignature ?: run {
+            val formattedParams = method.displayParameters.mapIndexed { index, type ->
+                "$type ${method.parameterNames.getOrNull(index) ?: "arg$index"}"
+            }
+            formatSignatureLine("${method.returnType} ${method.name}", formattedParams)
         }
         return MethodMetadata(
-            signature = formatSignatureLine("$returnType $name", formattedParams),
-            declaringClass = originClass,
-            returnType = returnType,
-            // The index fills `doc` with a label for completion; it is not documentation of the method.
-            documentation = null,
-            isExtension = true,
-            documentationModel = null,
-            methodName = name,
-            parameterTypes = sourceParameterTypes,
-            sourceClassName = qualifiedOriginClass,
-        )
-    }
-
-    private fun ReflectedMethod.toMethodMetadata(): MethodMetadata {
-        val formattedParams = displayParameters.mapIndexed { index, type ->
-            "$type ${parameterNames.getOrNull(index) ?: "arg$index"}"
-        }
-        return MethodMetadata(
-            signature = formatSignatureLine("$returnType $name", formattedParams),
-            declaringClass = declaringClass,
-            returnType = returnType,
+            signature = signature,
+            declaringClass = method.declaringClass,
+            returnType = method.returnType,
             // The reflected `doc` is a label for completion, not documentation of the method.
             documentation = null,
             isExtension = false,
             documentationModel = null,
-            methodName = name,
-            parameterTypes = qualifiedParameters,
+            methodName = method.name,
+            parameterTypes = method.qualifiedParameters,
+            otherOverloadCount = otherOverloadCount,
+        )
+    }
+
+    private companion object {
+        const val MAX_AMBIGUOUS_CANDIDATES = 3
+    }
+}
+
+private fun decompileReflectedMethodSignature(
+    classpathService: ClasspathService,
+    method: ReflectedMethod,
+    receiver: ClassNode,
+    arguments: List<Expression>,
+): String? = reflectSafely({ "decompiling method ${method.declaringClass}.${method.name}" }, null) {
+    val decompiledOwner = classpathService.loadClass(method.declaringClass)?.let(ClassFileClassNodes::of)
+    val decompiledMethod = decompiledOwner?.let {
+        matchDecompiledMethod(it, method.name, method.qualifiedParameters, method.isStatic)
+    } ?: return@reflectSafely null
+    formatSubstitutedMethodSignature(
+        method = decompiledMethod,
+        receiver = receiver,
+        arguments = arguments,
+        displayModifiers = defaultHoverDisplayModifiers(decompiledMethod),
+        parameterNameOverrides = method.parameterNames,
+        isVarArgsOverride = method.isVarArgs,
+        showAnnotations = false,
+        maxLineLength = HOVER_SIGNATURE_MAX_LINE_LENGTH,
+    )
+}
+
+private fun resolveDecompiledExtensionSignature(
+    classpathService: ClasspathService,
+    method: GdkExtensionMethod,
+    sourceParameterTypes: List<String>,
+    receiver: ClassNode,
+    arguments: List<Expression>,
+): String? {
+    val qualifiedOrigin = method.qualifiedOriginClass.takeIf { it.isNotBlank() } ?: return null
+    return reflectSafely({ "substituting GDK extension $qualifiedOrigin.${method.name}" }, null) {
+        val decompiledOrigin = classpathService.loadClass(qualifiedOrigin)?.let(ClassFileClassNodes::readDecompiled)
+            ?: ClassFileClassNodes.readDecompiled(qualifiedOrigin)
+            ?: return@reflectSafely null
+        val decompiledMethod = matchDecompiledMethod(
+            decompiledOrigin,
+            method.name,
+            sourceParameterTypes,
+            isStatic = true,
+        ) ?: return@reflectSafely null
+        if (decompiledMethod.genericsTypes.isNullOrEmpty()) return@reflectSafely null
+        formatSubstitutedExtensionSignature(
+            extensionMethod = decompiledMethod,
+            receiver = receiver,
+            arguments = arguments,
+            parameterNameOverrides = method.parameterNames,
+            isVarArgsOverride = method.displayParameterTypes.lastOrNull()?.endsWith("...") == true,
+            maxLineLength = HOVER_SIGNATURE_MAX_LINE_LENGTH,
         )
     }
 }
 
-internal fun MethodNode.toHoverMetadata(): MethodCallMetadataResolver.MethodMetadata {
+internal fun MethodNode.toHoverMetadata(
+    receiver: ClassNode? = null,
+    arguments: List<Expression> = emptyList(),
+    otherOverloadCount: Int = 0,
+): MethodCallMetadataResolver.MethodMetadata {
     val extension = this as? ExtensionMethodNode
     val declaration = extension?.extensionMethodNode ?: this
-    val isInstanceExtension = extension != null && !extension.isStaticExtension
-    // Public is the default in Groovy and reads as noise; every other modifier is part of the declaration.
-    val declared = if (isInstanceExtension) modifiers and Modifier.STATIC.inv() else modifiers
-    // On a method the volatile and transient bits are ACC_BRIDGE and ACC_VARARGS, which are not modifiers.
-    val displayModifiers = declared and (Modifier.PUBLIC or METHOD_SYNTHETIC_FLAG_BITS).inv()
+    val displayModifiers = defaultHoverDisplayModifiers(this)
     val doc = DocExtractor.extractAttachedDocumentation(declaration).takeUnless { it.isEmpty() }
-    return MethodCallMetadataResolver.MethodMetadata(
-        signature = SignatureFormatter.formatMethod(
+    val signature = if (receiver != null) {
+        formatSubstitutedMethodSignature(
+            method = this,
+            receiver = receiver,
+            arguments = arguments,
+            displayModifiers = displayModifiers,
+            maxLineLength = HOVER_SIGNATURE_MAX_LINE_LENGTH,
+        )
+    } else {
+        SignatureFormatter.formatMethod(
             this,
             HOVER_SIGNATURE_OPTIONS,
             displayModifiers = displayModifiers,
-        ),
+        )
+    }
+    return MethodCallMetadataResolver.MethodMetadata(
+        signature = signature,
         declaringClass = declaration.declaringClass?.name ?: "unknown",
         returnType = returnType.name,
         documentation = doc?.let(DocumentationModelAdapter::renderSummaryText),
@@ -255,7 +431,200 @@ internal fun MethodNode.toHoverMetadata(): MethodCallMetadataResolver.MethodMeta
         methodName = declaration.name,
         parameterTypes = declaration.parameters.map { it.type.name },
         targetMethodNode = declaration,
+        otherOverloadCount = otherOverloadCount,
     )
+}
+
+private class CandidateResolver(
+    private val resolver: MethodCallMetadataResolver,
+    private val classpathService: ClasspathService,
+    private val gdkProvider: GroovyGdkProvider,
+) {
+    fun collect(
+        staticCall: Boolean,
+        receiver: ClassNode,
+        arguments: List<Expression>,
+        name: String,
+        maxCandidates: Int,
+    ): MethodCallMetadataResolver.CandidateResolution? {
+        val isDynamic = hasDynamicOrSpreadArgument(arguments)
+        return if (receiver.redirect().isPrimaryClassNode) {
+            collectSource(staticCall, receiver, arguments, name, isDynamic, maxCandidates)
+        } else {
+            collectBinary(staticCall, receiver, arguments, name, isDynamic, maxCandidates)
+        }
+    }
+
+    @Suppress("LongParameterList")
+    private fun collectSource(
+        staticCall: Boolean,
+        receiver: ClassNode,
+        arguments: List<Expression>,
+        name: String,
+        isDynamic: Boolean,
+        maxCandidates: Int,
+    ): MethodCallMetadataResolver.CandidateResolution? {
+        val publicMethods = receiver.methodsSafe(name)
+            .filter {
+                it.isPublic &&
+                    !it.isSynthetic &&
+                    (it.modifiers and Modifier.VOLATILE) == 0 &&
+                    (!staticCall || it.isStatic)
+            }
+            .distinctBy(::methodOverloadKey)
+        val candidates = selectAmbiguousOrDynamic(receiver, publicMethods, arguments, isDynamic)
+        return when {
+            candidates.isNotEmpty() -> {
+                val signatures = candidates.map { formatSubstitutedMethodSignature(it, receiver, arguments) }.distinct()
+                MethodCallMetadataResolver.CandidateResolution(
+                    receiver.ownerContainerName(),
+                    signatures.take(maxCandidates),
+                    signatures.size,
+                )
+            }
+            staticCall -> null
+            else -> collectExtensions(receiver, arguments, name, isDynamic, maxCandidates)
+        }
+    }
+
+    @Suppress("LongParameterList")
+    private fun collectBinary(
+        staticCall: Boolean,
+        receiver: ClassNode,
+        arguments: List<Expression>,
+        name: String,
+        isDynamic: Boolean,
+        maxCandidates: Int,
+    ): MethodCallMetadataResolver.CandidateResolution? {
+        val reflected = classpathService.getMethods(receiver.name).filter {
+            it.name == name && it.isPublic && (!staticCall || it.isStatic)
+        }
+        val matchingReceiver = if (reflected.all { it.declaringClass == receiver.name }) {
+            receiver
+        } else {
+            resolver.metadataType(receiver) ?: return null
+        }
+        val picked = pickBinary(reflected, matchingReceiver, arguments, isDynamic)
+        return when {
+            picked.isNotEmpty() -> {
+                val signatures = picked.map {
+                    resolver.toMethodMetadata(it, receiver, arguments, otherOverloadCount = 0).signature
+                }.distinct()
+                MethodCallMetadataResolver.CandidateResolution(
+                    receiver.name,
+                    signatures.take(maxCandidates),
+                    signatures.size,
+                )
+            }
+            staticCall -> null
+            else -> collectExtensions(matchingReceiver, arguments, name, isDynamic, maxCandidates)
+        }
+    }
+
+    private fun pickBinary(
+        reflected: List<ReflectedMethod>,
+        matchingReceiver: ClassNode,
+        arguments: List<Expression>,
+        isDynamic: Boolean,
+    ): List<ReflectedMethod> {
+        val reflectedNodes = reflected.mapNotNull { resolver.toMethodNode(it, matchingReceiver) }
+        if (reflectedNodes.size != reflected.size || reflected.isEmpty()) return emptyList()
+        return if (isDynamic) {
+            prioritizeByArity(reflected, arguments.size) { it.qualifiedParameters.size }
+        } else {
+            val matches = HoverMethodSelection.select(matchingReceiver, reflectedNodes, arguments)
+            if (matches.size > 1) matches.map { reflected[reflectedNodes.indexOf(it)] } else emptyList()
+        }
+    }
+
+    private fun collectExtensions(
+        receiver: ClassNode,
+        arguments: List<Expression>,
+        name: String,
+        isDynamic: Boolean,
+        maxCandidates: Int,
+    ): MethodCallMetadataResolver.CandidateResolution? {
+        val extensions = gdkProvider.getQualifiedMethodsForType(receiver.name).filter { it.display.name == name }
+        if (extensions.isEmpty()) return null
+        val picked = if (isDynamic) {
+            prioritizeByArity(extensions, arguments.size) { it.qualifiedParameters.size }
+        } else {
+            val nodes = extensions.mapNotNull {
+                resolver.methodNode(it.display.name, it.qualifiedParameters, receiver, Modifier.PUBLIC)
+            }
+            val matches = if (nodes.size == extensions.size) {
+                HoverMethodSelection.select(receiver, nodes, arguments)
+            } else {
+                emptyList()
+            }
+            if (matches.size > 1) matches.map { extensions[nodes.indexOf(it)] } else emptyList()
+        }
+        if (picked.isEmpty()) return null
+        val signatures = picked.map {
+            it.display.toMethodMetadata(listOf(it.selfType) + it.qualifiedParameters).signature
+        }.distinct()
+        return MethodCallMetadataResolver.CandidateResolution(
+            container = picked.first().display.originClass,
+            signatures = signatures.take(maxCandidates),
+            totalCount = signatures.size,
+            isExtension = true,
+        )
+    }
+}
+
+// Groovy uses JVM array names for extension lookup. Preserve source nodes for component types.
+private fun lookupType(name: String, module: ModuleNode?): ClassNode = when {
+    name.endsWith("[]") -> lookupType(name.removeSuffix("[]"), module).makeArray()
+    else -> module?.classes?.find { it.name == name } ?: ClassHelper.make(name)
+}
+
+private fun GdkExtensionMethod.toMethodMetadata(
+    sourceParameterTypes: List<String>,
+    otherOverloadCount: Int = 0,
+    signatureOverride: String? = null,
+): MethodCallMetadataResolver.MethodMetadata {
+    val formattedParams = displayParameterTypes.mapIndexed { index, type ->
+        "$type ${parameterNames.getOrNull(index) ?: "arg$index"}"
+    }
+    return MethodCallMetadataResolver.MethodMetadata(
+        signature = signatureOverride ?: formatSignatureLine("$returnType $name", formattedParams),
+        declaringClass = originClass,
+        returnType = returnType,
+        // The index fills `doc` with a label for completion; it is not documentation of the method.
+        documentation = null,
+        isExtension = true,
+        documentationModel = null,
+        methodName = name,
+        parameterTypes = sourceParameterTypes,
+        sourceClassName = qualifiedOriginClass,
+        otherOverloadCount = otherOverloadCount,
+    )
+}
+
+private fun countOtherOverloadsForAttached(target: MethodNode, receiver: ClassNode, staticCall: Boolean): Int {
+    if (target is ExtensionMethodNode) return 0
+    val methods = receiver.redirect().methodsSafe(target.name).filter {
+        it.isPublic && (!staticCall || it.isStatic)
+    }
+    return (countDistinctMethodOverloads(methods) - 1).coerceAtLeast(0)
+}
+
+private fun selectAmbiguousOrDynamic(
+    receiver: ClassNode,
+    methods: List<MethodNode>,
+    arguments: List<Expression>,
+    isDynamic: Boolean,
+): List<MethodNode> {
+    if (methods.isEmpty()) return emptyList()
+    if (isDynamic) return prioritizeByArity(methods, arguments.size) { it.parameters.size }
+    val matches = HoverMethodSelection.select(receiver, methods, arguments)
+    return if (matches.size > 1) matches else emptyList()
+}
+
+private fun <T> prioritizeByArity(items: List<T>, arity: Int, paramCount: (T) -> Int): List<T> {
+    val exact = items.filter { paramCount(it) == arity }
+    val others = items.filter { paramCount(it) != arity }
+    return exact + others
 }
 
 private fun formatSignatureLine(prefix: String, formattedParams: List<String>): String {

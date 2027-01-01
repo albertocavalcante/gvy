@@ -4,26 +4,9 @@
 package com.github.albertocavalcante.gvy.gls.providers.hover
 
 import com.github.albertocavalcante.groovyparser.tokens.GroovyTokenIndex
-import com.github.albertocavalcante.gvy.gls.utils.ParameterSourceRanges
 import com.github.albertocavalcante.gvy.gls.utils.TextIndex
-import org.codehaus.groovy.ast.ASTNode
-import org.codehaus.groovy.ast.Parameter
-import org.codehaus.groovy.ast.expr.ClassExpression
 import org.eclipse.lsp4j.Position
 import org.eclipse.lsp4j.Range
-
-/** Groovy's parameter range covers both its type and name; source ranges distinguish their hover targets. */
-internal fun parameterTypeHoverNode(node: ASTNode, index: TextIndex, position: Position): ASTNode {
-    val parameter = node as? Parameter ?: return node
-    val type = ParameterSourceRanges(index).type(parameter) ?: return node
-    return if (position.line == type.line && position.character in type.start until type.start + type.length) {
-        var component = parameter.type
-        while (component.isArray) component = component.componentType
-        ClassExpression(component)
-    } else {
-        node
-    }
-}
 
 /** Token spans and protocol positions both use UTF-16 source offsets. */
 internal fun isHoverPosition(index: TextIndex, position: Position, tokens: GroovyTokenIndex?): Boolean {

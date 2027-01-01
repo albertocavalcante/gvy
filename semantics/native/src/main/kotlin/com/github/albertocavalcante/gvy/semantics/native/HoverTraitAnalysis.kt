@@ -1,0 +1,225 @@
+// SPDX-FileCopyrightText: 2026 Alberto Cavalcante and the gvy contributors
+// SPDX-License-Identifier: Apache-2.0
+
+package com.github.albertocavalcante.gvy.semantics.native
+
+import com.github.albertocavalcante.groovyparser.api.internal.ast.allInterfacesChecked
+import com.github.albertocavalcante.groovyparser.api.internal.ast.methodsSafe
+import com.github.albertocavalcante.groovyparser.api.internal.ast.superClassChain
+import org.codehaus.groovy.ast.ASTNode
+import org.codehaus.groovy.ast.ClassHelper
+import org.codehaus.groovy.ast.ClassNode
+import org.codehaus.groovy.ast.CodeVisitorSupport
+import org.codehaus.groovy.ast.ModuleNode
+import org.codehaus.groovy.ast.expr.CastExpression
+import org.codehaus.groovy.ast.expr.ClassExpression
+import org.codehaus.groovy.ast.expr.DeclarationExpression
+import org.codehaus.groovy.ast.expr.Expression
+import org.codehaus.groovy.ast.expr.MethodCallExpression
+import org.codehaus.groovy.ast.expr.TupleExpression
+import org.codehaus.groovy.ast.expr.VariableExpression
+import org.codehaus.groovy.transform.trait.Traits
+
+private val NOTABLE_INTERFACE_FQNS = linkedSetOf(
+    "java.lang.Iterable",
+    "java.io.Closeable",
+    "java.lang.AutoCloseable",
+    "java.lang.Comparable",
+    "groovy.lang.GroovyInterceptable",
+)
+
+/** Summary of traits and transitive notable interfaces discovered across a type's hierarchy. */
+data class TypeHierarchySummary(val traits: List<String>, val notableInterfaces: List<String>)
+
+/** Composite trait coercion or `withTraits(...)` view of an expression or variable binding. */
+data class CompositeTraitInfo(val baseType: String, val traits: List<String>, val compositeSignature: String)
+
+/** Returns true when [ClassNode] declares or compiles to a Groovy `trait`. */
+fun ClassNode.isGroovyTrait(): Boolean = try {
+    val target = redirect()
+    Traits.isTrait(target) || target.annotations.orEmpty().any { annotation ->
+        val annClass = annotation.classNode
+        annClass.name == "groovy.transform.Trait" || (!annClass.isResolved && annClass.name == "Trait")
+    }
+} catch (_: LinkageError) {
+    false
+} catch (_: TypeNotPresentException) {
+    false
+}
+
+/**
+ * Walks the cycle-safe superclass and interface hierarchy of [node] to surface implemented Groovy
+ * traits and transitive notable interfaces not already obvious on the signature line.
+ */
+fun analyzeTypeHierarchy(node: ClassNode): TypeHierarchySummary = try {
+    analyzeTypeHierarchyUnsafe(node)
+} catch (_: LinkageError) {
+    TypeHierarchySummary(emptyList(), emptyList())
+} catch (_: TypeNotPresentException) {
+    TypeHierarchySummary(emptyList(), emptyList())
+}
+
+private fun analyzeTypeHierarchyUnsafe(node: ClassNode): TypeHierarchySummary {
+    val target = node.redirect()
+    val directInterfaceNames = target.interfaces.orEmpty().mapTo(HashSet()) { it.redirect().name }
+    val traits = LinkedHashSet<String>()
+    val notableByFqn = LinkedHashMap<String, String>()
+
+    val classesToWalk = buildList {
+        add(target)
+        target.superClassChain()
+            .map { it.redirect() }
+            .filter { it.name != "java.lang.Object" }
+            .forEach(::add)
+    }
+
+    for (cls in classesToWalk) {
+        collectHierarchyInterfaces(cls, target, directInterfaceNames, traits, notableByFqn)
+    }
+
+    // `Closeable` extends `AutoCloseable`; omit `AutoCloseable` when `Closeable` is already shown.
+    val hasCloseable = "java.io.Closeable" in directInterfaceNames || "java.io.Closeable" in notableByFqn
+    if (hasCloseable) {
+        notableByFqn.remove("java.lang.AutoCloseable")
+    }
+
+    return TypeHierarchySummary(
+        traits = traits.toList(),
+        notableInterfaces = notableByFqn.values.toList(),
+    )
+}
+
+private fun collectHierarchyInterfaces(
+    cls: ClassNode,
+    target: ClassNode,
+    directInterfaceNames: Set<String>,
+    traits: MutableSet<String>,
+    notableByFqn: MutableMap<String, String>,
+) {
+    for (iface in cls.allInterfacesChecked().interfaces) {
+        val resolved = iface.redirect()
+        val fqn = resolved.name
+        if (fqn != target.name) {
+            if (resolved.isGroovyTrait()) {
+                traits += resolved.displayName()
+            }
+            val isNotable = fqn in NOTABLE_INTERFACE_FQNS &&
+                fqn !in directInterfaceNames &&
+                !(target.isEnum && fqn == "java.lang.Comparable")
+            if (isNotable) {
+                notableByFqn.putIfAbsent(fqn, resolved.displayName())
+            }
+        }
+    }
+}
+
+/**
+ * Detects Groovy composite trait expressions (`base as TraitA`, `(base as TraitA) as TraitB`,
+ * and `base.withTraits(TraitA, TraitB)`) and builds a clean composite signature.
+ */
+fun detectCompositeTraitExpression(node: ASTNode, resolveBaseType: (Expression) -> String?): CompositeTraitInfo? =
+    when (node) {
+        is CastExpression -> detectTraitCoercion(node, resolveBaseType)
+        is MethodCallExpression -> detectWithTraitsCall(node, resolveBaseType)
+        else -> null
+    }
+
+/**
+ * Detects when [variable] refers to (or declares) a dynamically typed local variable initialized
+ * by a composite trait coercion (`def x = base as TraitA` or `def x = base.withTraits(TraitA, TraitB)`).
+ */
+fun detectCompositeTraitBinding(
+    variable: VariableExpression,
+    moduleNode: ModuleNode?,
+    resolveBaseType: (Expression) -> String?,
+): CompositeTraitInfo? {
+    val decl = findVariableDeclarationInModule(variable, moduleNode) ?: return null
+    val left = decl.leftExpression as? VariableExpression ?: return null
+    if (!left.isDynamicTyped) return null
+    return detectCompositeTraitExpression(decl.rightExpression, resolveBaseType)
+}
+
+private fun detectTraitCoercion(cast: CastExpression, resolveBaseType: (Expression) -> String?): CompositeTraitInfo? {
+    if (!cast.isCoerce || !cast.type.isGroovyTrait()) return null
+    val traits = mutableListOf<String>()
+    var current: Expression = cast
+    while (current is CastExpression && current.isCoerce && current.type.isGroovyTrait()) {
+        traits.add(0, current.type.displayName())
+        current = current.expression
+    }
+    val baseType = resolveBaseExpressionType(current, resolveBaseType)
+    return CompositeTraitInfo(
+        baseType = baseType,
+        traits = traits,
+        compositeSignature = "$baseType as ${traits.joinToString(", ")}",
+    )
+}
+
+private fun detectWithTraitsCall(
+    call: MethodCallExpression,
+    resolveBaseType: (Expression) -> String?,
+): CompositeTraitInfo? {
+    if (call.methodAsString != "withTraits") return null
+    val args = (call.arguments as? TupleExpression)?.expressions.orEmpty()
+    if (args.isEmpty() || !args.all { it is ClassExpression && it.type.isGroovyTrait() }) return null
+    val receiverType = call.objectExpression.type?.redirect()
+    val hasCustomWithTraits = receiverType != null &&
+        !ClassHelper.isDynamicTyped(receiverType) &&
+        hasDeclaredWithTraitsMethod(receiverType)
+    if (hasCustomWithTraits) return null
+    val traits = args.map { (it as ClassExpression).type.displayName() }
+    val baseType = resolveBaseExpressionType(call.objectExpression, resolveBaseType)
+    return CompositeTraitInfo(
+        baseType = baseType,
+        traits = traits,
+        compositeSignature = "$baseType as ${traits.joinToString(", ")}",
+    )
+}
+
+private fun hasDeclaredWithTraitsMethod(receiverType: ClassNode): Boolean = try {
+    receiverType.methodsSafe("withTraits").any { method ->
+        val ownerName = method.declaringClass?.name
+        ownerName != "groovy.lang.GroovyObject" && ownerName != "java.lang.Object"
+    }
+} catch (_: LinkageError) {
+    false
+} catch (_: TypeNotPresentException) {
+    false
+}
+
+private fun resolveBaseExpressionType(expression: Expression, resolveBaseType: (Expression) -> String?): String {
+    val resolved = resolveBaseType(expression)?.takeUnless { it.isBlank() || it == "def" || it == "Object" }
+    if (resolved != null) return resolved
+    val astType = expression.type
+    return if (!ClassHelper.isDynamicTyped(astType)) astType.displayName() else "Object"
+}
+
+private fun findVariableDeclarationInModule(
+    variable: VariableExpression,
+    moduleNode: ModuleNode?,
+): DeclarationExpression? {
+    moduleNode ?: return null
+    val targetVar = variable.accessedVariable
+    var found: DeclarationExpression? = null
+    val visitor = object : CodeVisitorSupport() {
+        override fun visitDeclarationExpression(expression: DeclarationExpression) {
+            if (found == null && !expression.isMultipleAssignmentDeclaration) {
+                val left = expression.leftExpression as? VariableExpression
+                if (left != null && (left === variable || left === targetVar)) {
+                    found = expression
+                    return
+                }
+            }
+            super.visitDeclarationExpression(expression)
+        }
+    }
+    moduleNode.statementBlock?.visit(visitor)
+    if (found == null) {
+        moduleNode.classes.forEach { cls ->
+            cls.fields.forEach { it.initialExpression?.visit(visitor) }
+            cls.methods.forEach { it.code?.visit(visitor) }
+            cls.declaredConstructors.forEach { it.code?.visit(visitor) }
+        }
+    }
+    return found
+}

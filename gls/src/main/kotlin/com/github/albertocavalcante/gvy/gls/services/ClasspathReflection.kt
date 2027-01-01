@@ -80,21 +80,23 @@ class JvmClasspathReflection(private val classLoaderProvider: () -> ClassLoader)
         // is closed and unloaded, while avoiding repeated Method[]/Field[] reflection cloning on hot requests.
         private val METHODS_CACHE = object : ClassValue<List<ReflectedMethod>>() {
             override fun computeValue(clazz: Class<*>): List<ReflectedMethod> = Collections.unmodifiableList(
-                clazz.methods.map { method ->
-                    ReflectedMethod(
-                        name = method.name,
-                        returnType = method.returnType.simpleName,
-                        parameters = method.parameterTypes.map { it.simpleName },
-                        parameterNames = method.parameters.map { it.name },
-                        isStatic = Modifier.isStatic(method.modifiers),
-                        isPublic = Modifier.isPublic(method.modifiers),
-                        doc = "JDK/Classpath method from ${clazz.simpleName}",
-                        declaringClass = method.declaringClass.name,
-                        displayParameters = method.displayParameterTypes(),
-                        qualifiedParameters = method.parameterTypes.map { it.typeName },
-                        isVarArgs = method.isVarArgs,
-                    )
-                },
+                clazz.methods
+                    .filterNot { it.isSynthetic || it.isBridge }
+                    .map { method ->
+                        ReflectedMethod(
+                            name = method.name,
+                            returnType = method.returnType.simpleName,
+                            parameters = method.parameterTypes.map { it.simpleName },
+                            parameterNames = method.parameters.map { it.name },
+                            isStatic = Modifier.isStatic(method.modifiers),
+                            isPublic = Modifier.isPublic(method.modifiers),
+                            doc = "JDK/Classpath method from ${clazz.simpleName}",
+                            declaringClass = method.declaringClass.name,
+                            displayParameters = method.displayParameterTypes(),
+                            qualifiedParameters = method.parameterTypes.map { it.typeName },
+                            isVarArgs = method.isVarArgs,
+                        )
+                    },
             )
         }
 
