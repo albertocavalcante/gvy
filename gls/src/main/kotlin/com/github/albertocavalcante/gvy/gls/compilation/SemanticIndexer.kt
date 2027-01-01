@@ -261,6 +261,9 @@ class SemanticIndexer(
         swap.write { generation.update { it.next() } }
     }
 
+    /** Whether a newer [retireAllPublications] generation superseded [publication] so it could not publish. */
+    internal fun isRetired(publication: Publication): Boolean = publication.generation != generation.value
+
     fun remove(uri: URI) {
         swap.read {
             entries.compute(uri) { _, _ ->
