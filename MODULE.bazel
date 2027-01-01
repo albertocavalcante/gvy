@@ -186,14 +186,14 @@ maven.install(
         # "ch.epfl.scala:bsp4j:2.1.1",  # configured below with exclusions
 
         # Ktor - Using JVM classifiers for Kotlin Multiplatform artifacts
-        "io.ktor:ktor-client-core-jvm:3.6.2",
-        "io.ktor:ktor-client-cio-jvm:3.6.2",
-        "io.ktor:ktor-client-content-negotiation-jvm:3.6.2",
-        "io.ktor:ktor-serialization-kotlinx-json-jvm:3.6.2",
-        "io.ktor:ktor-client-mock-jvm:3.6.2",
-        "io.ktor:ktor-http-jvm:3.6.2",
-        "io.ktor:ktor-io-jvm:3.6.2",
-        "io.ktor:ktor-utils-jvm:3.6.2",
+        "io.ktor:ktor-client-core-jvm:3.6.3",
+        "io.ktor:ktor-client-cio-jvm:3.6.3",
+        "io.ktor:ktor-client-content-negotiation-jvm:3.6.3",
+        "io.ktor:ktor-serialization-kotlinx-json-jvm:3.6.3",
+        "io.ktor:ktor-client-mock-jvm:3.6.3",
+        "io.ktor:ktor-http-jvm:3.6.3",
+        "io.ktor:ktor-io-jvm:3.6.3",
+        "io.ktor:ktor-utils-jvm:3.6.3",
 
         # Functional Programming
         "io.arrow-kt:arrow-core:2.4.0",
