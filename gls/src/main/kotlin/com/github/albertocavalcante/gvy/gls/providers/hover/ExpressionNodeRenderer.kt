@@ -283,14 +283,6 @@ private fun formatSignedRadix(value: BigInteger, prefix: String, radix: Int): St
 }
 
 private fun renderContextualStringLiteral(slice: SourceSlice): HoverModel? {
-    if (slice.isSlashyRegex || slice.isDollarSlashyRegex) {
-        return HoverModel(
-            kind = HoverSymbolKind.LITERAL_CONTEXTUAL,
-            provenance = ProvenanceHeader(tags = listOf(ProvenanceTag("regex literal", BadgeTone.TYPE_ACCENT))),
-            signature = SignatureBlock(slice.preview),
-        )
-    }
-
     val escapes = slice.unicodeEscapes
     if (escapes.isEmpty()) return null
 

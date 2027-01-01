@@ -50,11 +50,16 @@ internal object ClassFileClassNodes {
      */
     fun of(type: Class<*>): ClassNode? = cache.get(type).node
 
-    private fun resolve(type: Class<*>): ClassNode? {
-        val loader = type.classLoader ?: ClassLoader.getSystemClassLoader()
-        val found = ClassFileResolver(loader).resolveName(type.name, unit)
+    /**
+     * Resolves [fqn] directly from [loader]'s class-file resources without loading or initializing the class.
+     */
+    fun resolve(fqn: String, loader: ClassLoader): ClassNode? {
+        val found = ClassFileResolver(loader).resolveName(fqn, unit)
         return found?.takeIf { it.isClassNode }?.classNode?.takeIf { it.hierarchyResolves(HashSet()) }
     }
+
+    private fun resolve(type: Class<*>): ClassNode? =
+        resolve(type.name, type.classLoader ?: ClassLoader.getSystemClassLoader())
 
     /** Reads the supertypes now: a class-file node reads them on first use and throws when one is missing. */
     private fun ClassNode.hierarchyResolves(seen: MutableSet<String>): Boolean = try {

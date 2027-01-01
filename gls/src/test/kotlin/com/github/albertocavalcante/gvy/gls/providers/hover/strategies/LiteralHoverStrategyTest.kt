@@ -86,13 +86,15 @@ class LiteralHoverStrategyTest {
     }
 
     @Test
-    fun `slashy and dollar-slashy regex literals surface regex literal card`(): Unit = runTest {
+    fun `slashy and dollar-slashy regex literals surface regex card`(): Unit = runTest {
         val slashy = assertNotNull(hoverAt("slashy-lit", """def p = /\d+/""", Position(0, 10)))
-        assertContains(slashy.contents.right.value, "regex literal")
+        assertContains(slashy.contents.right.value, "regex")
+        assertContains(slashy.contents.right.value, "Valid regex")
         assertContains(slashy.contents.right.value, """/\d+/""")
 
         val dollarSlashy = assertNotNull(hoverAt("dollar-slashy-lit", """def p = $/a/b/$""", Position(0, 11)))
-        assertContains(dollarSlashy.contents.right.value, "regex literal")
+        assertContains(dollarSlashy.contents.right.value, "regex")
+        assertContains(dollarSlashy.contents.right.value, "Valid regex")
         assertContains(dollarSlashy.contents.right.value, """$/a/b/$""")
     }
 
@@ -168,12 +170,13 @@ class LiteralHoverStrategyTest {
     }
 
     @Test
-    fun `multi-line slashy regex longer than 256 chars is still detected as regex literal`(): Unit = runTest {
+    fun `multi-line slashy regex longer than 256 chars is still detected as regex`(): Unit = runTest {
         val longBody = "a".repeat(280)
         val code = "def r = /\n$longBody\n/"
         val hover = assertNotNull(hoverAt("long-multiline-regex", code, Position(1, 10)))
 
-        assertContains(hover.contents.right.value, "regex literal")
+        assertContains(hover.contents.right.value, "regex")
+        assertContains(hover.contents.right.value, "Valid regex")
         assertContains(hover.contents.right.value, "…")
     }
 
