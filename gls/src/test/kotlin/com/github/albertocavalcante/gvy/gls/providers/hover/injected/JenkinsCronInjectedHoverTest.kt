@@ -327,9 +327,22 @@ class JenkinsCronInjectedHoverTest {
             assertNull(hoverCron("triggers { cron('H '[0..3]) }", "H "))
             assertNull(hoverCron("triggers { cron 'H ' + hour }", "H "))
             assertNull(hoverCron("triggers { cron 'H '.trim() }", "H "))
+            assertNull(hoverCron("triggers { cron ''\n  .concat('H 4 * * *') }", "''"))
 
             val trailingComment = assertNotNull(hoverCron("triggers { cron('H 4 * * *' /* nightly */) }", "H 4"))
             assertEquals("cron", trailingComment.provenance?.tags?.single()?.label)
+
+            val multilineAfterCall = assertNotNull(hoverCron("triggers { cron('H 4 * * *') /* multi\nline */ }", "H 4"))
+            assertEquals("cron", multilineAfterCall.provenance?.tags?.single()?.label)
+
+            val multilineInsideParen =
+                assertNotNull(hoverCron("triggers { cron('H 4 * * *' /* multi\nline */) }", "H 4"))
+            assertEquals("cron", multilineInsideParen.provenance?.tags?.single()?.label)
+
+            val multilineUnparen = assertNotNull(
+                hoverCron("triggers {\n  cron 'H 4 * * *' /* multi\nline */\n  echo 'done'\n}", "H 4"),
+            )
+            assertEquals("cron", multilineUnparen.provenance?.tags?.single()?.label)
 
             val emptyPoll = assertNotNull(hoverCron("triggers { pollSCM('') }", "''"))
             assertEquals("cron", emptyPoll.provenance?.tags?.single()?.label)

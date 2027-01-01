@@ -486,6 +486,43 @@ class DocLinkInjectedHoverTest {
     }
 
     @Test
+    fun `inherited nested types resolve before imports while private superclass nested types stay hidden`(): Unit =
+        runTest {
+            val code = """
+                import java.util.Date
+
+                class Base {
+                    /** Inherited nested Date. */
+                    static class Date {}
+                }
+
+                class Child extends Base {
+                    /** Inside Child: {@link Date}. */
+                    void run() {}
+                }
+
+                class PrivateBase {
+                    private static class Date {}
+                }
+
+                class ChildOfPrivate extends PrivateBase {
+                    /** Inside ChildOfPrivate: {@link Date}. */
+                    void run() {}
+                }
+            """.trimIndent()
+
+            val childHover = assertNotNull(
+                hoverAt("inherited-nested", code, Position(8, code.lines()[8].indexOf("Date") + 1)),
+            )
+            assertContains(childHover.contents.right.value, "Inherited nested Date.")
+
+            val privateHover = assertNotNull(
+                hoverAt("private-nested", code, Position(17, code.lines()[17].indexOf("Date") + 1)),
+            )
+            assertContains(privateHover.contents.right.value, "java.util")
+        }
+
+    @Test
     fun `declarations on the doc comment closing line attach accurately without stealing next inner class`(): Unit =
         runTest {
             val closingLineCode = """

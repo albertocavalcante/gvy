@@ -55,6 +55,7 @@ import org.codehaus.groovy.ast.expr.MethodCallExpression
 import org.codehaus.groovy.ast.expr.PropertyExpression
 import org.codehaus.groovy.ast.expr.StaticMethodCallExpression
 import org.codehaus.groovy.ast.expr.VariableExpression
+import java.lang.reflect.Modifier
 
 /**
  * Service to generate compiler-free [HoverModel] cards for AST nodes using [GroovySemantics].
@@ -353,6 +354,18 @@ internal data class SourceDocTarget(
 )
 
 /**
+ * Outcome of resolving a fully-qualified class name outside the current [ModuleNode].
+ *
+ * Distinguishing [Ambiguous] from [NotFound] lets unqualified `{@link}` lookups stop immediately
+ * instead of silently falling through to later star/default imports when multiple declarations conflict.
+ */
+internal sealed interface DocLinkClassLookupResult {
+    data class Found(val classNode: ClassNode) : DocLinkClassLookupResult
+    data object Ambiguous : DocLinkClassLookupResult
+    data object NotFound : DocLinkClassLookupResult
+}
+
+/**
  * Resolves parsed `{@link}` / `{@linkplain}` references to workspace AST declarations or classpath [ClassNode]s.
  */
 internal object DocLinkTargetResolver {
@@ -366,13 +379,13 @@ internal object DocLinkTargetResolver {
     private class ResolutionScope(
         val module: ModuleNode?,
         val enclosingClass: ClassNode?,
-        val lookupExternalClass: suspend (String) -> ClassNode?,
+        val lookupExternalClass: suspend (String) -> DocLinkClassLookupResult,
     )
 
     suspend fun resolve(
         reference: DocLinkReference,
         module: ModuleNode?,
-        lookupExternalClass: suspend (String) -> ClassNode?,
+        lookupExternalClass: suspend (String) -> DocLinkClassLookupResult,
     ): ASTNode? {
         val enclosingClass = findEnclosingClass(module, reference.docCommentEndLine, reference.followingDeclarationLine)
         val scope = ResolutionScope(module, enclosingClass, lookupExternalClass)
@@ -408,12 +421,22 @@ internal object DocLinkTargetResolver {
             ?: if (scriptClass != null && followingDeclLine != null) scriptClass else (followingClass ?: scriptClass)
     }
 
-    private suspend fun resolveClass(qualifier: String, scope: ResolutionScope): ClassNode? = if ('.' in qualifier) {
-        findModuleClass(scope.module, qualifier) ?: resolveQualifiedOrNestedClass(qualifier, scope)
-    } else {
-        findLexicalNestedClass(scope.module, scope.enclosingClass, qualifier)
-            ?: findModuleClass(scope.module, qualifier)
-            ?: resolveSimpleClassName(qualifier, scope)
+    private suspend fun resolveClass(qualifier: String, scope: ResolutionScope): ClassNode? {
+        if ('.' in qualifier) {
+            return findModuleClass(scope.module, qualifier) ?: resolveQualifiedOrNestedClass(qualifier, scope)
+        }
+        val lexical = findLexicalOrInheritedNestedClass(
+            scope.module,
+            scope.enclosingClass,
+            qualifier,
+            scope.lookupExternalClass,
+        )
+        return when (lexical) {
+            is DocLinkClassLookupResult.Found -> lexical.classNode
+            DocLinkClassLookupResult.Ambiguous -> null
+            DocLinkClassLookupResult.NotFound -> findModuleClass(scope.module, qualifier)
+                ?: resolveSimpleClassName(qualifier, scope)
+        }
     }
 
     private fun findModuleClass(module: ModuleNode?, qualifier: String): ClassNode? {
@@ -432,37 +455,34 @@ internal object DocLinkTargetResolver {
             visibleName == simpleName
         }
         explicitImport?.className?.let { fqn ->
-            return findModuleClass(module, fqn) ?: scope.lookupExternalClass(fqn)
+            return findModuleClass(module, fqn)
+                ?: (scope.lookupExternalClass(fqn) as? DocLinkClassLookupResult.Found)?.classNode
         }
         val currentPkg = module?.packageName?.trimEnd('.').orEmpty()
         val candidateFqns = buildList {
-            DEFAULT_CLASS_IMPORTS[simpleName]?.let(::add)
             if (currentPkg.isEmpty()) add(simpleName) else add("$currentPkg.$simpleName")
             module?.starImports.orEmpty()
                 .mapNotNull { it.packageName?.trimEnd('.')?.takeIf(String::isNotEmpty) }
                 .forEach { add("$it.$simpleName") }
+            DEFAULT_CLASS_IMPORTS[simpleName]?.let(::add)
             DEFAULT_PACKAGES.forEach { add("$it.$simpleName") }
         }
-        for (fqn in candidateFqns) {
-            val found = findModuleClass(module, fqn) ?: scope.lookupExternalClass(fqn)
-            if (found != null) return found
-        }
-        return null
+        return firstUnambiguousClass(candidateFqns, module, scope.lookupExternalClass)
     }
 
     private suspend fun resolveQualifiedOrNestedClass(qualifier: String, scope: ResolutionScope): ClassNode? {
-        loadQualifiedOrInnerClass(qualifier, scope.lookupExternalClass)?.let { return it }
+        val direct = loadQualifiedOrInnerClass(qualifier, scope.lookupExternalClass)
+        if (direct !is DocLinkClassLookupResult.NotFound) {
+            return (direct as? DocLinkClassLookupResult.Found)?.classNode
+        }
         // Resolve nested type references whose outer prefix is imported or in lexical scope (e.g. `Map.Entry`).
         var dot = qualifier.indexOf('.')
         while (dot > 0) {
             val outerPrefix = qualifier.substring(0, dot)
             val innerSuffix = qualifier.substring(dot + 1).replace('.', '$')
-            val outerClass = findLexicalNestedClass(scope.module, scope.enclosingClass, outerPrefix)
-                ?: findModuleClass(scope.module, outerPrefix)
-                ?: resolveSimpleClassName(outerPrefix, scope)
+            val outerClass = resolveClass(outerPrefix, scope)
             val nested = outerClass?.let { outer ->
-                val nestedFqn = "${outer.name}$$innerSuffix"
-                findModuleClass(scope.module, nestedFqn) ?: scope.lookupExternalClass(nestedFqn)
+                firstUnambiguousClass(listOf("${outer.name}$$innerSuffix"), scope.module, scope.lookupExternalClass)
             }
             if (nested != null) return nested
             dot = qualifier.indexOf('.', dot + 1)
@@ -472,16 +492,16 @@ internal object DocLinkTargetResolver {
 
     private suspend fun loadQualifiedOrInnerClass(
         qualifier: String,
-        lookupExternalClass: suspend (String) -> ClassNode?,
-    ): ClassNode? {
+        lookupExternalClass: suspend (String) -> DocLinkClassLookupResult,
+    ): DocLinkClassLookupResult {
         var candidate = qualifier
-        var resolved = lookupExternalClass(candidate)
-        while (resolved == null && '.' in candidate) {
+        var result = lookupExternalClass(candidate)
+        while (result is DocLinkClassLookupResult.NotFound && '.' in candidate) {
             val lastDot = candidate.lastIndexOf('.')
             candidate = candidate.substring(0, lastDot) + '$' + candidate.substring(lastDot + 1)
-            resolved = lookupExternalClass(candidate)
+            result = lookupExternalClass(candidate)
         }
-        return resolved
+        return result
     }
 
     private suspend fun resolveMember(
@@ -561,20 +581,112 @@ internal object DocLinkTargetResolver {
     }
 }
 
+private suspend fun firstUnambiguousClass(
+    candidateFqns: List<String>,
+    module: ModuleNode?,
+    lookupExternalClass: suspend (String) -> DocLinkClassLookupResult,
+): ClassNode? {
+    val explicit = module?.classes.orEmpty().filterNot { it.isScript }
+    for (fqn in candidateFqns) {
+        val local = explicit.firstOrNull { cls ->
+            cls.name == fqn || cls.nameWithoutPackage == fqn || cls.nameWithoutPackage.replace('$', '.') == fqn
+        }
+        if (local != null) return local
+        val ext = lookupExternalClass(fqn)
+        if (ext !is DocLinkClassLookupResult.NotFound) {
+            return (ext as? DocLinkClassLookupResult.Found)?.classNode
+        }
+    }
+    return null
+}
+
 /**
  * Resolves an unqualified type name within the enclosing lexical class scope chain
- * ([enclosingClass], its nested types, and its enclosing outer classes), never matching
- * unrelated nested classes declared under sibling classes in the same file.
+ * ([enclosingClass], its own and accessible inherited nested types, and its enclosing outer classes),
+ * never matching unrelated nested classes declared under sibling classes in the same file.
  */
-private fun findLexicalNestedClass(module: ModuleNode?, enclosingClass: ClassNode?, simpleName: String): ClassNode? {
+private suspend fun findLexicalOrInheritedNestedClass(
+    module: ModuleNode?,
+    enclosingClass: ClassNode?,
+    simpleName: String,
+    lookupExternalClass: suspend (String) -> DocLinkClassLookupResult,
+): DocLinkClassLookupResult {
     val explicit = module?.classes.orEmpty().filterNot { it.isScript }
     var current = enclosingClass
     while (current != null) {
-        if (current.nameWithoutPackage.substringAfterLast('$') == simpleName) return current
-        val nestedFqn = "${current.name}$$simpleName"
-        explicit.firstOrNull { it.name == nestedFqn }?.let { return it }
+        if (current.nameWithoutPackage.substringAfterLast('$') == simpleName) {
+            return DocLinkClassLookupResult.Found(current)
+        }
+        val nested = findNestedInHierarchy(current, explicit, simpleName, lookupExternalClass)
+        if (nested !is DocLinkClassLookupResult.NotFound) return nested
         val outerName = current.name.takeIf { '$' in it }?.substringBeforeLast('$')
         current = current.outerClass ?: outerName?.let { name -> explicit.firstOrNull { it.name == name } }
     }
-    return null
+    return DocLinkClassLookupResult.NotFound
+}
+
+private suspend fun findNestedInHierarchy(
+    start: ClassNode,
+    explicitClasses: List<ClassNode>,
+    simpleName: String,
+    lookupExternalClass: suspend (String) -> DocLinkClassLookupResult,
+): DocLinkClassLookupResult {
+    val visited = HashSet<String>()
+    val queue = ArrayDeque<Pair<ClassNode, Boolean>>()
+    queue.addLast(start to false)
+    while (queue.isNotEmpty()) {
+        val (owner, isInherited) = queue.removeFirst()
+        val resolvedOwner = resolveHierarchyOwner(owner, explicitClasses, lookupExternalClass)
+        if (!visited.add(resolvedOwner.name)) continue
+        val found = findDirectNestedMember(resolvedOwner, isInherited, explicitClasses, simpleName, lookupExternalClass)
+        if (found !is DocLinkClassLookupResult.NotFound) return found
+        enqueueSupertypes(resolvedOwner, queue)
+    }
+    return DocLinkClassLookupResult.NotFound
+}
+
+private suspend fun resolveHierarchyOwner(
+    owner: ClassNode,
+    explicitClasses: List<ClassNode>,
+    lookupExternalClass: suspend (String) -> DocLinkClassLookupResult,
+): ClassNode {
+    explicitClasses.firstOrNull { it.name == owner.name }?.let { return it }
+    val redirected = owner.redirect()
+    if (redirected.isResolved) return redirected
+    return (lookupExternalClass(redirected.name) as? DocLinkClassLookupResult.Found)?.classNode ?: redirected
+}
+
+private suspend fun findDirectNestedMember(
+    owner: ClassNode,
+    isInherited: Boolean,
+    explicitClasses: List<ClassNode>,
+    simpleName: String,
+    lookupExternalClass: suspend (String) -> DocLinkClassLookupResult,
+): DocLinkClassLookupResult {
+    val nestedFqn = "${owner.name}$$simpleName"
+    val localNested = explicitClasses.firstOrNull { it.name == nestedFqn }
+        ?: owner.innerClasses.asSequence()
+            .firstOrNull { it.nameWithoutPackage.substringAfterLast('$') == simpleName }
+    if (localNested != null) {
+        return if (!isInherited || !Modifier.isPrivate(localNested.modifiers)) {
+            DocLinkClassLookupResult.Found(localNested)
+        } else {
+            DocLinkClassLookupResult.NotFound
+        }
+    }
+    return when (val ext = lookupExternalClass(nestedFqn)) {
+        is DocLinkClassLookupResult.Found -> if (!isInherited || !Modifier.isPrivate(ext.classNode.modifiers)) {
+            ext
+        } else {
+            DocLinkClassLookupResult.NotFound
+        }
+        else -> ext
+    }
+}
+
+private fun enqueueSupertypes(owner: ClassNode, queue: ArrayDeque<Pair<ClassNode, Boolean>>) {
+    owner.superClass?.takeIf { it.name != "java.lang.Object" }?.let { queue.addLast(it to true) }
+    owner.interfaces.orEmpty()
+        .filter { it.name != "groovy.lang.GroovyObject" }
+        .forEach { queue.addLast(it to true) }
 }

@@ -9,10 +9,12 @@ import com.github.albertocavalcante.groovyparser.ast.isHoverable
 import com.github.albertocavalcante.groovyparser.ast.resolveToDefinition
 import com.github.albertocavalcante.groovyparser.tokens.GroovyTokenIndex
 import com.github.albertocavalcante.groovyparser.tokens.TokenContext
+import com.github.albertocavalcante.gvy.build.TargetDependencySnapshot
 import com.github.albertocavalcante.gvy.common.UriPathConverter
 import com.github.albertocavalcante.gvy.gls.compilation.ClassNameQuery
 import com.github.albertocavalcante.gvy.gls.compilation.CompiledDocumentSnapshot
 import com.github.albertocavalcante.gvy.gls.compilation.DocumentCompileContext
+import com.github.albertocavalcante.gvy.gls.compilation.DocumentTargetSelector
 import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
 import com.github.albertocavalcante.gvy.gls.compilation.TargetSelection
 import com.github.albertocavalcante.gvy.gls.compilation.WorkspaceModel
@@ -87,6 +89,8 @@ import org.eclipse.lsp4j.Position
 import org.eclipse.lsp4j.Range
 import java.io.IOException
 import java.net.URI
+import java.net.URLClassLoader
+import java.nio.file.Files
 import java.nio.file.Path
 
 /**
@@ -254,44 +258,46 @@ class HoverProvider(
         val workspace = compilationService.workspaceManager.current()
         val requestCompileContext = compilationService.workspaceManager
             .compileContextFor(request.documentUri, request.sourceText, workspace)
-        val externalResolver = ExternalDocLinkResolver(
+        return ExternalDocLinkResolver(
             compilationService = compilationService,
             documentProvider = documentProvider,
             excludeUri = request.documentUri,
             workspace = workspace,
             requestCompileContext = requestCompileContext,
-        )
-        val targetNode = reflectSafely({ "doc-link target resolution for ${reference.qualifier ?: ""}" }, null) {
-            DocLinkTargetResolver.resolve(reference, currentModule, externalResolver::lookup)
-        } ?: return null
+        ).use { externalResolver ->
+            val targetNode = reflectSafely({ "doc-link target resolution for ${reference.qualifier ?: ""}" }, null) {
+                DocLinkTargetResolver.resolve(reference, currentModule, externalResolver::lookup)
+            } ?: return@use null
 
-        val astModel = request.snapshot?.parseResult?.astModel ?: compilationService.getAstModel(request.documentUri)
-        val baseModel = reflectSafely({ "doc-link hover model for ${targetNode.javaClass.simpleName}" }, null) {
-            contentGenerator.generateHoverModel(targetNode, currentModule, astModel, request.sourceText)
-        } ?: return null
-        val hoverContext = HoverContext(
-            moduleNode = currentModule,
-            contentGenerator = contentGenerator,
-            documentUri = request.documentUri,
-            astModel = astModel,
-            reliableSource = request.reliableSource,
-            sourceText = request.sourceText,
-        )
-        val enrichment = reflectSafely({ "doc-link documentation enrichment" }, HoverDocEnrichment()) {
-            try {
-                resolveHoverDocumentation(targetNode, targetNode, hoverContext, request)
-            } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
-                rethrowIfCancellationOrError(e)
-                logger.debug(e) { "Failed to enrich doc-link hover documentation" }
-                HoverDocEnrichment()
+            val astModel =
+                request.snapshot?.parseResult?.astModel ?: compilationService.getAstModel(request.documentUri)
+            val baseModel = reflectSafely({ "doc-link hover model for ${targetNode.javaClass.simpleName}" }, null) {
+                contentGenerator.generateHoverModel(targetNode, currentModule, astModel, request.sourceText)
+            } ?: return@use null
+            val hoverContext = HoverContext(
+                moduleNode = currentModule,
+                contentGenerator = contentGenerator,
+                documentUri = request.documentUri,
+                astModel = astModel,
+                reliableSource = request.reliableSource,
+                sourceText = request.sourceText,
+            )
+            val enrichment = reflectSafely({ "doc-link documentation enrichment" }, HoverDocEnrichment()) {
+                try {
+                    resolveHoverDocumentation(targetNode, targetNode, hoverContext, request)
+                } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
+                    rethrowIfCancellationOrError(e)
+                    logger.debug(e) { "Failed to enrich doc-link hover documentation" }
+                    HoverDocEnrichment()
+                }
             }
+            baseModel.applyHoverDocumentationEnrichment(
+                doc = enrichment.doc,
+                inheritedFrom = enrichment.inheritedFrom,
+                statusNoticeOverride = HoverSourceDocCache.LOADING_NOTICE.takeIf { enrichment.loading },
+                clearExistingDoc = enrichment.clearExistingDoc,
+            ).copy(range = range)
         }
-        return baseModel.applyHoverDocumentationEnrichment(
-            doc = enrichment.doc,
-            inheritedFrom = enrichment.inheritedFrom,
-            statusNoticeOverride = HoverSourceDocCache.LOADING_NOTICE.takeIf { enrichment.loading },
-            clearExistingDoc = enrichment.clearExistingDoc,
-        ).copy(range = range)
     }
 
     private suspend fun ensureAstPrepared(documentUri: URI) {
@@ -725,73 +731,146 @@ private fun ASTNode.isDeclaredInAnotherModule(current: ModuleNode?): Boolean {
 
 private val TYPE_DECLARATION_KEYWORDS = setOf("class", "interface", "trait", "enum", "record")
 
+private sealed interface TargetResolvedClass {
+    data class Resolved(val identity: String, val classNode: ClassNode) : TargetResolvedClass
+    data object Ambiguous : TargetResolvedClass
+    data object NotFound : TargetResolvedClass
+}
+
 /**
  * Resolves external `{@link}` targets against the requesting document's target scope without
  * scanning the full compilation cache or returning stale cached declarations.
+ *
+ * Implements [AutoCloseable] so any per-target ordered classpath [URLClassLoader]s created for
+ * binary class-file resolution stay open while lazy AST members are inspected and close cleanly
+ * once the hover model has been rendered.
  */
 private class ExternalDocLinkResolver(
     private val compilationService: GroovyCompilationService,
     private val documentProvider: DocumentProvider,
-    private val excludeUri: URI,
+    excludeUri: URI,
     private val workspace: WorkspaceModel,
-    private val requestCompileContext: DocumentCompileContext,
-) {
+    requestCompileContext: DocumentCompileContext,
+) : AutoCloseable {
     private val requestSelection: TargetSelection = requestCompileContext.selection
+    private val excludeKey: String = canonicalFileKey(excludeUri)
+    private val targetLoaders = LinkedHashMap<TargetDependencySnapshot, URLClassLoader>()
+    private val targetCanonicalRoots = LinkedHashMap<TargetDependencySnapshot, List<Path>>()
 
-    private val excludedTargetClasspath: Set<Path> by lazy {
-        if (requestSelection !is TargetSelection.Selected) {
-            emptySet()
-        } else {
-            val allowed = requestCompileContext.classpath.mapTo(HashSet()) { it.toAbsolutePath().normalize() }
-            workspace.classpath.mapTo(HashSet()) { it.toAbsolutePath().normalize() } - allowed
+    suspend fun lookup(fqn: String): DocLinkClassLookupResult = when (val req = requestSelection) {
+        is TargetSelection.Selected -> when (val res = resolveForTarget(req.snapshot, fqn)) {
+            is TargetResolvedClass.Resolved -> DocLinkClassLookupResult.Found(res.classNode)
+            TargetResolvedClass.Ambiguous -> DocLinkClassLookupResult.Ambiguous
+            TargetResolvedClass.NotFound -> DocLinkClassLookupResult.NotFound
+        }
+        is TargetSelection.Ambiguous -> lookupAcrossAmbiguousTargets(req.candidates, fqn)
+        is TargetSelection.NotComplete -> lookupWithWorkspaceClasspath(fqn) { uri ->
+            isInTargetRoots(uri, req.snapshot)
+        }
+        TargetSelection.Unowned -> lookupWithWorkspaceClasspath(fqn) { uri ->
+            workspace.compileContextFor(UriPathConverter.toPath(uri)).selection == TargetSelection.Unowned
+        }
+        TargetSelection.LegacyOnly,
+        TargetSelection.StrategyOverride,
+        -> lookupWithWorkspaceClasspath(fqn) { true }
+    }
+
+    override fun close() {
+        targetLoaders.values.forEach { loader ->
+            runCatching { loader.close() }.onFailure { error -> rethrowIfCancellationOrError(error) }
+        }
+        targetLoaders.clear()
+    }
+
+    private suspend fun lookupAcrossAmbiguousTargets(
+        candidates: List<TargetDependencySnapshot>,
+        fqn: String,
+    ): DocLinkClassLookupResult {
+        var agreedId: String? = null
+        var agreedNode: ClassNode? = null
+        var sawFound = false
+        var sawNotFound = false
+        for (target in candidates) {
+            when (val res = resolveForTarget(target, fqn)) {
+                TargetResolvedClass.Ambiguous -> return DocLinkClassLookupResult.Ambiguous
+                TargetResolvedClass.NotFound -> sawNotFound = true
+                is TargetResolvedClass.Resolved -> {
+                    if (sawNotFound || (agreedId != null && agreedId != res.identity)) {
+                        return DocLinkClassLookupResult.Ambiguous
+                    }
+                    agreedId = res.identity
+                    agreedNode = res.classNode
+                    sawFound = true
+                }
+            }
+        }
+        return when {
+            sawFound && sawNotFound -> DocLinkClassLookupResult.Ambiguous
+            agreedNode != null -> DocLinkClassLookupResult.Found(agreedNode)
+            else -> DocLinkClassLookupResult.NotFound
         }
     }
 
-    suspend fun lookup(fqn: String): ClassNode? {
-        val workspaceMatches = findWorkspaceMatches(fqn)
-        if (workspaceMatches.size > 1) return null
-        if (workspaceMatches.size == 1) return workspaceMatches.single()
-        return lookupClasspathClass(fqn)
+    private suspend fun resolveForTarget(target: TargetDependencySnapshot, fqn: String): TargetResolvedClass {
+        val workspaceResult = resolveWorkspaceClass(fqn) { uri -> isInTargetRoots(uri, target) }
+        if (workspaceResult !is TargetResolvedClass.NotFound) return workspaceResult
+        return resolveBinaryForTarget(target, fqn)
     }
 
-    private suspend fun findWorkspaceMatches(fqn: String): List<ClassNode> {
-        val matches = mutableListOf<ClassNode>()
-        for (uri in collectCandidateUris(fqn)) {
+    private suspend fun lookupWithWorkspaceClasspath(
+        fqn: String,
+        isVisible: (URI) -> Boolean,
+    ): DocLinkClassLookupResult = when (val workspaceResult = resolveWorkspaceClass(fqn, isVisible)) {
+        is TargetResolvedClass.Resolved -> DocLinkClassLookupResult.Found(workspaceResult.classNode)
+        TargetResolvedClass.Ambiguous -> DocLinkClassLookupResult.Ambiguous
+        TargetResolvedClass.NotFound -> lookupWorkspaceClasspathClass(fqn)
+    }
+
+    private suspend fun resolveWorkspaceClass(fqn: String, isVisible: (URI) -> Boolean): TargetResolvedClass {
+        var matchedKey: String? = null
+        var matchedNode: ClassNode? = null
+        for ((physicalKey, uri) in collectDeduplicatedCandidates(fqn, isVisible)) {
             val found = resolveCurrentClassInUri(uri, fqn) ?: continue
-            matches += found
-            if (matches.size > 1) return matches
+            if (matchedNode != null) return TargetResolvedClass.Ambiguous
+            matchedKey = physicalKey
+            matchedNode = found
         }
-        return matches
+        return if (matchedNode != null && matchedKey != null) {
+            TargetResolvedClass.Resolved("workspace:$matchedKey", matchedNode)
+        } else {
+            TargetResolvedClass.NotFound
+        }
     }
 
-    private fun collectCandidateUris(fqn: String): LinkedHashSet<URI> {
-        val candidates = LinkedHashSet<URI>()
+    private val openUriByPhysicalKey: Map<String, URI> by lazy {
+        documentProvider.getAllUris().associateBy(::canonicalFileKey)
+    }
+
+    private fun collectDeduplicatedCandidates(fqn: String, isVisible: (URI) -> Boolean): LinkedHashMap<String, URI> {
+        val byPhysicalKey = LinkedHashMap<String, URI>()
         val simpleName = fqn.substringAfterLast('.').substringAfterLast('$')
-        addIndexedCandidates(fqn, simpleName, candidates)
-        addOpenDocumentCandidates(fqn, simpleName, candidates)
-        return candidates
-    }
-
-    private fun addIndexedCandidates(fqn: String, simpleName: String, out: MutableSet<URI>) {
+        // Prefer open buffers over shadowed disk spellings with the same canonical physical file.
+        for ((key, uri) in openUriByPhysicalKey) {
+            if (key != excludeKey && isVisible(uri) && isOpenCandidateFor(uri, fqn, simpleName)) {
+                byPhysicalKey[key] = uri
+            }
+        }
         val simpleKeys = buildSet {
             add(fqn.substringAfterLast('.'))
             if ('$' in fqn) add(simpleName)
         }
-        for (key in simpleKeys) {
-            for (symbol in compilationService.symbolIndexingService.findClasses(ClassNameQuery.Exact(key))) {
-                if (symbol.fullyQualifiedName == fqn && isVisibleWorkspaceUri(symbol.uri)) {
-                    out += symbol.uri
+        simpleKeys.asSequence()
+            .flatMap { key ->
+                compilationService.symbolIndexingService.findClasses(ClassNameQuery.Exact(key)).asSequence()
+            }
+            .filter { symbol -> symbol.fullyQualifiedName == fqn && isVisible(symbol.uri) }
+            .forEach { symbol ->
+                val physicalKey = canonicalFileKey(symbol.uri)
+                if (physicalKey != excludeKey) {
+                    byPhysicalKey.putIfAbsent(physicalKey, openUriByPhysicalKey[physicalKey] ?: symbol.uri)
                 }
             }
-        }
-    }
-
-    private fun addOpenDocumentCandidates(fqn: String, simpleName: String, out: MutableSet<URI>) {
-        documentProvider.getAllUris()
-            .asSequence()
-            .filter { uri -> uri !in out && isVisibleWorkspaceUri(uri) }
-            .filter { uri -> isOpenCandidateFor(uri, fqn, simpleName) }
-            .forEach(out::add)
+        return byPhysicalKey
     }
 
     private fun isOpenCandidateFor(uri: URI, fqn: String, simpleName: String): Boolean {
@@ -824,83 +903,76 @@ private class ExternalDocLinkResolver(
         return module?.classes?.firstOrNull { cls -> !cls.isScript && cls.name == fqn }
     }
 
-    private fun isVisibleWorkspaceUri(uri: URI): Boolean {
-        if (uri == excludeUri) return false
-        return when (val req = requestSelection) {
-            is TargetSelection.Selected -> {
-                val cand = candidateSelection(uri)
-                cand is TargetSelection.Selected && cand.snapshot.target == req.snapshot.target
+    private fun isInTargetRoots(uri: URI, target: TargetDependencySnapshot): Boolean {
+        val path = UriPathConverter.toPath(uri) ?: return false
+        val canonicalPath = DocumentTargetSelector.canonical(path)
+        val roots = targetCanonicalRoots.getOrPut(target) {
+            val project = target.target.projectDirectory
+            target.sourceRoots.map { root ->
+                DocumentTargetSelector.canonical(if (root.isAbsolute) root else project.resolve(root))
             }
-            is TargetSelection.NotComplete -> {
-                val cand = candidateSelection(uri)
-                cand is TargetSelection.NotComplete && cand.snapshot.target == req.snapshot.target
-            }
-            is TargetSelection.Ambiguous -> {
-                val reqTargets = req.candidates.mapTo(HashSet()) { it.target }
-                when (val cand = candidateSelection(uri)) {
-                    is TargetSelection.Selected -> cand.snapshot.target in reqTargets
-                    is TargetSelection.NotComplete -> cand.snapshot.target in reqTargets
-                    else -> false
-                }
-            }
-            TargetSelection.Unowned -> candidateSelection(uri) == TargetSelection.Unowned
-            TargetSelection.LegacyOnly,
-            TargetSelection.StrategyOverride,
-            -> true
+        }
+        return roots.any(canonicalPath::startsWith)
+    }
+
+    private fun resolveBinaryForTarget(target: TargetDependencySnapshot, fqn: String): TargetResolvedClass {
+        val loader = targetClassLoader(target)
+        val node = reflectSafely({ "loading target binary doc-link class $fqn" }, null) {
+            ClassFileClassNodes.resolve(fqn, loader)
+        } ?: return TargetResolvedClass.NotFound
+        val resourceId = loader.getResource(fqn.replace('.', '/') + ".class")?.toString() ?: "builtin:$fqn"
+        return TargetResolvedClass.Resolved("binary:$resourceId", node)
+    }
+
+    private fun targetClassLoader(target: TargetDependencySnapshot): ClassLoader {
+        val runtimeParent = ClassFileClassNodes::class.java.classLoader
+        if (target.artifacts.isEmpty()) return runtimeParent
+        return targetLoaders.getOrPut(target) {
+            val urls = target.artifacts
+                .map { it.path }
+                .filter { Files.exists(it) }
+                .map { it.toUri().toURL() }
+                .toTypedArray()
+            URLClassLoader(urls, runtimeParent)
         }
     }
 
-    private fun candidateSelection(uri: URI): TargetSelection =
-        workspace.compileContextFor(UriPathConverter.toPath(uri)).selection
-
-    private fun lookupClasspathClass(fqn: String): ClassNode? {
-        val resourceUri = compilationService.findClasspathClass(fqn) ?: return null
-        if (isExcludedFromTargetClasspath(resourceUri)) return null
-        return reflectSafely({ "loading classpath doc-link class $fqn" }, null) {
+    private fun lookupWorkspaceClasspathClass(fqn: String): DocLinkClassLookupResult {
+        if (compilationService.findClasspathClass(fqn) == null) return DocLinkClassLookupResult.NotFound
+        val loaded = reflectSafely({ "loading classpath doc-link class $fqn" }, null) {
             compilationService.classpathService.loadClass(fqn)?.let(ClassFileClassNodes::of)
         }
+        return if (loaded != null) DocLinkClassLookupResult.Found(loaded) else DocLinkClassLookupResult.NotFound
     }
+}
 
-    private fun isExcludedFromTargetClasspath(resourceUri: URI): Boolean {
-        if (excludedTargetClasspath.isEmpty()) return false
-        val containerPath = classpathContainerPath(resourceUri) ?: return false
-        return excludedTargetClasspath.any { excluded ->
-            containerPath == excluded || containerPath.startsWith(excluded)
-        }
+private fun canonicalFileKey(uri: URI): String {
+    val path = UriPathConverter.toPath(uri) ?: return uri.normalize().toString()
+    return DocumentTargetSelector.canonical(path).toUri().normalize().toString()
+}
+
+private fun mightDeclareType(content: String, simpleName: String): Boolean {
+    if (simpleName.isEmpty() || simpleName !in content) return false
+    var fromIndex = 0
+    while (fromIndex < content.length) {
+        val match = content.indexOf(simpleName, fromIndex)
+        if (match < 0) return false
+        val end = match + simpleName.length
+        val startBoundary = match == 0 || !Character.isJavaIdentifierPart(content[match - 1])
+        val endBoundary = end == content.length || !Character.isJavaIdentifierPart(content[end])
+        if (startBoundary && endBoundary && isPrecededByTypeKeyword(content, match)) return true
+        fromIndex = match + 1
     }
+    return false
+}
 
-    private fun classpathContainerPath(resourceUri: URI): Path? = when {
-        resourceUri.scheme.equals("jar", ignoreCase = true) -> {
-            val rawJar = resourceUri.rawSchemeSpecificPart.substringBefore("!/")
-            runCatching { URI.create(rawJar) }.getOrNull()?.let(UriPathConverter::toPath)
-        }
-        resourceUri.scheme.equals("file", ignoreCase = true) -> UriPathConverter.toPath(resourceUri)
-        else -> null
-    }?.toAbsolutePath()?.normalize()
-
-    private fun mightDeclareType(content: String, simpleName: String): Boolean {
-        if (simpleName.isEmpty() || simpleName !in content) return false
-        var fromIndex = 0
-        while (fromIndex < content.length) {
-            val match = content.indexOf(simpleName, fromIndex)
-            if (match < 0) return false
-            val end = match + simpleName.length
-            val startBoundary = match == 0 || !Character.isJavaIdentifierPart(content[match - 1])
-            val endBoundary = end == content.length || !Character.isJavaIdentifierPart(content[end])
-            if (startBoundary && endBoundary && isPrecededByTypeKeyword(content, match)) return true
-            fromIndex = match + 1
-        }
-        return false
-    }
-
-    private fun isPrecededByTypeKeyword(content: String, nameStart: Int): Boolean {
-        var i = nameStart - 1
-        while (i >= 0 && content[i].isWhitespace()) i--
-        val keywordEnd = i + 1
-        while (i >= 0 && Character.isJavaIdentifierPart(content[i])) i--
-        val keywordStart = i + 1
-        return keywordStart < keywordEnd && content.substring(keywordStart, keywordEnd) in TYPE_DECLARATION_KEYWORDS
-    }
+private fun isPrecededByTypeKeyword(content: String, nameStart: Int): Boolean {
+    var i = nameStart - 1
+    while (i >= 0 && content[i].isWhitespace()) i--
+    val keywordEnd = i + 1
+    while (i >= 0 && Character.isJavaIdentifierPart(content[i])) i--
+    val keywordStart = i + 1
+    return keywordStart < keywordEnd && content.substring(keywordStart, keywordEnd) in TYPE_DECLARATION_KEYWORDS
 }
 
 private fun isJenkinsFileForHover(compilationService: GroovyCompilationService, documentUri: URI): Boolean {

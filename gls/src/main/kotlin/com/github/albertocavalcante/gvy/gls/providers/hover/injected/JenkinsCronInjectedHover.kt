@@ -207,46 +207,57 @@ private fun findCallSiteBeforeArgument(context: InjectedHoverContext, literalSta
     }
 }
 
+private data class NextSignificantToken(val index: Int, val crossedNewline: Boolean)
+
 private fun isCompleteArgumentEnd(context: InjectedHoverContext, literalEnd: Int, isParenthesized: Boolean): Boolean {
     val source = context.sourceText
-    val next = skipTrailingWhitespaceAndComments(source, literalEnd, allowNewlines = isParenthesized)
-    if (next >= source.length) return true
-    val ch = source[next]
+    val next = scanNextSignificantToken(source, literalEnd) ?: return true
+    if (isContinuationOperator(context, next.index)) return false
+    val ch = source[next.index]
     return when {
-        isParenthesized -> (ch == ')' || ch == ',') && isCodeOffset(context, next)
-        ch == '\n' || ch == '\r' || source.startsWith("//", next) -> true
-        else -> (ch == ';' || ch == ',' || ch == '}' || ch == ')') && isCodeOffset(context, next)
+        isParenthesized -> (ch == ')' || ch == ',') && isCodeOffset(context, next.index)
+        next.crossedNewline -> true
+        else -> (ch == ';' || ch == ',' || ch == '}' || ch == ')') && isCodeOffset(context, next.index)
     }
 }
 
-private fun skipTrailingWhitespaceAndComments(source: String, start: Int, allowNewlines: Boolean): Int {
+private fun isContinuationOperator(context: InjectedHoverContext, index: Int): Boolean {
+    if (!isCodeOffset(context, index)) return false
+    val source = context.sourceText
+    return when (source[index]) {
+        '.', '+', '[' -> true
+        '?', '*' -> source.getOrNull(index + 1) == '.' && isCodeOffset(context, index + 1)
+        else -> false
+    }
+}
+
+private fun scanNextSignificantToken(source: String, start: Int): NextSignificantToken? {
     var i = start
+    var crossedNewline = false
     while (i < source.length) {
-        val next = advancePastIgnoredToken(source, i, allowNewlines) ?: break
-        i = next
-    }
-    return i
-}
-
-private fun advancePastIgnoredToken(source: String, index: Int, allowNewlines: Boolean): Int? {
-    val ch = source[index]
-    val isWs = if (allowNewlines) ch.isWhitespace() else ch == ' ' || ch == '\t'
-    return when {
-        isWs -> index + 1
-        source.startsWith("/*", index) -> skipInlineBlockComment(source, index, allowNewlines)
-        allowNewlines && source.startsWith("//", index) -> {
-            val eol = source.indexOf('\n', index + 2)
-            if (eol < 0) source.length else eol + 1
+        val ch = source[i]
+        when {
+            ch == '\n' || ch == '\r' -> {
+                crossedNewline = true
+                i++
+            }
+            ch.isWhitespace() -> i++
+            source.startsWith("//", i) -> {
+                val eol = source.indexOf('\n', i + 2)
+                crossedNewline = true
+                i = if (eol < 0) source.length else eol + 1
+            }
+            source.startsWith("/*", i) -> {
+                val close = source.indexOf("*/", i + 2)
+                val commentHasNewline = close >= 0 &&
+                    source.substring(i, close).any { it == '\n' || it == '\r' }
+                if (commentHasNewline) crossedNewline = true
+                i = if (close < 0) source.length else close + 2
+            }
+            else -> return NextSignificantToken(i, crossedNewline)
         }
-        else -> null
     }
-}
-
-private fun skipInlineBlockComment(source: String, start: Int, allowNewlines: Boolean): Int? {
-    val close = source.indexOf("*/", start + 2)
-    if (close < 0) return source.length
-    val crossesNewline = !allowNewlines && source.substring(start, close).any { it == '\n' || it == '\r' }
-    return if (crossesNewline) null else close + 2
+    return null
 }
 
 private fun skipOptionalSpecLabel(context: InjectedHoverContext, literalStart: Int, horizontalOnly: Boolean): Int {

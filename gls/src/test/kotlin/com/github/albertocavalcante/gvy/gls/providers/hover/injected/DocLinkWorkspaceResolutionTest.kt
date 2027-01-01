@@ -6,6 +6,7 @@ package com.github.albertocavalcante.gvy.gls.providers.hover.injected
 import com.github.albertocavalcante.gvy.build.DependencyProvenance
 import com.github.albertocavalcante.gvy.build.DependencyRole
 import com.github.albertocavalcante.gvy.build.DependencyTarget
+import com.github.albertocavalcante.gvy.build.ResolvedDependencyArtifact
 import com.github.albertocavalcante.gvy.build.TargetDependencyEvidence
 import com.github.albertocavalcante.gvy.build.TargetDependencySnapshot
 import com.github.albertocavalcante.gvy.build.TargetDependencyState
@@ -221,5 +222,161 @@ class DocLinkWorkspaceResolutionTest {
 
         // Missing supertype dependency must degrade cleanly to null without throwing NoClassDefFoundError.
         assertNull(provider.provideHover(uri.toString(), Position(0, code.indexOf("broken") + 2)))
+    }
+
+    @Test
+    fun `selected target resolves binary doc links from its own ordered classpath`(): Unit = runTest {
+        val dirA = compileJavaFixture("binA", "sample", "Service", "public void fromA() {}")
+        val dirB = compileJavaFixture("binB", "sample", "Service", "public void fromB() {}")
+        val rootA = tempDir.resolve("tA/src")
+        val rootB = tempDir.resolve("tB/src")
+        Files.createDirectories(rootA)
+        Files.createDirectories(rootB)
+
+        val (compilation, documents, provider) = createHoverSetup()
+        val evidence = TargetDependencyEvidence.Scoped(
+            listOf(
+                targetSnapshot("modA", tempDir.resolve("tA"), listOf(rootA), listOf(dirA)),
+                targetSnapshot("modB", tempDir.resolve("tB"), listOf(rootB), listOf(dirB)),
+            ),
+        )
+        // Global workspace classpath puts dirA first, while Target B only has dirB.
+        compilation.updateWorkspaceModel(tempDir, listOf(dirA, dirB), listOf(rootA, rootB), evidence)
+
+        val callerB = rootB.resolve("CallerB.groovy").toUri()
+        val code = "/** {@link sample.Service#fromB()} and {@link sample.Service#fromA()}. */\nclass CallerB {}"
+        documents.put(callerB, code)
+        compilation.compile(callerB, code)
+
+        val fromBHover =
+            assertNotNull(provider.provideHover(callerB.toString(), Position(0, code.indexOf("fromB") + 2)))
+        assertContains(fromBHover.contents.right.value, "void fromB()")
+        assertNull(provider.provideHover(callerB.toString(), Position(0, code.indexOf("fromA") + 2)))
+    }
+
+    @Test
+    fun `ambiguous shared-source caller requires agreement across all owning targets`(): Unit = runTest {
+        val rootA = tempDir.resolve("ambA/src")
+        val rootB = tempDir.resolve("ambB/src")
+        val sharedRoot = tempDir.resolve("shared/src")
+        listOf(rootA, rootB, sharedRoot).forEach { Files.createDirectories(it.resolve("demo")) }
+
+        val sharedFirst = sharedRoot.resolve("demo/First.groovy")
+        val exclusiveA = rootA.resolve("demo/ExclusiveA.groovy")
+        val conflictA = rootA.resolve("demo/Conflict.groovy")
+        val conflictB = rootB.resolve("demo/Conflict.groovy")
+        Files.writeString(sharedFirst, "package demo\n/** Shared First. */\nclass First {}\n")
+        Files.writeString(exclusiveA, "package demo\n/** Only in A. */\nclass ExclusiveA {}\n")
+        Files.writeString(conflictA, "package demo\n/** Conflict A. */\nclass Conflict {}\n")
+        Files.writeString(conflictB, "package demo\n/** Conflict B. */\nclass Conflict {}\n")
+
+        val (compilation, documents, provider) = createHoverSetup()
+        val evidence = TargetDependencyEvidence.Scoped(
+            listOf(
+                targetSnapshot("ambA", tempDir.resolve("ambA"), listOf(rootA, sharedRoot), emptyList()),
+                targetSnapshot("ambB", tempDir.resolve("ambB"), listOf(rootB, sharedRoot), emptyList()),
+            ),
+        )
+        compilation.updateWorkspaceModel(tempDir, emptyList(), listOf(rootA, rootB, sharedRoot), evidence)
+        compilation.symbolIndexingService.indexAllWorkspaceSources(
+            listOf(sharedFirst.toUri(), exclusiveA.toUri(), conflictA.toUri(), conflictB.toUri()),
+        )
+
+        val callerUri = sharedRoot.resolve("demo/SharedCaller.groovy").toUri()
+        val code = """
+            package demo
+            /** {@link First}, {@link ExclusiveA}, {@link Conflict}, {@link java.util.List}. */
+            class SharedCaller {}
+        """.trimIndent()
+        documents.put(callerUri, code)
+        compilation.compile(callerUri, code)
+
+        val line = code.lines()[1]
+        val firstHover =
+            assertNotNull(provider.provideHover(callerUri.toString(), Position(1, line.indexOf("First") + 2)))
+        assertContains(firstHover.contents.right.value, "Shared First.")
+        assertNull(provider.provideHover(callerUri.toString(), Position(1, line.indexOf("ExclusiveA") + 2)))
+        assertNull(provider.provideHover(callerUri.toString(), Position(1, line.indexOf("Conflict") + 2)))
+        assertContains(
+            assertNotNull(provider.provideHover(callerUri.toString(), Position(1, line.indexOf("List") + 2)))
+                .contents.right.value,
+            "interface List",
+        )
+    }
+
+    @Test
+    fun `ambiguous same-package class terminates lookup instead of falling through to default imports`(): Unit =
+        runTest {
+            val (compilation, documents, provider) = createHoverSetup()
+            val dateA = URI.create("file:///DateA.groovy")
+            val dateB = URI.create("file:///DateB.groovy")
+            val dateCode = "package demo\nclass Date {}\n"
+            documents.put(dateA, dateCode)
+            documents.put(dateB, dateCode)
+            compilation.compile(dateA, dateCode)
+            compilation.compile(dateB, dateCode)
+
+            val caller = URI.create("file:///DateCaller.groovy")
+            val callerCode = "package demo\n/** Uses {@link Date}. */\nclass DateCaller {}"
+            documents.put(caller, callerCode)
+            compilation.compile(caller, callerCode)
+
+            val col = callerCode.lines()[1].indexOf("Date") + 1
+            assertNull(provider.provideHover(caller.toString(), Position(1, col)))
+        }
+
+    @Test
+    fun `symlinked disk index and open buffer deduplicate by canonical file identity`(): Unit = runTest {
+        val realRoot = tempDir.resolve("real-src")
+        Files.createDirectories(realRoot.resolve("demo"))
+        val realFile = realRoot.resolve("demo/Helper.groovy")
+        Files.writeString(realFile, "package demo\nclass Helper {\n    void oldMethod() {}\n}\n")
+
+        val linkRoot = tempDir.resolve("link-src")
+        Files.createSymbolicLink(linkRoot, realRoot)
+        val linkFile = linkRoot.resolve("demo/Helper.groovy")
+
+        val (compilation, documents, provider) = createHoverSetup()
+        compilation.workspaceManager.initializeWorkspace(tempDir)
+        compilation.symbolIndexingService.indexAllWorkspaceSources(listOf(linkFile.toUri()))
+
+        // Open the same physical file via its real path and add a new method without false ambiguity.
+        documents.put(realFile.toUri(), "package demo\nclass Helper {\n    void addedMethod() {}\n}\n")
+
+        val callerUri = realRoot.resolve("demo/UseHelper.groovy").toUri()
+        val callerCode = "package demo\n/** See {@link Helper#addedMethod()}. */\nclass UseHelper {}"
+        documents.put(callerUri, callerCode)
+        compilation.compile(callerUri, callerCode)
+
+        val col = callerCode.lines()[1].indexOf("addedMethod") + 2
+        val hover = assertNotNull(provider.provideHover(callerUri.toString(), Position(1, col)))
+        assertContains(hover.contents.right.value, "void addedMethod()")
+    }
+
+    private fun targetSnapshot(
+        name: String,
+        projectDir: Path,
+        roots: List<Path>,
+        artifactPaths: List<Path>,
+    ): TargetDependencySnapshot = TargetDependencySnapshot(
+        target = DependencyTarget(URI.create("test:$name"), projectDir, "main"),
+        role = DependencyRole.COMPILE,
+        provenance = DependencyProvenance("test", 1),
+        state = TargetDependencyState.COMPLETE,
+        artifacts = artifactPaths.map { ResolvedDependencyArtifact(it) },
+        sourceRoots = roots,
+    )
+
+    private fun compileJavaFixture(label: String, pkg: String, className: String, body: String): Path {
+        val compiler = ToolProvider.getSystemJavaCompiler()
+        assertNotNull(compiler, "JDK Java compiler must be available for binary fixture test")
+        val srcDir = tempDir.resolve("$label-src")
+        val outDir = tempDir.resolve("$label-out")
+        Files.createDirectories(srcDir.resolve(pkg))
+        Files.createDirectories(outDir)
+        val srcFile = srcDir.resolve("$pkg/$className.java")
+        Files.writeString(srcFile, "package $pkg; public class $className { $body }")
+        assertEquals(0, compiler.run(null, null, null, "-d", outDir.toString(), srcFile.toString()))
+        return outDir
     }
 }
