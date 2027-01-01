@@ -45,3 +45,13 @@ export const FIND_REFERENCES_AT_LOCATION_COMMAND =
  * Command ID for inspecting the inferred type of the active selection or cursor expression.
  */
 export const SHOW_EXPRESSION_TYPE_COMMAND = "groovy.showExpressionType";
+
+/**
+ * View ID for the docked Groovy documentation WebviewView panel.
+ */
+export const GROOVY_DOCS_PANEL_VIEW_ID = "groovy.docsPanel";
+
+/**
+ * Command ID for opening and updating the docked Groovy documentation panel.
+ */
+export const SHOW_DOCS_PANEL_COMMAND = "groovy.showDocsPanel";

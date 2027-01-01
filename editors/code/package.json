@@ -196,6 +196,11 @@
         "title": "Groovy: Show Expression Type"
       },
       {
+        "command": "groovy.showDocsPanel",
+        "title": "Groovy: Open Documentation Panel",
+        "icon": "$(book)"
+      },
+      {
         "command": "groovy.configureJava",
         "title": "Groovy: Configure Java Runtime",
         "icon": "$(coffee)"
@@ -248,6 +253,13 @@
           "icon": "$(package)",
           "contextualTitle": "Dependencies",
           "when": "groovy.hasProject"
+        },
+        {
+          "type": "webview",
+          "id": "groovy.docsPanel",
+          "name": "Groovy Docs",
+          "icon": "$(book)",
+          "contextualTitle": "Groovy Docs"
         }
       ]
     },

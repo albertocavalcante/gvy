@@ -90,6 +90,7 @@ describe("features/hover/hoverTrust", () => {
       assert.ok(
         ALLOWED_HOVER_COMMAND_IDS.includes("gvy.findReferencesAtLocation"),
       );
+      assert.ok(ALLOWED_HOVER_COMMAND_IDS.includes("groovy.showDocsPanel"));
       assert.ok(
         ALLOWED_HOVER_COMMAND_IDS.includes(DEBUG_TEST_HOVER_COMMAND_ID),
       );
@@ -119,6 +120,7 @@ describe("features/hover/hoverTrust", () => {
       assert.ok(defaults.includes("gvy.navigateToLocation"));
       assert.ok(defaults.includes("gvy.findImplementationsAtLocation"));
       assert.ok(defaults.includes("gvy.findReferencesAtLocation"));
+      assert.ok(defaults.includes("groovy.showDocsPanel"));
       assert.ok(defaults.includes("groovy.test.run"));
 
       const withDebug = resolveActiveHoverCommands({
@@ -174,6 +176,48 @@ describe("features/hover/hoverTrust", () => {
       assert.deepStrictEqual(
         resolveActiveHoverCommands({ actionsEnabled: false }),
         [],
+      );
+    });
+
+    it("allows groovy.showDocsPanel in Part 3 when actions are enabled and blocks it when actions are disabled", () => {
+      const docsLink =
+        "[$(book) Full Docs](command:groovy.showDocsPanel?%7B%22uri%22%3A%22file%3A%2F%2F%2Fws%2FA.groovy%22%2C%22line%22%3A3%2C%22character%22%3A8%7D)";
+      const enabledParts = buildTrustIsolatedHoverParts(
+        {
+          header: "```groovy\nString greet()\n```",
+          actions: docsLink,
+        },
+        {
+          actionsEnabled: true,
+          createMarkdownString: (v) => new FakeMarkdownString(v),
+        },
+      );
+      assert.strictEqual(enabledParts.length, 2);
+      assert.strictEqual(enabledParts[1].value, docsLink);
+      assert.ok(
+        typeof enabledParts[1].isTrusted === "object" &&
+          enabledParts[1].isTrusted !== null &&
+          enabledParts[1].isTrusted.enabledCommands.includes(
+            "groovy.showDocsPanel",
+          ),
+      );
+
+      const disabledParts = buildTrustIsolatedHoverParts(
+        {
+          header: "```groovy\nString greet()\n```",
+          actions: docsLink,
+        },
+        {
+          actionsEnabled: false,
+          createMarkdownString: (v) => new FakeMarkdownString(v),
+        },
+      );
+      assert.strictEqual(disabledParts.length, 1);
+      assert.strictEqual(
+        resolveActiveHoverCommands({ actionsEnabled: false }).includes(
+          "groovy.showDocsPanel",
+        ),
+        false,
       );
     });
   });
