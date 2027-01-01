@@ -339,6 +339,40 @@ class WorkspaceRulesetInterpreterTest {
         assertEquals(emptyMap(), differences)
     }
 
+    @Test
+    fun `rejects top-level ruleset calls without a closure or with extra arguments`() {
+        val invalid = listOf(
+            "ruleset('rulesets/basic.xml')",
+            "ruleset('nonsense')",
+            "ruleset()",
+            "ruleset('rulesets/basic.xml') { TrailingWhitespace }",
+        )
+        for (source in invalid) {
+            assertTrue(rejected(source).isNotBlank(), "Expected rejection for: $source")
+        }
+
+        val valid = accepted("ruleset { TrailingWhitespace }")
+        assertTrue(valid.contains("TrailingWhitespaceRule"), valid)
+    }
+
+    @Test
+    fun `resolver ignores top-level ruleset without closure instead of disabling all rules`() {
+        Files.writeString(tempDir.resolve(".codenarc"), "ruleset('rulesets/basic.xml')\n")
+        val context = object : WorkspaceContext {
+            override val root: Path = tempDir
+            override fun getConfiguration() = object : DiagnosticConfiguration {
+                override val isEnabled = true
+                override val propertiesFile: String? = null
+                override val autoDetectConfig = true
+            }
+        }
+
+        val resolved = HierarchicalRulesetResolver().resolve(context)
+
+        assertEquals(listOf(".codenarc"), resolved.ignoredWorkspaceRulesets)
+        assertEquals("resource:codenarc/rulesets/base/default.groovy", resolved.source)
+    }
+
     private fun loadXml(xml: String): Map<String, Rule> = byName(XmlReaderRuleSet(StringReader(xml)).rules)
 
     /** CodeNarc's rule sets return an untyped list. */

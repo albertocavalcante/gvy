@@ -79,9 +79,11 @@ internal object WorkspaceRulesetInterpreter {
             ?: fail("expected a single top-level ruleset { ... }")
         val call = callOf(top)
         if (call == null || call.methodAsString != "ruleset") fail("the top-level statement must be ruleset { ... }")
+        val topClosure = args(call).singleOrNull() as? ClosureExpression
+            ?: fail("the top-level statement must be ruleset { ... }")
 
         val children = TopLevel()
-        closureOf(call.arguments)?.let { body(it, children) }
+        body(topClosure, children)
         val xml = buildString {
             append("<?xml version=\"1.0\"?>\n<ruleset xmlns=\"http://codenarc.org/ruleset/1.0\">\n")
             append(children.description).append(children.references).append(children.rules)

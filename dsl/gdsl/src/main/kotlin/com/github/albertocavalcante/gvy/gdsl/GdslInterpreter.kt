@@ -56,6 +56,9 @@ internal class GdslInterpreter(private val limits: Limits = Limits()) {
     /** Raised when a walk limit is exceeded; aborts the whole interpretation. */
     private class LimitExceeded(message: String) : RuntimeException(message)
 
+    /** Truthy value returned by `enclosingCall('...')` so its scope applies only inside the guarding `if` branch. */
+    private data class EnclosingCallMatch(val methodName: String)
+
     private val contributors = mutableListOf<GdslContributor>()
     private val warnings = mutableListOf<String>()
     private var nodes = 0
@@ -102,17 +105,23 @@ internal class GdslInterpreter(private val limits: Limits = Limits()) {
                 }
                 is ExpressionStatement -> evaluate(statement.expression, scope)
                 is ReturnStatement -> evaluate(statement.expression, scope)
-                is IfStatement -> {
-                    val branch = if (truthy(evaluate(statement.booleanExpression.expression, scope))) {
-                        statement.ifBlock
-                    } else {
-                        statement.elseBlock
-                    }
-                    statements(branch, scope)
-                }
+                is IfStatement -> evaluateIf(statement, scope)
                 is EmptyStatement -> Unit
                 else -> throw Unsupported("Unsupported statement ${statement.javaClass.simpleName}", statement)
             }
+        }
+    }
+
+    private fun evaluateIf(statement: IfStatement, scope: Scope) {
+        val condition = evaluate(statement.booleanExpression.expression, scope)
+        val branch = if (truthy(condition)) statement.ifBlock else statement.elseBlock
+        val contributor = scope.contributor
+        if (condition is EnclosingCallMatch && contributor != null) {
+            contributor.withEnclosingCall(condition.methodName) {
+                statements(branch, scope)
+            }
+        } else {
+            statements(branch, scope)
         }
     }
 
@@ -163,7 +172,7 @@ internal class GdslInterpreter(private val limits: Limits = Limits()) {
         val target = expression.leftExpression as? VariableExpression
             ?: throw Unsupported("Unsupported declaration", expression)
         val value = evaluate(expression.rightExpression, scope)
-        if (!isScalar(value) && value !is GdslContext) {
+        if (!isScalar(value) && value !is GdslContext && value !is EnclosingCallMatch) {
             throw Unsupported("Locals may only hold strings, numbers, booleans or contexts", expression)
         }
         scope.define(target.name, value)
@@ -206,7 +215,7 @@ internal class GdslInterpreter(private val limits: Limits = Limits()) {
             "method" -> contributor.method(arguments.named)
             "property" -> contributor.property(arguments.named)
             "parameter" -> contributor.parameter(arguments.named)
-            else -> contributor.enclosingCall(arguments.singleString(expression))
+            else -> EnclosingCallMatch(arguments.singleString(expression))
         }
     }
 

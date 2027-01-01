@@ -167,4 +167,40 @@ class JenkinsPluginManagerTest {
             manager.resolveStepMetadata(stepName = "unknownCustomStep", workspaceRoot = tempDir)
         }
     }
+
+    @Test
+    fun `registerPluginJar reads registered jar without requiring heuristic plugin filename`(): Unit = runBlocking {
+        val mockExtractor = io.mockk.mockk<JenkinsPluginMetadataExtractor>()
+        val manager = JenkinsPluginManager(metadataExtractor = mockExtractor)
+        val jarPath = tempDir.resolve("lockable-resources.jar")
+        Files.createFile(jarPath)
+
+        val stepMetadata = com.github.albertocavalcante.gvy.jenkins.metadata.JenkinsStepMetadata(
+            name = "lock",
+            plugin = "lockable-resources",
+            parameters = emptyMap(),
+            documentation = "Lock a shared resource",
+        )
+        io.mockk.every { mockExtractor.extractFromJar(jarPath, "lockable-resources") } returns listOf(stepMetadata)
+
+        manager.registerPluginJar("lockable-resources", jarPath)
+
+        val resolved = manager.resolveStepMetadata("lock")
+        assertNotNull(resolved, "Registered JAR 'lockable-resources.jar' should not be skipped by filename heuristic")
+        assertEquals("lock", resolved.name)
+        assertEquals("lockable-resources", resolved.plugin)
+    }
+
+    @Test
+    fun `classpath scan still skips non-plugin library jars by filename heuristic`(): Unit = runBlocking {
+        val mockExtractor = io.mockk.mockk<JenkinsPluginMetadataExtractor>()
+        val manager = JenkinsPluginManager(metadataExtractor = mockExtractor)
+        val libraryJar = tempDir.resolve("guava-32.0.jar")
+        Files.createFile(libraryJar)
+
+        val resolved = manager.resolveStepMetadata("nonExistentStepFromGuava", classpathJars = listOf(libraryJar))
+
+        assertNull(resolved)
+        io.mockk.verify(exactly = 0) { mockExtractor.extractFromJar(libraryJar, any()) }
+    }
 }
