@@ -119,7 +119,8 @@ internal object ParserDiagnosticConverter {
                 "columns ${syntaxException.startColumn}-${syntaxException.endColumn}"
         }
         val refined = context?.let {
-            importDiagnostic(syntaxException, it.source, it.tokens)
+            scriptClassClashDiagnostic(syntaxException, it.source, it.tokens)
+                ?: importDiagnostic(syntaxException, it.source, it.tokens)
                 ?: expressionDiagnostic(syntaxException, it.source, it.tokens)
                 ?: delimiterDiagnostic(syntaxException, it.source, it.tokens)
         }
