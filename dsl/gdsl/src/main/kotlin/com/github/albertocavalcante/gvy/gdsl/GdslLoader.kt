@@ -33,8 +33,12 @@ data class GdslLoadResults(val successful: List<GdslLoadResult>, val failed: Lis
 /**
  * Loads GDSL (Groovy Domain Specific Language) files for Jenkins pipeline metadata.
  */
-class GdslLoader {
+class GdslLoader internal constructor(private val maxWalkEntries: Int) {
+    constructor() : this(MAX_GLOB_WALK_ENTRIES)
+
     private val logger = KotlinLogging.logger {}
+
+    private data class WalkResult(val matches: List<Path>, val truncated: Boolean)
 
     /**
      * Loads a single GDSL file from the given path.
@@ -100,9 +104,11 @@ class GdslLoader {
      *
      * Relative paths and relative globs are confined to [workspaceRoot] without following symbolic
      * links. Explicit absolute paths are loaded as configured (still rejecting symbolic links and
-     * oversized files). Overlapping patterns that resolve to the same canonical file are loaded
-     * once. When a pattern matches no files or is rejected, a failure entry is returned for the
-     * original pattern so callers still surface a warning.
+     * oversized files). Existing literal regular files are matched before glob expansion so paths
+     * containing glob metacharacters (such as `[1]`) still load. Overlapping patterns that resolve
+     * to the same canonical file are loaded once. When a pattern matches no files, is rejected, or
+     * hits the walk entry limit, a failure entry is returned for the original pattern so callers
+     * still surface a warning.
      */
     fun loadGdslFilesWithGlob(patterns: List<String>, workspaceRoot: Path): GdslLoadResults {
         val seenCanonical = LinkedHashSet<Path>()
@@ -124,8 +130,7 @@ class GdslLoader {
         when {
             pattern.isBlank() -> listOf(GdslLoadResult(pattern, error = "File not found: $pattern"))
             isAbsolutePattern(pattern) -> loadAbsolutePattern(pattern, seenCanonical)
-            hasGlobSyntax(pattern) -> loadRelativeGlob(pattern, workspaceRoot, seenCanonical)
-            else -> loadRelativeFile(pattern, workspaceRoot, seenCanonical)
+            else -> loadRelativePattern(pattern, workspaceRoot, seenCanonical)
         }
     } catch (e: Exception) {
         logger.warn(e) { "Failed to expand GDSL pattern: $pattern" }
@@ -133,7 +138,7 @@ class GdslLoader {
     }
 
     private fun loadAbsolutePattern(pattern: String, seenCanonical: MutableSet<Path>): List<GdslLoadResult> {
-        if (!hasGlobSyntax(pattern)) {
+        if (!hasGlobSyntax(pattern) || canonicalRegularFile(pattern) != null) {
             return loadFileOnce(pattern, seenCanonical)
         }
         val split = splitAbsoluteGlob(pattern)
@@ -145,16 +150,21 @@ class GdslLoader {
         }
     }
 
-    private fun loadRelativeFile(
+    private fun loadRelativePattern(
         pattern: String,
         workspaceRoot: Path,
         seenCanonical: MutableSet<Path>,
     ): List<GdslLoadResult> {
-        val resolved = ConfinedFiles.resolveConfined(workspaceRoot, pattern)
-            ?: return listOf(
+        val confined = ConfinedFiles.resolveConfined(workspaceRoot, pattern)
+        return when {
+            confined != null && Files.isRegularFile(confined, LinkOption.NOFOLLOW_LINKS) ->
+                loadFileOnce(confined.toString(), seenCanonical)
+            hasGlobSyntax(pattern) -> loadRelativeGlob(pattern, workspaceRoot, seenCanonical)
+            confined != null -> loadFileOnce(confined.toString(), seenCanonical)
+            else -> listOf(
                 GdslLoadResult(pattern, error = "GDSL path is outside workspace or traverses a symlink: $pattern"),
             )
-        return loadFileOnce(resolved.toString(), seenCanonical)
+        }
     }
 
     private fun loadRelativeGlob(
@@ -181,11 +191,24 @@ class GdslLoader {
         if (matchers.isEmpty()) {
             return listOf(GdslLoadResult(originalPattern, error = "Invalid GDSL glob pattern: $originalPattern"))
         }
-        val matched = walkMatchingFiles(canonicalRoot, matchers)
-        return if (matched.isEmpty()) {
-            listOf(GdslLoadResult(originalPattern, error = "No GDSL files matched pattern: $originalPattern"))
-        } else {
-            matched.flatMap { loadFileOnce(it.toString(), seenCanonical) }
+        val walk = walkMatchingFiles(canonicalRoot, matchers)
+        val loaded = walk.matches.flatMap { loadFileOnce(it.toString(), seenCanonical) }
+        return when {
+            walk.truncated -> {
+                logger.warn {
+                    "GDSL glob pattern '$originalPattern' exceeded walk limit ($maxWalkEntries entries); " +
+                        "results may be incomplete"
+                }
+                val failure = GdslLoadResult(
+                    originalPattern,
+                    error = "GDSL glob walk truncated after $maxWalkEntries entries: $originalPattern",
+                )
+                loaded + failure
+            }
+            walk.matches.isEmpty() -> listOf(
+                GdslLoadResult(originalPattern, error = "No GDSL files matched pattern: $originalPattern"),
+            )
+            else -> loaded
         }
     }
 
@@ -233,18 +256,29 @@ class GdslLoader {
         }
     }
 
-    private fun walkMatchingFiles(canonicalRoot: Path, matchers: List<PathMatcher>): List<Path> {
+    private fun walkMatchingFiles(canonicalRoot: Path, matchers: List<PathMatcher>): WalkResult {
         val matches = mutableListOf<Path>()
         var visited = 0
+        var truncated = false
         val visitor = object : SimpleFileVisitor<Path>() {
             override fun preVisitDirectory(dir: Path, attrs: BasicFileAttributes): FileVisitResult = when {
                 dir != canonicalRoot && attrs.isSymbolicLink -> FileVisitResult.SKIP_SUBTREE
-                visited++ >= MAX_GLOB_WALK_ENTRIES -> FileVisitResult.TERMINATE
-                else -> FileVisitResult.CONTINUE
+                visited >= maxWalkEntries -> {
+                    truncated = true
+                    FileVisitResult.TERMINATE
+                }
+                else -> {
+                    visited++
+                    FileVisitResult.CONTINUE
+                }
             }
 
             override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {
-                if (visited++ >= MAX_GLOB_WALK_ENTRIES) return FileVisitResult.TERMINATE
+                if (visited >= maxWalkEntries) {
+                    truncated = true
+                    return FileVisitResult.TERMINATE
+                }
+                visited++
                 if (attrs.isRegularFile && !attrs.isSymbolicLink) {
                     val relative = canonicalRoot.relativize(file)
                     if (matchers.any { it.matches(relative) }) {
@@ -258,7 +292,7 @@ class GdslLoader {
         }
         Files.walkFileTree(canonicalRoot, emptySet(), MAX_GLOB_WALK_DEPTH, visitor)
         matches.sortBy { canonicalRoot.relativize(it).toString().replace('\\', '/') }
-        return matches
+        return WalkResult(matches = matches, truncated = truncated)
     }
 
     private fun canonicalDirectory(path: Path): Path? = try {

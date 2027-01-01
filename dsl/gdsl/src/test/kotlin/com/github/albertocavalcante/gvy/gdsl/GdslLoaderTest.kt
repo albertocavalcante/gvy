@@ -241,6 +241,51 @@ class GdslLoaderTest {
         assertTrue(results.failed.isEmpty())
     }
 
+    @Test
+    fun `loadGdslFilesWithGlob loads literal regular files containing glob characters while preserving confinement`() {
+        val workspace = Files.createDirectories(tempDir.resolve("workspace"))
+        val dslDir = Files.createDirectories(workspace.resolve("dsl"))
+        val relativeLiteral = Files.writeString(dslDir.resolve("pipeline[1].gdsl"), "// Relative Literal")
+        Files.writeString(dslDir.resolve("other.gdsl"), "// Other")
+        val outsideLiteral = Files.writeString(tempDir.resolve("outside[1].gdsl"), "// Outside Literal")
+        val symlinkLiteral = workspace.resolve("linked[1].gdsl")
+        org.junit.jupiter.api.Assumptions.assumeTrue(tryCreateSymlink(symlinkLiteral, outsideLiteral))
+
+        val results = GdslLoader().loadGdslFilesWithGlob(
+            listOf(
+                "dsl/pipeline[1].gdsl",
+                "dsl/*.gdsl",
+                relativeLiteral.toString(),
+                outsideLiteral.toString(),
+                "../outside[1].gdsl",
+                "linked[1].gdsl",
+            ),
+            workspace,
+        )
+
+        assertEquals(
+            listOf("// Relative Literal", "// Other", "// Outside Literal"),
+            results.successful.map { it.content },
+        )
+        assertEquals(setOf("../outside[1].gdsl", "linked[1].gdsl"), results.failed.map { it.path }.toSet())
+    }
+
+    @Test
+    fun `loadGdslFilesWithGlob reports truncated glob walk as a failure warning`() {
+        val workspace = Files.createDirectories(tempDir.resolve("workspace"))
+        val dslDir = Files.createDirectories(workspace.resolve("dsl"))
+        for (i in 1..6) {
+            Files.writeString(dslDir.resolve("file$i.gdsl"), "// File $i")
+        }
+
+        val results = GdslLoader(maxWalkEntries = 3).loadGdslFilesWithGlob(listOf("**/*.gdsl"), workspace)
+
+        assertEquals(1, results.failed.size)
+        val failure = results.failed.single()
+        assertEquals("**/*.gdsl", failure.path)
+        assertTrue(failure.error!!.contains("truncated"), failure.error)
+    }
+
     private fun tryCreateSymlink(link: Path, target: Path): Boolean = try {
         Files.createSymbolicLink(link, target)
         true
