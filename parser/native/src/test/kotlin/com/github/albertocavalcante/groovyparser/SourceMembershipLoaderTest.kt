@@ -3,6 +3,7 @@
 
 package com.github.albertocavalcante.groovyparser
 
+import com.github.albertocavalcante.nativeapi.ParseMode
 import com.github.albertocavalcante.nativeapi.ParseRequest
 import org.codehaus.groovy.control.Phases
 import org.codehaus.groovy.control.messages.SimpleMessage
@@ -210,5 +211,97 @@ class SourceMembershipLoaderTest {
         val scoped = parser.parse(request, setOf(java))
         assertEquals(legacy.diagnostics.map { it.message }, scoped.diagnostics.map { it.message })
         assertEquals(legacy.outcome.fallback, scoped.outcome.fallback)
+    }
+
+    @Test
+    fun `file named after missing class does not hide the class it declares in either mode or order`() {
+        val holder = Files.writeString(root.resolve("Holder.groovy"), "class Other {}\n")
+        val uses = root.resolve("Uses.groovy")
+        val variants = listOf(
+            "class Uses {\n    def run() {\n        new Other()\n        new Holder()\n    }\n}\n" to 3,
+            "class Uses {\n    def run() {\n        new Holder()\n        new Other()\n    }\n}\n" to 2,
+        )
+
+        for ((content, holderLine) in variants) {
+            Files.writeString(uses, content)
+            for (mode in listOf(ParseMode.MINIMAL, ParseMode.WORKSPACE)) {
+                val result = GroovyParserFacade().parse(
+                    ParseRequest(
+                        uri = uses.toUri(),
+                        content = content,
+                        sourceRoots = listOf(root),
+                        workspaceSources = if (mode == ParseMode.WORKSPACE) listOf(holder) else emptyList(),
+                        parseMode = mode,
+                        compilePhase = Phases.CANONICALIZATION,
+                        workspaceClassLocator = if (mode == ParseMode.MINIMAL) {
+                            { name -> if (name == "Other") listOf(holder) else emptyList() }
+                        } else {
+                            null
+                        },
+                    ),
+                )
+
+                assertEquals(emptyList(), result.outcome.excludedSources, "mode=$mode line=$holderLine")
+                assertEquals(1, result.diagnostics.size, "mode=$mode diagnostics=${result.diagnostics}")
+                val diagnostic = result.diagnostics.single()
+                assertTrue(diagnostic.message.contains("unable to resolve class Holder"), diagnostic.message)
+                assertEquals(holderLine, diagnostic.range.start.line, "mode=$mode")
+                assertTrue(
+                    result.compilationUnit.ast.classes.any { it.name == "Other" },
+                    "mode=$mode Other must resolve",
+                )
+            }
+        }
+    }
+
+    @Test
+    fun `misnamed file does not block locator from finding requested class in another file`() {
+        val fooFile = Files.writeString(root.resolve("Foo.groovy"), "class Bar {}\n")
+        val otherFile = Files.writeString(root.resolve("Other.groovy"), "class Foo {}\n")
+        val uses = root.resolve("Uses.groovy")
+        val content = "class Uses {\n    def run() {\n        new Foo()\n        new Bar()\n    }\n}\n"
+        Files.writeString(uses, content)
+        val byName = mapOf("Foo" to listOf(otherFile), "Bar" to listOf(fooFile))
+
+        for (mode in listOf(ParseMode.MINIMAL, ParseMode.WORKSPACE)) {
+            val result = GroovyParserFacade().parse(
+                ParseRequest(
+                    uri = uses.toUri(),
+                    content = content,
+                    sourceRoots = listOf(root),
+                    workspaceSources = if (mode == ParseMode.WORKSPACE) listOf(fooFile, otherFile) else emptyList(),
+                    parseMode = mode,
+                    compilePhase = Phases.CANONICALIZATION,
+                    workspaceClassLocator = if (mode == ParseMode.MINIMAL) {
+                        { name -> byName[name].orEmpty() }
+                    } else {
+                        null
+                    },
+                ),
+            )
+
+            assertEquals(emptyList(), result.diagnostics.map { it.message }, "mode=$mode")
+            assertEquals(emptyList(), result.outcome.excludedSources, "mode=$mode")
+        }
+    }
+
+    @Test
+    fun `script file that also declares another class still provides its script class`() {
+        Files.writeString(root.resolve("Holder.groovy"), "println 1\nclass Other {}\n")
+        val uses = root.resolve("Uses.groovy")
+        val content = "class Uses {\n    def run() { new Holder() }\n}\n"
+        Files.writeString(uses, content)
+
+        val result = GroovyParserFacade().parse(
+            ParseRequest(
+                uri = uses.toUri(),
+                content = content,
+                sourceRoots = listOf(root),
+                parseMode = ParseMode.MINIMAL,
+                compilePhase = Phases.CANONICALIZATION,
+            ),
+        )
+
+        assertEquals(emptyList(), result.diagnostics.map { it.message })
     }
 }

@@ -86,8 +86,9 @@ class SymbolIndexingService(
         /** Classes this file declares; feeds the class-name lookup (#861). */
         val classes: List<Symbol.Class> = index.getUris().flatMap(index::getSymbols).filterIsInstance<Symbol.Class>()
 
-        /** Detached names and source paths; prepared before the ownership fence is acquired. */
-        val topLevel: Map<String, List<Path>> = classes.filter { it.node.outerClass == null }
+        /** Detached class FQNs (top-level and named nested) and paths; built before the ownership fence. */
+        val declaredPaths: Map<String, List<Path>> = classes
+            .filterNot { it.name.substringAfterLast('$').firstOrNull()?.isDigit() == true }
             .mapNotNull { symbol ->
                 runCatching { Path.of(symbol.uri) }.getOrNull()?.let { symbol.fullyQualifiedName to it }
             }.groupBy({ it.first }, { it.second })
@@ -186,7 +187,8 @@ class SymbolIndexingService(
         fun find(name: String, self: Path?): List<ClassLocation> =
             classNames.files(ClassNameQuery.Exact(name.substringAfterLast('.'))).sorted().flatMap { uri ->
                 val prepared = entries[uri] ?: return@flatMap emptyList()
-                prepared.topLevel[name].orEmpty().filter { it != self }.map { ClassLocation(it, prepared.contentHash) }
+                prepared.declaredPaths[name].orEmpty().filter { it != self }
+                    .map { ClassLocation(it, prepared.contentHash) }
             }.distinctBy { it.path }
     }
 

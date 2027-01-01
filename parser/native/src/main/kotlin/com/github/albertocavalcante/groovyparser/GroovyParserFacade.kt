@@ -13,6 +13,7 @@ import com.github.albertocavalcante.groovyparser.internal.DiagnosticDocument
 import com.github.albertocavalcante.groovyparser.internal.ParserDiagnosticConverter
 import com.github.albertocavalcante.groovyparser.internal.SyntaxSourceContext
 import com.github.albertocavalcante.groovyparser.internal.hasClassDeclaration
+import com.github.albertocavalcante.groovyparser.internal.sourceDeclaresClass
 import com.github.albertocavalcante.nativeapi.ExcludedSource
 import com.github.albertocavalcante.nativeapi.Fallback
 import com.github.albertocavalcante.nativeapi.NativeClasspathInputs
@@ -32,7 +33,10 @@ import org.codehaus.groovy.control.io.StringReaderSource
 import org.codehaus.groovy.control.messages.ExceptionMessage
 import java.net.URI
 import java.net.URL
+import java.nio.charset.StandardCharsets
+import java.nio.file.Files
 import java.nio.file.Path
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.io.path.extension
 import kotlin.io.path.isRegularFile
 
@@ -60,6 +64,26 @@ private fun urlPath(url: URL): Path? = if (url.protocol == "file") {
 } else {
     null
 }
+
+private fun sourceUrlDeclaresClass(
+    url: URL,
+    path: Path?,
+    className: String,
+    openText: String?,
+    request: ParseRequest,
+): Boolean {
+    val text = openText ?: readSourceUrl(url, path) ?: return true
+    val sourceName = path?.fileName?.toString() ?: url.path.substringAfterLast('/')
+    return sourceDeclaresClass(text, sourceName, className, request.maxNesting, request.checkCancelled)
+}
+
+private fun readSourceUrl(url: URL, path: Path?): String? = runCatching {
+    if (path != null) {
+        Files.readString(path, StandardCharsets.UTF_8)
+    } else {
+        url.openStream().bufferedReader(StandardCharsets.UTF_8).use { it.readText() }
+    }
+}.getOrNull()
 
 /**
  * Lightweight, LSP-free parser facade that produces Groovy ASTs and diagnostics.
@@ -523,22 +547,27 @@ class GroovyParserFacade internal constructor(
             if (request.compilePhase >= Phases.SEMANTIC_ANALYSIS) classLoader.selectSdkFallback()
             if (lookup.isolated) {
                 classLoader.resourceLoader = groovy.lang.GroovyResourceLoader { null }
-            } else if (request.excludedSources.isNotEmpty() || sourceFilter != null || buffers.isNotEmpty()) {
+            } else {
                 val excluded = request.excludedSources.mapTo(HashSet(), ::sourceIdentity)
                 val bufferPaths = buffers.mapNotNullTo(HashSet()) { uri ->
-                    runCatching { Path.of(uri).toRealPath() }.getOrNull()
+                    runCatching { sourceIdentity(Path.of(uri)) }.getOrNull()
                 }
-                val roots = request.sourceRoots.map { root ->
-                    runCatching { root.toRealPath() }.getOrElse { root.toAbsolutePath().normalize() }
-                }
+                val openBuffers = (lookup.buffers + request.openSources + (request.uri to request.content)).entries
+                    .mapNotNull { (uri, text) -> runCatching { sourceIdentity(Path.of(uri)) to text }.getOrNull() }
+                    .toMap()
+                val roots = request.sourceRoots.map(::sourceIdentity)
                 val sources = classLoader.resourceLoader
+                val declaredCache = ConcurrentHashMap<Pair<String, String>, Boolean>()
                 classLoader.resourceLoader = groovy.lang.GroovyResourceLoader { name ->
                     sources.loadGroovySource(name)?.takeIf { url ->
                         val path = urlPath(url)
-                        val canonical = path?.let { runCatching { it.toRealPath() }.getOrDefault(it) }
+                        val canonical = path?.let(::sourceIdentity)
                         val accepted = canonical == null || sourceFilter == null ||
                             roots.none(canonical::startsWith) || sourceFilter(canonical)
-                        canonical !in excluded && canonical !in bufferPaths && accepted
+                        canonical !in excluded && canonical !in bufferPaths && accepted &&
+                            declaredCache.computeIfAbsent(url.toExternalForm() to name) {
+                                sourceUrlDeclaresClass(url, path, name, openBuffers[canonical], request)
+                            }
                     }
                 }
             }

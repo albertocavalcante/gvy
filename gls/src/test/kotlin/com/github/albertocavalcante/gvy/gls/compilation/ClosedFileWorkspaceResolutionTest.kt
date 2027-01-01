@@ -225,4 +225,37 @@ class ClosedFileWorkspaceResolutionTest {
         // Groovy tries the star imports in declaration order, so the first, a.Dup, is the one located.
         assertEquals(listOf("DupA.groovy", "TableSpec.groovy"), snapshot.compiledFiles(), "${snapshot.messages()}")
     }
+
+    @Test
+    fun `nested class declared in misnamed file resolves through real classLocator`(): Unit = runBlocking {
+        write("Odd.groovy", "class Outer { static class In {} }\n")
+        val uses = write("Uses.groovy", "class Uses extends Outer.In {}\n")
+
+        val snapshot = compileClosed(uses)
+
+        assertEquals(emptyList(), snapshot.messages())
+        assertEquals(listOf("Odd.groovy", "Uses.groovy"), snapshot.compiledFiles())
+        val cls = assertNotNull(snapshot.parseResult.ast?.classes?.single { it.name == "Uses" })
+        assertEquals("Outer${'$'}In", cls.superClass.name)
+    }
+
+    @Test
+    fun `extends and implements resolve cleanly through real classLocator`(): Unit = runBlocking {
+        write("Base.groovy", "class Base {}\n")
+        write("Old.groovy", "interface Old {}\n")
+        write("Two.groovy", "interface Two {}\n")
+        val sub = write("Sub.groovy", "class Sub extends Base implements Old {}\n")
+        val legacy = write("Legacy.groovy", "abstract class Legacy implements Old, Two {}\n")
+
+        val subSnapshot = compileClosed(sub)
+        assertEquals(emptyList(), subSnapshot.messages())
+        val subClass = assertNotNull(subSnapshot.parseResult.ast?.classes?.single { it.name == "Sub" })
+        assertEquals("Base", subClass.superClass.name)
+        assertEquals(listOf("Old"), subClass.interfaces.map { it.name })
+
+        val legacySnapshot = compileClosed(legacy)
+        assertEquals(emptyList(), legacySnapshot.messages())
+        val legacyClass = assertNotNull(legacySnapshot.parseResult.ast?.classes?.single { it.name == "Legacy" })
+        assertEquals(listOf("Old", "Two"), legacyClass.interfaces.map { it.name })
+    }
 }

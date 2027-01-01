@@ -178,6 +178,29 @@ class SymbolIndexingClassLookupTest {
         assertEquals(listOf("Buffered"), fqns(service.findClasses(ClassNameQuery.Exact("Buffered"))))
     }
 
+    @Test
+    fun `classLocator indexes nested class FQNs without matching bogus speculative names`(): Unit = runBlocking {
+        val odd = write(
+            "Odd.groovy",
+            """
+            package p
+            class Outer {
+                static class In {}
+                static class Mid { static class Deep {} }
+                def r = new Runnable() { void run() {} }
+            }
+            """.trimIndent(),
+        )
+        service.indexFile(odd)
+        val oddPath = Path.of(odd)
+
+        assertEquals(listOf(oddPath), service.classLocator.find("p.Outer", null).map { it.path })
+        assertEquals(listOf(oddPath), service.classLocator.find("p.Outer${'$'}In", null).map { it.path })
+        assertEquals(listOf(oddPath), service.classLocator.find("p.Outer${'$'}Mid${'$'}Deep", null).map { it.path })
+        assertTrue(service.classLocator.find("p.Outer${'$'}1", null).isEmpty(), "anonymous inner classes stay out")
+        assertTrue(service.classLocator.find("p.Outer${'$'}Missing", null).isEmpty())
+    }
+
     private fun parse(uri: URI, content: String) = parser.parse(ParseRequest(uri = uri, content = content)).astModel
 
     private fun classesOf(uri: URI, content: String) =

@@ -554,6 +554,65 @@ class WorkspaceCompileScopeTest {
     }
 
     @Test
+    fun `closed caller is refreshed when closed method signature changes on disk`(): Unit = runBlocking {
+        val declaring = write("Shapes.groovy", "class Circle {\n    def area() { 1 }\n}\n")
+        val calling = write("Uses.groovy", "class Uses {\n    def run() { new Circle().area() }\n}\n")
+        val unrelated = write("Other.groovy", "class Other {}\n")
+        workspace.initializeWorkspace(root)
+        compiler.compileWorkspace()
+        worker.compiles.clear()
+
+        write("Shapes.groovy", "class Circle {\n    def area(int scale = 1) { scale }\n}\n")
+        compiler.refreshFromDisk(listOf(declaring))
+
+        assertEquals(setOf(calling), filesReferencing("area", declaring))
+        assertTrue(calling in worker.compiles.keys, "dependent closed file must be recompiled")
+        assertTrue(unrelated !in worker.compiles.keys, "unrelated closed file must not be recompiled")
+    }
+
+    @Test
+    fun `closed caller is refreshed when closed class is renamed on disk`(): Unit = runBlocking {
+        val declaring = write("Shapes.groovy", "class Circle {\n    def area() { 1 }\n}\n")
+        val calling = write("Uses.groovy", "class Uses {\n    def run() { new Circle().area() }\n}\n")
+        workspace.initializeWorkspace(root)
+        compiler.compileWorkspace()
+        val oldArea = assertNotNull(index.getDocument(declaring)).symbols.first { it.name == "area" }.symbol
+        assertEquals(setOf(calling), filesReferencing("area", declaring), "precondition")
+        worker.compiles.clear()
+
+        write("Shapes.groovy", "class Disc {\n    def area() { 1 }\n}\n")
+        compiler.refreshFromDisk(listOf(declaring))
+
+        assertTrue(calling in worker.compiles.keys, "closed dependent must recompile after class rename")
+        assertTrue(index.findReferences(oldArea).none { it.uri == calling.toString() }, "stale reference must clear")
+        assertEquals(emptySet(), filesReferencing("area", declaring))
+    }
+
+    @Test
+    fun `body-only and comment-only edits in closed file do not recompile closed dependents`(): Unit = runBlocking {
+        val declaring = write("Shapes.groovy", "class Circle {\n    def area() { 1 }\n}\n")
+        val calling = write("Uses.groovy", "class Uses {\n    def run() { new Circle().area() }\n}\n")
+        workspace.initializeWorkspace(root)
+        compiler.compileWorkspace()
+
+        worker.compiles.clear()
+        write("Shapes.groovy", "class Circle {\n    def area() {\n        def doubled = 2\n        doubled\n    }\n}\n")
+        compiler.refreshFromDisk(listOf(declaring))
+        assertEquals(setOf(declaring), worker.compiles.keys.toSet())
+        assertEquals(setOf(calling), filesReferencing("area", declaring))
+
+        worker.compiles.clear()
+        write(
+            "Shapes.groovy",
+            "// comment-only change\n" +
+                "class Circle {\n    def area() {\n        def doubled = 2\n        doubled\n    }\n}\n",
+        )
+        compiler.refreshFromDisk(listOf(declaring))
+        assertEquals(setOf(declaring), worker.compiles.keys.toSet())
+        assertEquals(setOf(calling), filesReferencing("area", declaring))
+    }
+
+    @Test
     fun `the result does not keep the compiled modules alive`(): Unit = runBlocking {
         pairs(PAIRS)
 

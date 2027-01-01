@@ -155,9 +155,11 @@ class WorkspaceCompiler(
      * A file that is gone, unreadable, not a `.groovy` source, or never existed (`untitled:`) loses its
      * document. An open file keeps following its buffer, and one whose document already matches the disk
      * is skipped. When files were created or deleted since the last time, the files that need one that changed are
-     * compiled too, even with no [uris]: a class may have moved or be gone. Otherwise a file that merely refers to one
-     * of [uris] keeps its document until it changes itself (#3205). Without the eager workspace compile (the workspace
-     * is over the configured size limit) only files that already have a document are refreshed.
+     * compiled too, even with no [uris]: a class may have moved or be gone. When the source set is unchanged and a
+     * refreshed file's declarations or supertypes change, closed files that need or needed it are compiled again so
+     * cross-file references stay current; a body-only edit recompiles only the edited file (#3205). Without the eager
+     * workspace compile (the workspace is over the configured size limit) only files that already have a document are
+     * refreshed.
      *
      * Waits for a compile that is already running.
      */
@@ -178,8 +180,27 @@ class WorkspaceCompiler(
         if (changed.isEmpty() && sameSources) return
         val now = references(workspace, before, forceRead = changed.toSet())
         if (before == null || sameSources) {
-            val (_, end) = compileFiles(changed, workspace, now, again = false)
-            if (before != null) upToDate.set(end)
+            val previousDecls = if (before != null) {
+                changed.associateWith { semanticIndexer.declarationsOf(it.toUri()) }
+            } else {
+                emptyMap()
+            }
+            val (_, afterChanged) = compileFiles(changed, workspace, now, again = false)
+            if (before != null) {
+                val dependents = closedDependentsAfterApiChange(
+                    changed,
+                    workspace,
+                    before,
+                    afterChanged,
+                    previousDecls,
+                )
+                val end = if (dependents.isEmpty()) {
+                    afterChanged
+                } else {
+                    compileFiles(dependents, workspace, afterChanged, again = true).second
+                }
+                upToDate.set(end)
+            }
         } else {
             val closed = workspace.sources.filterNot { semanticIndexer.followsBuffer(it.toUri()) }
             val (_, end) = compileFiles(
@@ -189,6 +210,29 @@ class WorkspaceCompiler(
                 again = true,
             )
             upToDate.set(end)
+        }
+    }
+
+    private fun closedDependentsAfterApiChange(
+        changed: List<Path>,
+        workspace: WorkspaceModel,
+        before: WorkspaceSnapshot,
+        afterChanged: WorkspaceSnapshot,
+        previousDecls: Map<Path, Set<SemanticIndexer.DeclarationSignature>>,
+    ): List<Path> {
+        val apiChanged = changed.filterTo(HashSet()) { path ->
+            semanticIndexer.declarationsOf(path.toUri()) != previousDecls[path] ||
+                afterChanged.declaredOf(path) != before.declaredOf(path)
+        }
+        if (apiChanged.isEmpty()) return emptyList()
+        val changedSet = changed.toSet()
+        return workspace.sources.filter { source ->
+            source !in changedSet &&
+                !semanticIndexer.followsBuffer(source.toUri()) &&
+                (
+                    afterChanged.references.neededBy(source).any(apiChanged::contains) ||
+                        before.references.neededBy(source).any(apiChanged::contains)
+                    )
         }
     }
 
@@ -462,6 +506,9 @@ class WorkspaceCompiler(
             if (stamp == null) return null
             return facts[source]?.takeIf { it.contentHash != null && it.stamp == stamp }
         }
+
+        /** What [source] declared in this snapshot, or null when unreadable. */
+        fun declaredOf(source: Path): DeclaredClasses? = facts[source]?.declared
 
         /** What [source] declared, if it held the text with [hash]. */
         fun declaredIn(source: Path, hash: String): DeclaredClasses? =
