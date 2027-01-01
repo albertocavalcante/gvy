@@ -35,68 +35,168 @@ object InlineTagRenderer {
      * @return Markdown-formatted text
      */
     fun renderTag(tag: GroovydocInlineTag): String = when (tag.type) {
-        GroovydocInlineTag.Type.CODE -> renderCode(tag.content)
-        GroovydocInlineTag.Type.LINK -> renderLink(tag.content)
-        GroovydocInlineTag.Type.LINKPLAIN -> renderLinkPlain(tag.content)
+        GroovydocInlineTag.Type.CODE -> "`${tag.content}`"
+        GroovydocInlineTag.Type.LINK -> "`${formatReference(tag.content)}`"
+        GroovydocInlineTag.Type.LINKPLAIN -> formatReference(tag.content)
         GroovydocInlineTag.Type.LITERAL -> renderLiteral(tag.content)
-        GroovydocInlineTag.Type.VALUE -> renderValue(tag.content)
+        GroovydocInlineTag.Type.VALUE -> "`${tag.content.removePrefix("#")}`"
         GroovydocInlineTag.Type.INHERIT_DOC -> INHERIT_DOC_TOKEN
         GroovydocInlineTag.Type.DOC_ROOT -> "" // Document root path, not meaningful in hover
-        GroovydocInlineTag.Type.UNKNOWN -> renderUnknownTag(tag)
+        GroovydocInlineTag.Type.UNKNOWN ->
+            if (tag.content.isEmpty()) "{@${tag.tagName}}" else "{@${tag.tagName} ${tag.content}}"
     }
 
     /**
-     * Render all inline tags in the given text to markdown.
-     * This is a fallback method for cases where we don't have pre-parsed tags.
+     * Render all inline tags in the given text to markdown, preserving Markdown fenced code blocks
+     * and inline code spans verbatim and cleaning only whitespace adjacent to stripped `{@inheritDoc}` tags.
      *
      * @param text The text containing inline tags
      * @return Text with inline tags converted to markdown
      */
-    @Suppress("LoopWithTooManyJumpStatements") // Tag parsing requires multiple break conditions
-    fun render(text: String): String {
-        val result = StringBuilder()
-        var pos = 0
+    fun render(text: String): String = renderOutsideCode(text, preserveInheritDoc = false)
 
-        while (pos < text.length) {
-            val tagStart = text.indexOf("{@", pos)
-            if (tagStart == -1) {
-                result.append(text.substring(pos))
-                break
-            }
+    /**
+     * Render inline tags while preserving Markdown fenced code blocks, inline code spans, and
+     * `{@inheritDoc}` tokens for later inheritance resolution.
+     */
+    internal fun renderPreservingInheritDoc(text: String): String = renderOutsideCode(text, preserveInheritDoc = true)
+}
 
-            // Append text before tag
-            result.append(text.substring(pos, tagStart))
+private val INLINE_FENCE_LINE_REGEX = Regex("""^[ ]{0,3}(`{3,}|~{3,})([^\n]*)$""")
 
-            // Process the tag and get the new position
-            val tagResult = processInlineTag(text, tagStart)
-            if (tagResult == null) {
-                // Failed to parse tag, append rest and break
-                result.append(text.substring(tagStart))
-                break
-            }
+private fun renderOutsideCode(text: String, preserveInheritDoc: Boolean): String {
+    if ("{@" !in text) return text
+    val out = mutableListOf<String>()
+    val prose = mutableListOf<String>()
+    var openFenceChar: Char? = null
+    var openFenceLen = 0
 
-            result.append(tagResult.rendered)
-            pos = tagResult.nextPosition
-        }
-
-        return result.toString()
+    fun flushProse() {
+        if (prose.isEmpty()) return
+        out += renderInlineProse(prose.joinToString("\n"), preserveInheritDoc)
+        prose.clear()
     }
+
+    for (line in text.lines()) {
+        val (nextChar, nextLen, isFenceLine) = advanceInlineFence(line, openFenceChar, openFenceLen)
+        if (isFenceLine) {
+            if (openFenceChar == null) flushProse()
+            out += line
+        } else if (openFenceChar != null) {
+            out += line
+        } else {
+            prose += line
+        }
+        openFenceChar = nextChar
+        openFenceLen = nextLen
+    }
+    flushProse()
+    return out.joinToString("\n")
+}
+
+private fun advanceInlineFence(line: String, openChar: Char?, openLen: Int): Triple<Char?, Int, Boolean> {
+    val fence = INLINE_FENCE_LINE_REGEX.matchEntire(line) ?: return Triple(openChar, openLen, false)
+    val run = fence.groupValues[1]
+    val info = fence.groupValues[2]
+    return when {
+        openChar != null && run[0] == openChar && run.length >= openLen && info.trim().isEmpty() ->
+            Triple(null, 0, true)
+        openChar == null && (run[0] != '`' || '`' !in info) ->
+            Triple(run[0], run.length, true)
+        else -> Triple(openChar, openLen, false)
+    }
+}
+
+@Suppress("LoopWithTooManyJumpStatements")
+private fun renderInlineProse(text: String, preserveInheritDoc: Boolean): String {
+    val result = StringBuilder(text.length)
+    var pos = 0
+    while (pos < text.length) {
+        if (text[pos] == '`') {
+            val spanEnd = findInlineCodeSpanEnd(text, pos)
+            result.append(text, pos, spanEnd)
+            pos = spanEnd
+            continue
+        }
+        val tagAdvance = tryAppendInlineTag(text, pos, preserveInheritDoc, result)
+        if (tagAdvance != null) {
+            pos = tagAdvance
+            continue
+        }
+        result.append(text[pos])
+        pos++
+    }
+    return result.toString()
+}
+
+private fun tryAppendInlineTag(text: String, pos: Int, preserveInheritDoc: Boolean, result: StringBuilder): Int? {
+    if (text[pos] != '{' || text.getOrNull(pos + 1) != '@') return null
+    val tagResult = processInlineTag(text, pos, preserveInheritDoc) ?: return null
+    if (tagResult.removedInheritDoc) {
+        return skipRemovedTagGap(result, text, tagResult.nextPosition)
+    }
+    result.append(tagResult.rendered)
+    return tagResult.nextPosition
+}
+
+private fun findInlineCodeSpanEnd(text: String, start: Int): Int {
+    var ticks = 0
+    while (start + ticks < text.length && text[start + ticks] == '`') ticks++
+    var backslashes = 0
+    var idx = start - 1
+    while (idx >= 0 && text[idx] == '\\') {
+        backslashes++
+        idx--
+    }
+    if (backslashes % 2 == 1) return start + ticks
+
+    var pos = start + ticks
+    while (pos < text.length) {
+        if (text[pos] == '`') {
+            var run = 0
+            while (pos + run < text.length && text[pos + run] == '`') run++
+            if (run == ticks) return pos + run
+            pos += run
+        } else {
+            pos++
+        }
+    }
+    return start + ticks
+}
+
+private fun isHorizontalSpace(ch: Char?): Boolean = ch == ' ' || ch == '\t'
+
+private fun skipRemovedTagGap(out: StringBuilder, text: String, nextPos: Int): Int {
+    val prevChar = if (out.isNotEmpty()) out[out.length - 1] else null
+    val afterChar = text.getOrNull(nextPos)
+    val shouldTrimLeft = isHorizontalSpace(prevChar) &&
+        (isHorizontalSpace(afterChar) || afterChar == null || afterChar == '\n' || afterChar in ".,;:!?")
+    if (shouldTrimLeft) {
+        while (out.isNotEmpty() && isHorizontalSpace(out[out.length - 1])) {
+            out.deleteCharAt(out.length - 1)
+        }
+    }
+    var after = nextPos
+    val atLineStart = prevChar == null || prevChar == '\n'
+    if (atLineStart) {
+        while (after < text.length && isHorizontalSpace(text[after])) after++
+    }
+    return after
 }
 
 /**
  * Result of processing an inline tag.
  */
-private data class TagProcessingResult(val rendered: String, val nextPosition: Int)
+private data class TagProcessingResult(
+    val rendered: String,
+    val nextPosition: Int,
+    val removedInheritDoc: Boolean = false,
+)
 
 /**
  * Process a single inline tag starting at the given position.
- *
- * This helper extracts the tag parsing and rendering logic to reduce complexity.
- *
- * @return TagProcessingResult with rendered text and next position, or null if parsing failed
  */
-private fun processInlineTag(text: String, tagStart: Int): TagProcessingResult? {
-    // Extract tag name
+private fun processInlineTag(text: String, tagStart: Int, preserveInheritDoc: Boolean): TagProcessingResult? {
     val tagNameStart = tagStart + 2
     val tagNameEnd = text.indexOfAny(charArrayOf(' ', '\t', '\n', '}'), tagNameStart)
     if (tagNameEnd == -1) {
@@ -104,8 +204,6 @@ private fun processInlineTag(text: String, tagStart: Int): TagProcessingResult? 
     }
 
     val tagName = text.substring(tagNameStart, tagNameEnd)
-
-    // Find matching closing brace with proper balance
     val contentStart = if (text[tagNameEnd] == '}') tagNameEnd else tagNameEnd + 1
     val closingBrace = findClosingBrace(text, contentStart)
     if (closingBrace == -1) {
@@ -113,9 +211,18 @@ private fun processInlineTag(text: String, tagStart: Int): TagProcessingResult? 
     }
 
     val content = text.substring(contentStart, closingBrace).trim()
-    val rendered = renderByTagName(tagName, content)
+    val isInheritDoc = tagName == "inheritDoc"
+    val rendered = if (isInheritDoc && preserveInheritDoc) {
+        InlineTagRenderer.INHERIT_DOC_TOKEN
+    } else {
+        renderByTagName(tagName, content)
+    }
 
-    return TagProcessingResult(rendered, closingBrace + 1)
+    return TagProcessingResult(
+        rendered = rendered,
+        nextPosition = closingBrace + 1,
+        removedInheritDoc = isInheritDoc && !preserveInheritDoc,
+    )
 }
 
 /**
@@ -124,11 +231,11 @@ private fun processInlineTag(text: String, tagStart: Int): TagProcessingResult? 
  * This helper extracts the tag type branching logic.
  */
 private fun renderByTagName(tagName: String, content: String): String = when (tagName) {
-    "code" -> renderCode(content)
-    "link" -> renderLink(content)
-    "linkplain" -> renderLinkPlain(content)
+    "code" -> "`$content`"
+    "link" -> "`${formatReference(content)}`"
+    "linkplain" -> formatReference(content)
     "literal" -> renderLiteral(content)
-    "value" -> renderValue(content)
+    "value" -> "`${content.removePrefix("#")}`"
     "inheritDoc", "docRoot" -> ""
     else -> if (content.isEmpty()) "{@$tagName}" else "{@$tagName $content}" // Unknown tag, keep as-is
 }
@@ -155,32 +262,6 @@ private fun findClosingBrace(text: String, startPos: Int): Int {
 }
 
 /**
- * Render {@code ...} tag as inline code.
- */
-private fun renderCode(content: String): String = "`$content`"
-
-/**
- * Render {@link ...} tag as formatted reference.
- *
- * Extracts class#method or Class notation and formats as code.
- * Examples:
- * - {@link java.util.List} → `List`
- * - {@link String#length()} → `String.length()`
- * - {@link #method()} → `method()`
- */
-private fun renderLink(content: String): String {
-    val formatted = formatReference(content)
-    return "`$formatted`"
-}
-
-/**
- * Render {@linkplain ...} tag as plain text reference.
- *
- * Similar to {@link} but without code formatting.
- */
-private fun renderLinkPlain(content: String): String = formatReference(content)
-
-/**
  * Render {@literal ...} tag with HTML entity escaping.
  *
  * Escapes special characters that might be interpreted as markdown.
@@ -197,26 +278,6 @@ private fun renderLiteral(content: String): String = buildString(content.length)
         }
     }
 }
-
-/**
- * Render {@value ...} tag.
- *
- * For now, returns the reference as-is since we can't resolve constant values
- * without full type resolution context.
- */
-private fun renderValue(content: String): String {
-    // Strip leading # if present
-    val reference = content.removePrefix("#")
-    return "`$reference`"
-}
-
-/**
- * Render unknown inline tags.
- *
- * Keeps the original tag syntax for unknown tags to preserve information.
- */
-private fun renderUnknownTag(tag: GroovydocInlineTag): String =
-    if (tag.content.isEmpty()) "{@${tag.tagName}}" else "{@${tag.tagName} ${tag.content}}"
 
 /**
  * Format a reference (class, method, field) for display, preserving any explicit label.

@@ -442,4 +442,44 @@ class HoverSourceDocCacheTest {
                 burst.awaitAll()
             }
         }
+
+    @Test
+    fun `transient BinaryOnly failures are not negative-cached and recover on subsequent hover`(): Unit = runBlocking {
+        HoverSourceDocCache(maxEntries = 16, timeoutMs = 500L, ioDispatcher = Dispatchers.IO).use { cache ->
+            val attempts = AtomicInteger(0)
+            val navigator = object : SourceNavigator {
+                override suspend fun navigateToSource(
+                    classpathUri: URI,
+                    className: String,
+                ): SourceNavigator.SourceResult = if (attempts.incrementAndGet() == 1) {
+                    SourceNavigator.SourceResult.BinaryOnly(classpathUri, className, "offline")
+                } else {
+                    SourceNavigator.SourceResult.SourceLocation(
+                        uri = URI.create("file:///recovered/Api.java"),
+                        className = className,
+                        lineNumber = 1,
+                        documentation = Documentation(summary = "Recovered after transient failure"),
+                    )
+                }
+
+                override suspend fun navigateToMethodSource(
+                    classpathUri: URI,
+                    className: String,
+                    methodName: String,
+                ): SourceNavigator.SourceResult = SourceNavigator.SourceResult.BinaryOnly(classpathUri, className, "x")
+            }
+
+            val uri = URI.create("jar:file:///demo.jar!/com/example/Api.class")
+            val key = SourceDocCacheKey(cache.generation(), "com.example.Api", SourceDocMemberKind.TYPE)
+
+            val first = cache.lookupResult(key) { HoverSourceDocCache.fetchResultFromNavigator(navigator, uri, key) }
+            assertEquals(DocLookupOutcome.Hit(null), first)
+            assertEquals(0, cache.size(), "Transient BinaryOnly must NOT populate negative cache")
+
+            val second = cache.lookupResult(key) { HoverSourceDocCache.fetchResultFromNavigator(navigator, uri, key) }
+            assertEquals("Recovered after transient failure", (second as DocLookupOutcome.Hit).doc?.summary)
+            assertEquals(1, cache.size(), "Successful SourceLocation should now be cached")
+            assertEquals(2, attempts.get())
+        }
+    }
 }

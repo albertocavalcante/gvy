@@ -422,4 +422,38 @@ class DocExtractorTest {
         assertEquals(mapOf("realParam" to "actual parameter doc"), doc.params)
         assertEquals("actual return doc", doc.returnDoc)
     }
+
+    @Test
+    fun `triple-slash doc preserves inline tags in code regions and preserves multiline block-tag formatting`() {
+        val source = """
+            /// Demonstrates `{@code literal}` and {@code expanded}.
+            ///
+            /// ```groovy
+            /// // {@code keepInsideFence}
+            /// ```
+            ///
+            /// @param spec structured specification:
+            /// - first item
+            ///   - nested item
+            /// ```groovy
+            /// @return not a separate tag
+            /// ```
+            /// @return formatted output
+            String render(String spec) { spec }
+        """.trimIndent()
+
+        val params = arrayOf(Parameter(ClassHelper.STRING_TYPE, "spec"))
+        val node = MethodNode("render", 0, ClassHelper.STRING_TYPE, params, null, BlockStatement())
+        node.lineNumber = lineOf(source, "String render")
+
+        val doc = DocExtractor.extractDocumentation(source, node)
+
+        assertTrue(doc.description.contains("`{@code literal}`"), doc.description)
+        assertTrue(doc.description.contains("`expanded`"), doc.description)
+        assertTrue(doc.description.contains("// {@code keepInsideFence}"), doc.description)
+        val specDoc = doc.params["spec"].orEmpty()
+        assertTrue(specDoc.contains("- first item\n  - nested item"), specDoc)
+        assertTrue(specDoc.contains("@return not a separate tag"), specDoc)
+        assertEquals("formatted output", doc.returnDoc)
+    }
 }

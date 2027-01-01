@@ -185,11 +185,14 @@ internal fun overriddenMethodCandidates(
     val startOwner = method.declaringClass?.redirect() ?: return emptyList()
     val visited = hashSetOf(startOwner.name)
     val results = mutableListOf<OverriddenMethodCandidate>()
-    val interfaceQueue = ArrayDeque<Pair<ClassNode, Int>>()
+    // Depth-indexed buckets guarantee every interface is visited at its exact shortest depth <= maxDepth.
+    val interfaceBuckets = Array(maxDepth + 1) { mutableListOf<ClassNode>() }
 
-    startOwner.interfaces.orEmpty().forEach { iface -> interfaceQueue.addLast(iface to 1) }
-    collectSuperclassCandidates(startOwner, method, maxDepth, classLookup, visited, interfaceQueue, results)
-    collectInterfaceCandidates(method, maxDepth, classLookup, visited, interfaceQueue, results)
+    if (maxDepth >= 1) {
+        interfaceBuckets[1].addAll(startOwner.interfaces.orEmpty())
+    }
+    collectSuperclassCandidates(startOwner, method, maxDepth, classLookup, visited, interfaceBuckets, results)
+    collectInterfaceCandidates(method, maxDepth, classLookup, visited, interfaceBuckets, results)
     return results
 }
 
@@ -205,7 +208,7 @@ private fun collectSuperclassCandidates(
     maxDepth: Int,
     classLookup: (String) -> ClassNode?,
     visited: MutableSet<String>,
-    interfaceQueue: ArrayDeque<Pair<ClassNode, Int>>,
+    interfaceBuckets: Array<MutableList<ClassNode>>,
     results: MutableList<OverriddenMethodCandidate>,
 ) {
     var current: ClassNode? = startOwner.superClass
@@ -214,7 +217,9 @@ private fun collectSuperclassCandidates(
         val resolved = resolveHierarchyClass(current, classLookup)
         if (!visited.add(resolved.name)) break
         matchOverriddenOnOwner(resolved, method)?.let(results::add)
-        resolved.interfaces.orEmpty().forEach { iface -> interfaceQueue.addLast(iface to (superDepth + 1)) }
+        if (superDepth + 1 <= maxDepth) {
+            interfaceBuckets[superDepth + 1].addAll(resolved.interfaces.orEmpty())
+        }
         current = if (resolved.name == "java.lang.Object") null else resolved.superClass
         superDepth++
     }
@@ -226,15 +231,16 @@ private fun collectInterfaceCandidates(
     maxDepth: Int,
     classLookup: (String) -> ClassNode?,
     visited: MutableSet<String>,
-    interfaceQueue: ArrayDeque<Pair<ClassNode, Int>>,
+    interfaceBuckets: Array<MutableList<ClassNode>>,
     results: MutableList<OverriddenMethodCandidate>,
 ) {
-    while (interfaceQueue.isNotEmpty()) {
-        val (iface, depth) = interfaceQueue.removeFirst()
-        val resolved = if (depth <= maxDepth) resolveHierarchyClass(iface, classLookup) else null
-        if (resolved != null && visited.add(resolved.name)) {
+    for (depth in 1..maxDepth) {
+        val nextDepth = depth + 1
+        for (iface in interfaceBuckets[depth]) {
+            val resolved = resolveHierarchyClass(iface, classLookup)
+            if (!visited.add(resolved.name)) continue
             matchOverriddenOnOwner(resolved, method)?.let(results::add)
-            resolved.interfaces.orEmpty().forEach { parent -> interfaceQueue.addLast(parent to (depth + 1)) }
+            if (nextDepth <= maxDepth) interfaceBuckets[nextDepth].addAll(resolved.interfaces.orEmpty())
         }
     }
 }
@@ -256,9 +262,9 @@ private fun matchOverriddenOnOwner(owner: ClassNode, method: MethodNode): Overri
             parametersCompatibleForOverride(candidate, method)
     }
     if (compatible.isNotEmpty()) {
-        val expectedTypes = method.parameters.map { it.type.nameWithoutPackage }
+        val expectedTypes = method.parameters.map { it.type.redirect().name }
         val exact = compatible.firstOrNull { candidate ->
-            candidate.parameters.map { it.type.nameWithoutPackage } == expectedTypes
+            candidate.parameters.map { it.type.redirect().name } == expectedTypes
         }
         return OverriddenMethodCandidate(owner, exact ?: compatible.first())
     }
@@ -273,7 +279,7 @@ private fun parametersCompatibleForOverride(candidate: MethodNode, child: Method
     candidate.parameters.indices.all { index ->
         val p = candidate.parameters[index]
         val c = child.parameters[index]
-        val pDynamic = p.isDynamicTyped || p.type.name == "java.lang.Object" || p.type.isGenericsPlaceHolder
-        val cDynamic = c.isDynamicTyped || c.type.name == "java.lang.Object" || c.type.isGenericsPlaceHolder
-        pDynamic || cDynamic || p.type.nameWithoutPackage == c.type.nameWithoutPackage
+        val pWildcard = p.isDynamicTyped || p.type.isGenericsPlaceHolder
+        val cWildcard = c.isDynamicTyped || c.type.isGenericsPlaceHolder
+        pWildcard || cWildcard || p.type.redirect().name == c.type.redirect().name
     }

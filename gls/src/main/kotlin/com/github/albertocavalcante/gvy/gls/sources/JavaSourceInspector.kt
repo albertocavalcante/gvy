@@ -26,10 +26,6 @@ import java.nio.file.Path
 class JavaSourceInspector internal constructor(private val parserFactory: () -> JavaParser) {
     constructor() : this(::newJavaSourceParser)
 
-    private companion object {
-        private const val PROBLEM_PREVIEW_LIMIT = 3
-    }
-
     private val logger = KotlinLogging.logger {}
 
     /**
@@ -44,9 +40,11 @@ class JavaSourceInspector internal constructor(private val parserFactory: () -> 
     /**
      * Inspect a Java source file to find the definition of the given class.
      */
-    fun inspectClass(sourcePath: Path, className: String): InspectionResult? =
-        inspectFromFile(sourcePath, "class $className") { content ->
-            inspectClassFromContent(content, className, sourcePath.toString())
+    fun inspectClass(sourcePath: Path, className: String, checkCancelled: () -> Unit = {}): InspectionResult? =
+        inspectFromFile(sourcePath, "class $className", checkCancelled) { content ->
+            val definition = inspectDefinitionFromContent(content, className, sourcePath.toString(), checkCancelled)
+                ?: return@inspectFromFile null
+            InspectionResult(definition.nameRange.startLine + 1, definition.documentation, definition)
         }
 
     /**
@@ -61,12 +59,27 @@ class JavaSourceInspector internal constructor(private val parserFactory: () -> 
         methodName: String,
         parameterCount: Int? = null,
         parameterTypes: List<String>? = null,
-    ): InspectionResult? = inspectFromFile(sourcePath, "method $className.$methodName") { content ->
-        inspectParsedContent(content, sourcePath.toString(), "method $methodName in $className", {}) { unit ->
-            inspectMethodInUnit(
-                unit,
-                JavaCallableQuery(className, methodName, parameterCount, parameterTypes),
-            ) {}
+    ): InspectionResult? = inspectMethod(
+        sourcePath,
+        JavaCallableQuery(className, methodName, parameterCount, parameterTypes),
+    )
+
+    internal fun inspectMethod(
+        sourcePath: Path,
+        query: JavaCallableQuery,
+        checkCancelled: () -> Unit = {},
+    ): InspectionResult? = inspectFromFile(
+        sourcePath,
+        "method ${query.className}.${query.memberName}",
+        checkCancelled,
+    ) { content ->
+        inspectParsedContent(
+            content,
+            sourcePath.toString(),
+            "method ${query.memberName} in ${query.className}",
+            checkCancelled,
+        ) { unit ->
+            inspectMethodInUnit(unit, query, checkCancelled)
         }
     }
 
@@ -78,25 +91,49 @@ class JavaSourceInspector internal constructor(private val parserFactory: () -> 
         className: String,
         parameterCount: Int? = null,
         parameterTypes: List<String>? = null,
-    ): InspectionResult? = inspectFromFile(sourcePath, "constructor $className") { content ->
-        inspectConstructorFromContent(content, className, parameterCount, parameterTypes, sourcePath.toString())
+        checkCancelled: () -> Unit = {},
+    ): InspectionResult? = inspectFromFile(sourcePath, "constructor $className", checkCancelled) { content ->
+        inspectParsedContent(content, sourcePath.toString(), "constructor in $className", checkCancelled) { unit ->
+            inspectConstructorInUnit(unit, className, parameterCount, parameterTypes, checkCancelled)
+        }
     }
 
     /**
      * Inspect a Java source file to find a field or enum constant declaration within a class or enum.
      */
-    fun inspectField(sourcePath: Path, className: String, fieldName: String): InspectionResult? =
-        inspectFromFile(sourcePath, "field $className.$fieldName") { content ->
-            inspectFieldFromContent(content, className, fieldName, sourcePath.toString())
+    fun inspectField(
+        sourcePath: Path,
+        className: String,
+        fieldName: String,
+        checkCancelled: () -> Unit = {},
+    ): InspectionResult? = inspectFromFile(sourcePath, "field $className.$fieldName", checkCancelled) { content ->
+        inspectParsedContent(content, sourcePath.toString(), "field $fieldName in $className", checkCancelled) { unit ->
+            inspectFieldInUnit(unit, className, fieldName, checkCancelled)
         }
+    }
 
     /**
      * Inspect a Java source file to find an annotation member declaration within an `@interface`.
      */
-    fun inspectAnnotationMember(sourcePath: Path, className: String, memberName: String): InspectionResult? =
-        inspectFromFile(sourcePath, "annotation member $className.$memberName") { content ->
-            inspectAnnotationMemberFromContent(content, className, memberName, sourcePath.toString())
+    fun inspectAnnotationMember(
+        sourcePath: Path,
+        className: String,
+        memberName: String,
+        checkCancelled: () -> Unit = {},
+    ): InspectionResult? = inspectFromFile(
+        sourcePath,
+        "annotation member $className.$memberName",
+        checkCancelled,
+    ) { content ->
+        inspectParsedContent(
+            content,
+            sourcePath.toString(),
+            "annotation member $memberName in $className",
+            checkCancelled,
+        ) { unit ->
+            inspectAnnotationMemberInUnit(unit, className, memberName, checkCancelled)
         }
+    }
 
     /**
      * Inspect Java source content directly (useful for testing).
@@ -121,7 +158,7 @@ class JavaSourceInspector internal constructor(private val parserFactory: () -> 
         checkCancelled()
         if (content.length > MAX_JAVA_PARSE_CHARACTERS) return null
         return try {
-            val unit = parseUnit(content, sourceName, checkCancelled) ?: return null
+            val unit = parseJavaUnit(parserFactory, logger, content, sourceName, checkCancelled) ?: return null
             val declaration = findJavaTypeDeclaration(unit, className, checkCancelled) ?: return null
             val declarationRange = declaration.range.orElse(null)?.toJavaSourceSpan() ?: return null
             val nameRange = declaration.name.range.orElse(null)?.toJavaSourceSpan() ?: return null
@@ -248,7 +285,8 @@ class JavaSourceInspector internal constructor(private val parserFactory: () -> 
         checkCancelled()
         if (content.length > MAX_JAVA_PARSE_CHARACTERS) return emptyMap()
         return try {
-            val compilationUnit = parseUnit(content, sourceName, checkCancelled) ?: return emptyMap()
+            val compilationUnit = parseJavaUnit(parserFactory, logger, content, sourceName, checkCancelled)
+                ?: return emptyMap()
             val classDecl = findJavaTypeDeclaration(compilationUnit, className, checkCancelled) ?: return emptyMap()
 
             val result = mutableMapOf<String, List<String>>()
@@ -275,14 +313,17 @@ class JavaSourceInspector internal constructor(private val parserFactory: () -> 
     private fun inspectFromFile(
         sourcePath: Path,
         targetLabel: String,
+        checkCancelled: () -> Unit = {},
         inspect: (String) -> InspectionResult?,
     ): InspectionResult? {
+        checkCancelled()
         if (!Files.exists(sourcePath)) {
             logger.debug { "Source file does not exist: $sourcePath" }
             return null
         }
         return try {
             val content = readBoundedJavaSource(sourcePath) ?: return null
+            checkCancelled()
             inspect(content)
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -305,7 +346,7 @@ class JavaSourceInspector internal constructor(private val parserFactory: () -> 
         checkCancelled()
         if (content.length > MAX_JAVA_PARSE_CHARACTERS) return null
         return try {
-            parseUnit(content, sourceName, checkCancelled)?.let(inspect)
+            parseJavaUnit(parserFactory, logger, content, sourceName, checkCancelled)?.let(inspect)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
@@ -314,23 +355,31 @@ class JavaSourceInspector internal constructor(private val parserFactory: () -> 
             null
         }
     }
+}
 
-    private fun parseUnit(content: String, sourceName: String, checkCancelled: () -> Unit): CompilationUnit? {
-        val parsed = CancellableSourceReader(StringReader(content), checkCancelled).use { reader ->
-            val result = parserFactory().parse(ParseStart.COMPILATION_UNIT, Providers.provider(reader))
-            reader.cancellation?.let { throw it }
-            result
-        }
-        checkCancelled()
-        if (!parsed.isSuccessful) {
-            logger.debug {
-                "Failed to parse Java source $sourceName: " +
-                    parsed.problems.take(PROBLEM_PREVIEW_LIMIT).joinToString("; ") { it.message }
-            }
-            return null
-        }
-        return parsed.result.orElse(null)
+private const val PROBLEM_PREVIEW_LIMIT = 3
+
+private fun parseJavaUnit(
+    parserFactory: () -> JavaParser,
+    logger: io.github.oshai.kotlinlogging.KLogger,
+    content: String,
+    sourceName: String,
+    checkCancelled: () -> Unit,
+): CompilationUnit? {
+    val parsed = CancellableSourceReader(StringReader(content), checkCancelled).use { reader ->
+        val result = parserFactory().parse(ParseStart.COMPILATION_UNIT, Providers.provider(reader))
+        reader.cancellation?.let { throw it }
+        result
     }
+    checkCancelled()
+    if (!parsed.isSuccessful) {
+        logger.debug {
+            "Failed to parse Java source $sourceName: " +
+                parsed.problems.take(PROBLEM_PREVIEW_LIMIT).joinToString("; ") { it.message }
+        }
+        return null
+    }
+    return parsed.result.orElse(null)
 }
 
 private fun newJavaSourceParser(): JavaParser = JavaParser(

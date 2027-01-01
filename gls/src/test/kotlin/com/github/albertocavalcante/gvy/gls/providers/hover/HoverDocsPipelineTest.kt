@@ -4,13 +4,17 @@
 package com.github.albertocavalcante.gvy.gls.providers.hover
 
 import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
+import com.github.albertocavalcante.gvy.gls.documentation.Documentation
 import com.github.albertocavalcante.gvy.gls.providers.hover.model.CrossFileSourceReader
+import com.github.albertocavalcante.gvy.gls.providers.hover.model.DeclarationLookupDescriptor
 import com.github.albertocavalcante.gvy.gls.services.DocumentProvider
+import com.github.albertocavalcante.gvy.gls.sources.SourceNavigator
 import com.github.albertocavalcante.gvy.semantics.native.GroovySemantics
 import kotlinx.coroutines.test.runTest
 import org.codehaus.groovy.ast.ClassHelper
 import org.codehaus.groovy.ast.ClassNode
 import org.codehaus.groovy.ast.MethodNode
+import org.codehaus.groovy.ast.Parameter
 import org.codehaus.groovy.ast.stmt.BlockStatement
 import org.eclipse.lsp4j.Position
 import org.junit.jupiter.api.Test
@@ -491,8 +495,184 @@ class HoverDocsPipelineTest {
                 sourceText = editedBuffer,
                 lineNumber = 2,
                 columnNumber = 1,
-                descriptor = Triple("oldMethod", false, true),
+                descriptor = DeclarationLookupDescriptor("oldMethod", isType = false, isMethod = true),
             )
             assertTrue(extracted.isEmpty(), "Expected EMPTY when declaration was removed, got: $extracted")
+
+            // Shifted overload must match by parameter count/type rather than hijacking an earlier overload
+            val overloadedBuffer = """
+                /** Numeric overload doc. */
+                String greet(int count) { count.toString() }
+
+                // inserted comment shifting lines
+
+                /** String overload doc. */
+                String greet(String name) { name }
+            """.trimIndent()
+            val shifted = CrossFileSourceReader.extractAtLineOrShifted(
+                sourceText = overloadedBuffer,
+                lineNumber = 4,
+                columnNumber = 1,
+                descriptor = DeclarationLookupDescriptor(
+                    simpleName = "greet",
+                    isType = false,
+                    isMethod = true,
+                    parameterCount = 1,
+                    parameterTypes = listOf("String"),
+                ),
+            )
+            assertEquals("String overload doc", shifted.summary)
+        }
+
+    @Test
+    fun `remaps inherited param names positionally and rejects Object or same-simple-name non-overrides`(): Unit =
+        runTest {
+            val (compilation, documents, provider) = createHoverSetup()
+            val code = """
+                class BaseService {
+                    /**
+                     * Loads a record by id.
+                     * @param id the primary record identifier
+                     */
+                    String load(String id) { id }
+
+                    /** Accepts any object. */
+                    void accept(Object value) {}
+
+                    /** Handles util date. */
+                    void handle(java.util.Date d) {}
+                }
+
+                class ChildService extends BaseService {
+                    @Override
+                    String load(String key) {
+                        return key.trim()
+                    }
+
+                    void accept(String text) {}
+
+                    void handle(java.sql.Date d) {}
+                }
+            """.trimIndent()
+            val uri = URI.create("file:///param-remap-override.groovy")
+            documents.put(uri, code)
+            compilation.compile(uri, code)
+
+            // Inherited @param id is remapped to child's parameter name `key` on method hover & usage hover
+            val methodHover = assertNotNull(provider.provideHover(uri.toString(), Position(16, 13)))
+            val methodText = methodHover.contents.right.value
+            assertTrue(methodText.contains("`key`"), methodText)
+            assertTrue(methodText.contains("the primary record identifier"), methodText)
+
+            val paramUsageHover = assertNotNull(provider.provideHover(uri.toString(), Position(17, 17)))
+            assertTrue(paramUsageHover.contents.right.value.contains("the primary record identifier"))
+
+            // Base.accept(Object) must NOT match Child.accept(String); util.Date must NOT match sql.Date
+            val acceptHover = assertNotNull(provider.provideHover(uri.toString(), Position(20, 11)))
+            assertFalse(acceptHover.contents.right.value.contains("Accepts any object"))
+
+            val handleHover = assertNotNull(provider.provideHover(uri.toString(), Position(22, 11)))
+            assertFalse(handleHover.contents.right.value.contains("Handles util date"))
+        }
+
+    @Test
+    fun `shortest-depth interface BFS reaches ancestor even when deeper superclass also references it`() {
+        val rootIface = ClassNode("com.example.RootIface", 0, ClassHelper.OBJECT_TYPE).apply {
+            addMethod(MethodNode("ping", 0, ClassHelper.VOID_TYPE, Parameter.EMPTY_ARRAY, null, BlockStatement()))
+        }
+        val midIface = ClassNode("com.example.MidIface", 0, ClassHelper.OBJECT_TYPE).apply {
+            interfaces = arrayOf(rootIface)
+        }
+        val directIface = ClassNode("com.example.DirectIface", 0, ClassHelper.OBJECT_TYPE).apply {
+            interfaces = arrayOf(midIface)
+        }
+
+        // Build a 7-level superclass chain whose top class references midIface at depth 8 (would shadow depth 2)
+        var superChain = ClassNode("com.example.Super7", 0, ClassHelper.OBJECT_TYPE).apply {
+            interfaces = arrayOf(midIface)
+        }
+        for (level in 6 downTo 1) {
+            superChain = ClassNode("com.example.Super$level", 0, superChain)
+        }
+        val leaf = ClassNode("com.example.Leaf", 0, superChain).apply {
+            interfaces = arrayOf(directIface)
+        }
+        val leafMethod = MethodNode("ping", 0, ClassHelper.VOID_TYPE, Parameter.EMPTY_ARRAY, null, BlockStatement())
+        leaf.addMethod(leafMethod)
+
+        val candidates = overriddenMethodCandidates(leafMethod, maxDepth = 8)
+        assertTrue(
+            candidates.any { it.owner.name == "com.example.RootIface" },
+            "Expected RootIface at shortest depth 3 to be reached, got: ${candidates.map { it.owner.name }}",
+        )
+    }
+
+    @Test
+    fun `named-argument constructor skips positional lookup and GDK metadata preserves qualified owner`(): Unit =
+        runTest {
+            val documents = DocumentProvider()
+            val compilation = GroovyCompilationService(documentProvider = documents)
+            try {
+                val semantics = GroovySemantics(compilation.classpathService.getTypeLookup())
+                val resolver = MethodCallMetadataResolver(
+                    compilation.classpathService,
+                    compilation.gdkProvider,
+                    semantics,
+                )
+                val generator = HoverContentGenerator(semantics, resolver)
+                var ctorLookupCalled = false
+                val recordingNavigator = object : SourceNavigator {
+                    override suspend fun navigateToSource(
+                        classpathUri: URI,
+                        className: String,
+                    ): SourceNavigator.SourceResult =
+                        SourceNavigator.SourceResult.BinaryOnly(classpathUri, className, "x")
+
+                    override suspend fun navigateToMethodSource(
+                        classpathUri: URI,
+                        className: String,
+                        methodName: String,
+                    ): SourceNavigator.SourceResult =
+                        SourceNavigator.SourceResult.BinaryOnly(classpathUri, className, "x")
+
+                    override suspend fun navigateToConstructorSource(
+                        classpathUri: URI,
+                        className: String,
+                        parameterCount: Int?,
+                        parameterTypes: List<String>?,
+                    ): SourceNavigator.SourceResult {
+                        ctorLookupCalled = true
+                        return SourceNavigator.SourceResult.SourceLocation(
+                            URI.create("file:///Random.java"),
+                            className,
+                            1,
+                            Documentation(summary = "WRONG positional Random(long) doc"),
+                        )
+                    }
+                }
+                val provider = HoverProvider(compilation, documents, generator, recordingNavigator)
+                val code = """
+                    import java.util.Random
+
+                    def r = new Random(seed: 1L)
+                """.trimIndent()
+                val uri = URI.create("file:///named-ctor.groovy")
+                documents.put(uri, code)
+                compilation.compile(uri, code)
+
+                val ctorHover = assertNotNull(provider.provideHover(uri.toString(), Position(2, 14)))
+                assertFalse(ctorLookupCalled, "Named-argument constructor must not trigger positional source lookup")
+                assertFalse(ctorHover.contents.right.value.contains("WRONG positional"))
+
+                val gdkEach = compilation.gdkProvider.getMethodsForType("java.util.List")
+                    .firstOrNull { it.name == "each" }
+                assertNotNull(gdkEach, "Expected GDK each method on List")
+                assertTrue(
+                    gdkEach.qualifiedOriginClass.contains('.'),
+                    "Expected FQN origin class, got: ${gdkEach.qualifiedOriginClass}",
+                )
+            } finally {
+                compilation.shutdown()
+            }
         }
 }

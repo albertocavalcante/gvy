@@ -3,9 +3,6 @@
 
 package com.github.albertocavalcante.gvy.gls.documentation
 
-import com.github.albertocavalcante.groovyparser.ast.groovydoc.Groovydoc
-import com.github.albertocavalcante.groovyparser.ast.groovydoc.GroovydocDescription
-
 private const val TRIPLE_SLASH = "///"
 private const val QUADRUPLE_SLASH = "////"
 
@@ -13,14 +10,15 @@ private val BLOCK_TAG_LINE_REGEX = Regex(
     """^\s*@(param|return|throws|exception|deprecated|since|author|see)(?:\s+(.*))?$""",
 )
 private val FENCE_LINE_REGEX = Regex("""^[ ]{0,3}(`{3,}|~{3,})([^\n]*)$""")
+private val LEADING_TOKEN_REGEX = Regex("""^(\S+)(?:\s+(.*))?$""")
 
 /**
  * Compiler-free parser for Groovy 6 `///` triple-slash Markdown documentation comments.
  *
  * Strips `///` plus at most one optional leading space per line so nested Markdown lists and fenced
- * code blocks preserve their exact indentation, while still parsing standard Javadoc/Groovydoc block
- * tags (`@param`, `@return`, `@throws`, `@exception`, `@deprecated`, `@since`, `@author`, `@see`)
- * appearing outside code fences.
+ * code blocks preserve their exact indentation in both prose and block-tag bodies, while parsing
+ * standard Javadoc/Groovydoc block tags (`@param`, `@return`, `@throws`, `@exception`, `@deprecated`,
+ * `@since`, `@author`, `@see`) only outside fenced code blocks and preserving inline code spans.
  */
 internal object MarkdownDocCommentParser {
 
@@ -45,28 +43,11 @@ internal object MarkdownDocCommentParser {
             .dropLastWhile { it.isBlank() }
         if (stripped.isEmpty()) return Documentation.EMPTY
 
-        val (descriptionLines, tagLines) = splitDescriptionAndBlockTags(stripped)
+        val (descriptionLines, blockTags) = splitDescriptionAndBlockTags(stripped)
         val rawDescription = descriptionLines.joinToString("\n").trimEnd()
-        val parsedDesc = GroovyDocAdapter.toDocumentation(
-            Groovydoc(description = GroovydocDescription.parseText(rawDescription)),
-        )
-        val parsedTags = if (tagLines.isEmpty()) {
-            Documentation.EMPTY
-        } else {
-            GroovyDocAdapter.toDocumentation(Groovydoc.parse(tagLines.joinToString("\n")))
-        }
-
-        return Documentation(
-            summary = parsedDesc.summary,
-            description = parsedDesc.description,
-            params = parsedTags.params,
-            returnDoc = parsedTags.returnDoc,
-            throws = parsedTags.throws,
-            since = parsedTags.since,
-            author = parsedTags.author,
-            deprecated = parsedTags.deprecated,
-            see = parsedTags.see,
-        )
+        val description = InlineTagRenderer.renderPreservingInheritDoc(rawDescription)
+        val summary = GroovyDocAdapter.extractSummary(description)
+        return assembleDocumentation(summary, description, blockTags)
     }
 
     private fun stripTripleSlashPrefix(line: String): String {
@@ -74,45 +55,92 @@ internal object MarkdownDocCommentParser {
         return if (afterSlashes.startsWith(' ')) afterSlashes.substring(1) else afterSlashes
     }
 
-    private fun splitDescriptionAndBlockTags(lines: List<String>): Pair<List<String>, List<String>> {
+    private fun splitDescriptionAndBlockTags(lines: List<String>): Pair<List<String>, List<RawBlockTag>> {
         val descriptionLines = mutableListOf<String>()
-        val tagLines = mutableListOf<String>()
-        var inTags = false
+        val tags = mutableListOf<RawBlockTag>()
+        var currentTag: RawBlockTag? = null
         var openFenceChar: Char? = null
         var openFenceLen = 0
 
         for (line in lines) {
             val fence = FENCE_LINE_REGEX.matchEntire(line)
-            if (openFenceChar != null) {
-                if (closesMarkdownFence(fence, openFenceChar, openFenceLen)) {
-                    openFenceChar = null
-                    openFenceLen = 0
-                }
-            } else if (!inTags && opensMarkdownFence(fence)) {
-                val fenceRun = requireNotNull(fence).groupValues[1]
-                openFenceChar = fenceRun[0]
-                openFenceLen = fenceRun.length
-            } else if (!inTags && BLOCK_TAG_LINE_REGEX.matches(line)) {
-                inTags = true
-            }
-
-            if (inTags) {
-                tagLines += line.trim()
+            val tagMatch = if (openFenceChar == null) BLOCK_TAG_LINE_REGEX.matchEntire(line) else null
+            if (tagMatch != null) {
+                currentTag = RawBlockTag(tagMatch.groupValues[1], mutableListOf(tagMatch.groupValues[2]))
+                tags += currentTag
             } else {
-                descriptionLines += line
+                val (nextChar, nextLen) = updateFenceState(fence, openFenceChar, openFenceLen)
+                openFenceChar = nextChar
+                openFenceLen = nextLen
+                if (currentTag != null) currentTag.lines += line else descriptionLines += line
             }
         }
-        return descriptionLines to tagLines
+        return descriptionLines to tags
     }
 
-    private fun opensMarkdownFence(fence: MatchResult?): Boolean {
-        val run = fence?.groupValues?.get(1) ?: return false
+    @Suppress("CyclomaticComplexMethod")
+    private fun assembleDocumentation(summary: String, description: String, tags: List<RawBlockTag>): Documentation {
+        val params = LinkedHashMap<String, String>()
+        val throwsDocs = LinkedHashMap<String, String>()
+        val authors = mutableListOf<String>()
+        val see = mutableListOf<String>()
+        var returnDoc = ""
+        var since = ""
+        var deprecated = ""
+
+        for (tag in tags) {
+            when (tag.name) {
+                "param" -> parseNamedTag(tag.lines)?.let { (key, body) -> params[key] = body }
+                "throws", "exception" -> parseNamedTag(tag.lines)?.let { (key, body) -> throwsDocs[key] = body }
+                "return" -> if (returnDoc.isEmpty()) returnDoc = renderTagBody(tag.lines)
+                "since" -> if (since.isEmpty()) since = renderTagBody(tag.lines)
+                "deprecated" -> if (deprecated.isEmpty()) deprecated = renderTagBody(tag.lines)
+                "author" -> renderTagBody(tag.lines).takeIf { it.isNotEmpty() }?.let(authors::add)
+                "see" -> renderTagBody(tag.lines).takeIf { it.isNotEmpty() }?.let(see::add)
+            }
+        }
+
+        return Documentation(
+            summary = summary,
+            description = description,
+            params = params,
+            returnDoc = returnDoc,
+            throws = throwsDocs,
+            since = since,
+            author = authors.joinToString(", "),
+            deprecated = deprecated,
+            see = see,
+        )
+    }
+
+    private fun parseNamedTag(lines: List<String>): Pair<String, String>? {
+        val firstLine = lines.firstOrNull()?.trim().orEmpty()
+        val match = LEADING_TOKEN_REGEX.matchEntire(firstLine) ?: return null
+        val name = match.groupValues[1]
+        val firstRest = match.groupValues[2]
+        val bodyLines = buildList {
+            if (firstRest.isNotEmpty()) add(firstRest)
+            addAll(lines.drop(1))
+        }
+        return name to renderTagBody(bodyLines)
+    }
+
+    private fun renderTagBody(lines: List<String>): String {
+        val trimmed = lines.dropWhile { it.isBlank() }.dropLastWhile { it.isBlank() }
+        if (trimmed.isEmpty()) return ""
+        val joined = trimmed.joinToString("\n") { it.trimEnd() }
+        return InlineTagRenderer.renderPreservingInheritDoc(joined)
+    }
+
+    private fun updateFenceState(fence: MatchResult?, openChar: Char?, openLen: Int): Pair<Char?, Int> {
+        val run = fence?.groupValues?.get(1) ?: return openChar to openLen
         val info = fence.groupValues[2]
-        return run[0] != '`' || '`' !in info
+        return when {
+            openChar != null && run[0] == openChar && run.length >= openLen && info.trim().isEmpty() -> null to 0
+            openChar == null && (run[0] != '`' || '`' !in info) -> run[0] to run.length
+            else -> openChar to openLen
+        }
     }
 
-    private fun closesMarkdownFence(fence: MatchResult?, openChar: Char, openLen: Int): Boolean {
-        val run = fence?.groupValues?.get(1) ?: return false
-        return run[0] == openChar && run.length >= openLen && fence.groupValues[2].trim().isEmpty()
-    }
+    private class RawBlockTag(val name: String, val lines: MutableList<String>)
 }

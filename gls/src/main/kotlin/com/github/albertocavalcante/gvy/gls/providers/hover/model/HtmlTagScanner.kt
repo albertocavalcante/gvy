@@ -245,8 +245,15 @@ internal fun decodeHtmlEntities(text: String): String {
 @Suppress("ReturnCount")
 internal fun decodeEntityAt(text: String, start: Int): DecodedEntity? {
     if (start >= text.length || text[start] != '&') return null
-    val semi = text.indexOf(';', start + 1)
-    if (semi <= start + 1 || semi - start > MAX_ENTITY_LENGTH) return null
+    val searchLimit = minOf(text.length, start + MAX_ENTITY_LENGTH + 1)
+    var semi = -1
+    for (idx in (start + 1) until searchLimit) {
+        if (text[idx] == ';') {
+            semi = idx
+            break
+        }
+    }
+    if (semi <= start + 1) return null
     val body = text.substring(start + 1, semi)
     val replacement = if (body.startsWith('#')) {
         decodeNumericEntity(body.substring(1))

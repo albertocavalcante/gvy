@@ -45,6 +45,20 @@ data class SourceDocCacheKey(
 )
 
 /**
+ * Result of executing a source-JAR documentation fetcher.
+ *
+ * Distinguishes a located source file (whose null/empty documentation can be negatively cached)
+ * from a transient resolution failure (e.g. offline/BinaryOnly) that must not poison the cache.
+ */
+sealed interface SourceDocFetchResult {
+    /** Source file was located; [doc] may be null/empty when the symbol is undocumented. */
+    data class Cacheable(val doc: Documentation?) : SourceDocFetchResult
+
+    /** Source could not be resolved right now (e.g. `BinaryOnly`); caller gets `Hit(null)` without caching. */
+    data object TransientFailure : SourceDocFetchResult
+}
+
+/**
  * Outcome of a bounded source-JAR documentation lookup.
  */
 sealed interface DocLookupOutcome {
@@ -115,7 +129,15 @@ class HoverSourceDocCache(
     /**
      * Resolves documentation for [key] from cache or executes [fetcher] within [timeoutMs].
      */
-    suspend fun lookup(key: SourceDocCacheKey, fetcher: suspend () -> Documentation?): DocLookupOutcome {
+    suspend fun lookup(key: SourceDocCacheKey, fetcher: suspend () -> Documentation?): DocLookupOutcome =
+        lookupResult(key) { SourceDocFetchResult.Cacheable(fetcher()) }
+
+    /**
+     * Resolves documentation for [key] from cache or executes [fetcher] within [timeoutMs],
+     * caching only [SourceDocFetchResult.Cacheable] outcomes and never negative-caching
+     * [SourceDocFetchResult.TransientFailure].
+     */
+    suspend fun lookupResult(key: SourceDocCacheKey, fetcher: suspend () -> SourceDocFetchResult): DocLookupOutcome {
         val deferred = when (val decision = acquireOrHit(key, fetcher)) {
             is LookupDecision.Immediate -> return decision.outcome
             is LookupDecision.Await -> decision.deferred
@@ -144,7 +166,7 @@ class HoverSourceDocCache(
     }
 
     @Suppress("ReturnCount")
-    private fun acquireOrHit(key: SourceDocCacheKey, fetcher: suspend () -> Documentation?): LookupDecision =
+    private fun acquireOrHit(key: SourceDocCacheKey, fetcher: suspend () -> SourceDocFetchResult): LookupDecision =
         synchronized(lock) {
             if (closed || key.generation != currentGeneration) {
                 return LookupDecision.Immediate(DocLookupOutcome.Hit(null))
@@ -169,15 +191,17 @@ class HoverSourceDocCache(
     private suspend fun executeFetch(
         key: SourceDocCacheKey,
         token: Any,
-        fetcher: suspend () -> Documentation?,
+        fetcher: suspend () -> SourceDocFetchResult,
     ): Documentation? = try {
-        val completed = withTimeoutOrNull(backgroundTimeoutMs) {
-            CachedDoc(fetcher()?.takeUnless { it.isEmpty() })
+        val fetchResult = withTimeoutOrNull(backgroundTimeoutMs) { fetcher() }
+        when (fetchResult) {
+            is SourceDocFetchResult.Cacheable -> {
+                val normalizedDoc = fetchResult.doc?.takeUnless { it.isEmpty() }
+                storeResult(key, CachedDoc(normalizedDoc))
+                normalizedDoc
+            }
+            SourceDocFetchResult.TransientFailure, null -> null
         }
-        if (completed != null) {
-            storeResult(key, completed)
-        }
-        completed?.doc
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
@@ -228,11 +252,25 @@ class HoverSourceDocCache(
             classpathUri: URI,
             key: SourceDocCacheKey,
             parameterTypes: List<String>? = null,
-        ): Documentation? {
+        ): Documentation? = when (val res = fetchResultFromNavigator(navigator, classpathUri, key, parameterTypes)) {
+            is SourceDocFetchResult.Cacheable -> res.doc
+            SourceDocFetchResult.TransientFailure -> null
+        }
+
+        /**
+         * Dispatches a typed source-JAR lookup to [navigator], preserving the distinction between a located
+         * source file (`Cacheable`) and a `BinaryOnly` resolution failure (`TransientFailure`).
+         */
+        suspend fun fetchResultFromNavigator(
+            navigator: SourceNavigator,
+            classpathUri: URI,
+            key: SourceDocCacheKey,
+            parameterTypes: List<String>? = null,
+        ): SourceDocFetchResult {
             val result = when (key.kind) {
                 SourceDocMemberKind.TYPE -> navigator.navigateToSource(classpathUri, key.className)
                 SourceDocMemberKind.METHOD -> {
-                    val memberName = key.memberName ?: return null
+                    val memberName = key.memberName ?: return SourceDocFetchResult.Cacheable(null)
                     if (key.arity == null && parameterTypes == null) {
                         navigator.navigateToMethodSource(classpathUri, key.className, memberName)
                     } else {
@@ -252,17 +290,19 @@ class HoverSourceDocCache(
                     parameterTypes,
                 )
                 SourceDocMemberKind.FIELD -> {
-                    val fieldName = key.memberName ?: return null
+                    val fieldName = key.memberName ?: return SourceDocFetchResult.Cacheable(null)
                     navigator.navigateToFieldSource(classpathUri, key.className, fieldName)
                 }
                 SourceDocMemberKind.ANNOTATION_MEMBER -> {
-                    val memberName = key.memberName ?: return null
+                    val memberName = key.memberName ?: return SourceDocFetchResult.Cacheable(null)
                     navigator.navigateToAnnotationMemberSource(classpathUri, key.className, memberName)
                 }
             }
-            return (result as? SourceNavigator.SourceResult.SourceLocation)
-                ?.documentation
-                ?.takeUnless { it.isEmpty() }
+            return when (result) {
+                is SourceNavigator.SourceResult.SourceLocation ->
+                    SourceDocFetchResult.Cacheable(result.documentation?.takeUnless { it.isEmpty() })
+                is SourceNavigator.SourceResult.BinaryOnly -> SourceDocFetchResult.TransientFailure
+            }
         }
     }
 }

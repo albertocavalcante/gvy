@@ -325,4 +325,33 @@ class InlineTagRendererTest {
         val expected = "Call `Foo.bar(String, int)` now."
         assertEquals(expected, InlineTagRenderer.render(input))
     }
+
+    @Test
+    fun `keeps inline tags literal inside markdown code spans and fenced code blocks`() {
+        val input = """
+            Use `{@code raw}` and {@code active}.
+            ```groovy
+            // {@code fenced}
+            ```
+        """.trimIndent()
+        val expected = """
+            Use `{@code raw}` and `active`.
+            ```groovy
+            // {@code fenced}
+            ```
+        """.trimIndent()
+        assertEquals(expected, InlineTagRenderer.render(input))
+    }
+
+    @Test
+    fun `cleans only spacing adjacent to stripped inheritDoc without altering code spans`() {
+        assertEquals(
+            "Keep `a   b` and here.",
+            InlineTagRenderer.render("Keep `a   b` and {@inheritDoc} here."),
+        )
+        assertEquals(
+            "Trailing text.",
+            InlineTagRenderer.render("{@inheritDoc} Trailing text."),
+        )
+    }
 }

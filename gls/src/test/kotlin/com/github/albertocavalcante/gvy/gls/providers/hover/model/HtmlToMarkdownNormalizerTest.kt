@@ -294,4 +294,26 @@ class HtmlToMarkdownNormalizerTest {
         assertTrue(nestedList.contains("- Outer\n  - Inner"), "Expected 2-space nested list:\n$nestedList")
         assertFalse(nestedList.contains("    - Inner"), "Must not double-indent to code block:\n$nestedList")
     }
+
+    @Test
+    fun `handles HTML comments containing fences, escaped angle brackets, hard breaks, and indented code`() {
+        val commentWithFence = "<!--\n```groovy\ndef hidden = 1\n```\n-->\nVisible"
+        assertEquals("Visible", HtmlToMarkdownNormalizer.normalize(commentWithFence))
+
+        val escapedTag = """Use \<br> literally"""
+        assertEquals("""Use \<br> literally""", HtmlToMarkdownNormalizer.normalize(escapedTag))
+
+        val hardBreak = "First line  \nSecond line"
+        assertEquals("First line  \nSecond line", HtmlToMarkdownNormalizer.normalize(hardBreak))
+
+        val indentedCode = "Intro.\n\n    def x = 1\n    println x"
+        assertEquals("Intro.\n\n    def x = 1\n    println x", HtmlToMarkdownNormalizer.normalize(indentedCode))
+
+        val leadingIndentedCode = "    def leading = 1\n    println leading"
+        assertEquals(leadingIndentedCode, HtmlToMarkdownNormalizer.normalize(leadingIndentedCode))
+
+        val manyAmpersands = "&".repeat(4_000) + "&amp;"
+        val decoded = HtmlToMarkdownNormalizer.normalize(manyAmpersands)
+        assertEquals("&".repeat(4_001), decoded)
+    }
 }

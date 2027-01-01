@@ -9,10 +9,10 @@ import com.github.albertocavalcante.gvy.gls.utils.rethrowIfCancellationOrError
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.net.URI
 import java.nio.file.FileSystemNotFoundException
-import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.path.extension
 
@@ -51,22 +51,6 @@ class SourceNavigationService(
             return jdkSourceResolver.resolveJdkSource(classpathUri, className)
         }
 
-        sourceExtractor.findSourceForClass(className)?.let { existingSource ->
-            val cached = withContext(ioDispatcher) {
-                if (Files.exists(existingSource)) inspectClassDefinition(existingSource, className) to true else null
-            }
-            if (cached != null) {
-                logger.debug { "Found cached source for: $className" }
-                val (inspection, _) = cached
-                return SourceNavigator.SourceResult.SourceLocation(
-                    uri = existingSource.toUri(),
-                    className = className,
-                    lineNumber = inspection?.lineNumber,
-                    documentation = inspection?.documentation,
-                )
-            }
-        }
-
         val jarPath = extractJarPathFromUri(classpathUri) ?: return SourceNavigator.SourceResult.BinaryOnly(
             uri = classpathUri,
             className = className,
@@ -80,8 +64,9 @@ class SourceNavigationService(
         )
 
         val resolved = withContext(ioDispatcher) {
+            val checkCancelled: () -> Unit = { coroutineContext.ensureActive() }
             sourceExtractor.extractClass(sourceJarPath, className)?.let { sourcePath ->
-                sourcePath to inspectClassDefinition(sourcePath, className)
+                sourcePath to inspectClassDefinition(sourcePath, className, checkCancelled)
             }
         }
         return if (resolved != null) {
@@ -113,56 +98,59 @@ class SourceNavigationService(
         methodName: String,
         parameterCount: Int?,
         parameterTypes: List<String>?,
-    ): SourceNavigator.SourceResult = navigateToMemberSource(classpathUri, className, "method $methodName") { path ->
-        when {
-            path.extension.equals("java", ignoreCase = true) ->
-                javaSourceInspector.inspectMethod(path, className, methodName, parameterCount, parameterTypes)
-            path.extension.equals("groovy", ignoreCase = true) ->
-                findGroovyMethodLineNumber(path, methodName)?.let { buildGroovyInspectionResult(path, it) }
-            else -> null
+    ): SourceNavigator.SourceResult =
+        navigateToMemberSource(classpathUri, className, "method $methodName") { path, checkCancelled ->
+            when {
+                path.extension.equals("java", ignoreCase = true) -> javaSourceInspector.inspectMethod(
+                    path,
+                    JavaCallableQuery(className, methodName, parameterCount, parameterTypes),
+                    checkCancelled,
+                )
+                path.extension.equals("groovy", ignoreCase = true) ->
+                    findGroovyMethodMatch(path, className, methodName, parameterCount, parameterTypes)
+                        ?.let { buildGroovyInspectionResult(path, it) }
+                else -> null
+            }
         }
-    }
 
     override suspend fun navigateToConstructorSource(
         classpathUri: URI,
         className: String,
         parameterCount: Int?,
         parameterTypes: List<String>?,
-    ): SourceNavigator.SourceResult = navigateToMemberSource(classpathUri, className, "constructor") { path ->
-        if (path.extension.equals("java", ignoreCase = true)) {
-            javaSourceInspector.inspectConstructor(path, className, parameterCount, parameterTypes)
-        } else {
-            null
+    ): SourceNavigator.SourceResult =
+        navigateToMemberSource(classpathUri, className, "constructor") { path, checkCancelled ->
+            if (path.extension.equals("java", ignoreCase = true)) {
+                javaSourceInspector.inspectConstructor(path, className, parameterCount, parameterTypes, checkCancelled)
+            } else {
+                null
+            }
         }
-    }
 
     override suspend fun navigateToFieldSource(
         classpathUri: URI,
         className: String,
         fieldName: String,
-    ): SourceNavigator.SourceResult = navigateToMemberSource(classpathUri, className, "field $fieldName") { path ->
-        when {
-            path.extension.equals("java", ignoreCase = true) ->
-                javaSourceInspector.inspectField(path, className, fieldName)
-            path.extension.equals("groovy", ignoreCase = true) -> {
-                val escapedFieldName = Regex.escape(fieldName)
-                val pattern = Regex(
-                    """\b(?:def|public|protected|private|static|final|\w+)\s+$escapedFieldName\b(?![\s(]*\()""",
-                )
-                findPatternInGroovyFile(path, pattern)?.let { buildGroovyInspectionResult(path, it) }
+    ): SourceNavigator.SourceResult =
+        navigateToMemberSource(classpathUri, className, "field $fieldName") { path, checkCancelled ->
+            when {
+                path.extension.equals("java", ignoreCase = true) ->
+                    javaSourceInspector.inspectField(path, className, fieldName, checkCancelled)
+                path.extension.equals("groovy", ignoreCase = true) ->
+                    findGroovyFieldMatch(path, className, fieldName)
+                        ?.let { buildGroovyInspectionResult(path, it) }
+                else -> null
             }
-            else -> null
         }
-    }
 
     override suspend fun navigateToAnnotationMemberSource(
         classpathUri: URI,
         className: String,
         memberName: String,
     ): SourceNavigator.SourceResult =
-        navigateToMemberSource(classpathUri, className, "annotation member $memberName") { path ->
+        navigateToMemberSource(classpathUri, className, "annotation member $memberName") { path, checkCancelled ->
             if (path.extension.equals("java", ignoreCase = true)) {
-                javaSourceInspector.inspectAnnotationMember(path, className, memberName)
+                javaSourceInspector.inspectAnnotationMember(path, className, memberName, checkCancelled)
             } else {
                 null
             }
@@ -190,7 +178,7 @@ class SourceNavigationService(
         classpathUri: URI,
         className: String,
         memberLabel: String,
-        inspect: (Path) -> JavaSourceInspector.InspectionResult?,
+        inspect: (Path, () -> Unit) -> JavaSourceInspector.InspectionResult?,
     ): SourceNavigator.SourceResult {
         logger.debug { "Navigating to $memberLabel source for: $className from $classpathUri" }
 
@@ -198,7 +186,10 @@ class SourceNavigationService(
         if (resolvedFile is ResolvedClassSource.Binary) return resolvedFile.result
         val location = (resolvedFile as ResolvedClassSource.Located)
 
-        val memberInspection = withContext(ioDispatcher) { inspect(location.path) }
+        val memberInspection = withContext(ioDispatcher) {
+            val checkCancelled: () -> Unit = { coroutineContext.ensureActive() }
+            inspect(location.path, checkCancelled)
+        }
         return if (memberInspection != null) {
             SourceNavigator.SourceResult.SourceLocation(
                 uri = location.uri,
@@ -208,10 +199,14 @@ class SourceNavigationService(
             )
         } else {
             logger.debug { "$memberLabel not found in class $className, falling back to class-level navigation" }
+            val fallbackLine = location.fallbackLineNumber ?: withContext(ioDispatcher) {
+                val checkCancelled: () -> Unit = { coroutineContext.ensureActive() }
+                inspectClassDefinition(location.path, className, checkCancelled)?.lineNumber
+            }
             SourceNavigator.SourceResult.SourceLocation(
                 uri = location.uri,
                 className = className,
-                lineNumber = location.fallbackLineNumber,
+                lineNumber = fallbackLine,
                 documentation = null,
             )
         }
@@ -226,14 +221,7 @@ class SourceNavigationService(
             }
         }
 
-        // Reuse or extract the source file directly without running class-level JavaParser inspection first.
-        sourceExtractor.findSourceForClass(className)?.let { existingSource ->
-            val exists = withContext(ioDispatcher) { Files.exists(existingSource) }
-            if (exists) {
-                return ResolvedClassSource.Located(existingSource.toUri(), existingSource, fallbackLineNumber = null)
-            }
-        }
-
+        // Resolve the artifact's source JAR before looking up/extracting so version switches never reuse stale files.
         val jarPath = extractJarPathFromUri(classpathUri) ?: return ResolvedClassSource.Binary(
             SourceNavigator.SourceResult.BinaryOnly(classpathUri, className, "Could not extract JAR path from URI"),
         )
@@ -303,22 +291,26 @@ class SourceNavigationService(
         return null
     }
 
-    private fun inspectClassDefinition(sourcePath: Path, className: String): JavaSourceInspector.InspectionResult? =
-        when {
-            sourcePath.extension.equals("java", ignoreCase = true) ->
-                javaSourceInspector.inspectClass(sourcePath, className)
-            sourcePath.extension.equals("groovy", ignoreCase = true) ->
-                findGroovyClassLineNumber(sourcePath, className)?.let { lineNumber ->
-                    logger.info { "Resolved Groovy class $className at $sourcePath:$lineNumber" }
-                    buildGroovyInspectionResult(sourcePath, lineNumber)
-                }
-            else -> {
-                logger.debug { "Skipping Java inspection for non-Java source: $sourcePath" }
-                null
+    private fun inspectClassDefinition(
+        sourcePath: Path,
+        className: String,
+        checkCancelled: () -> Unit = {},
+    ): JavaSourceInspector.InspectionResult? = when {
+        sourcePath.extension.equals("java", ignoreCase = true) ->
+            javaSourceInspector.inspectClass(sourcePath, className, checkCancelled)
+        sourcePath.extension.equals("groovy", ignoreCase = true) ->
+            findGroovyClassMatch(sourcePath, className)?.let { match ->
+                logger.info { "Resolved Groovy class $className at $sourcePath:${match.lineNumber}" }
+                buildGroovyInspectionResult(sourcePath, match)
             }
+        else -> {
+            logger.debug { "Skipping Java inspection for non-Java source: $sourcePath" }
+            null
         }
+    }
 
     // TODO(#867): Replace regex-based Groovy parsing with AST-based approach for accuracy
+    @Suppress("UnusedPrivateMember") // Invoked via reflection in SourceNavigationServiceTest.RegexInjectionTest
     private fun findGroovyClassLineNumber(sourcePath: Path, className: String): Int? {
         val simpleName = className.substringAfterLast('.').substringAfterLast('$')
         val escapedName = Regex.escape(simpleName)
@@ -326,6 +318,7 @@ class SourceNavigationService(
         return findPatternInGroovyFile(sourcePath, pattern)
     }
 
+    @Suppress("UnusedPrivateMember") // Invoked via reflection in SourceNavigationServiceTest.RegexInjectionTest
     private fun findGroovyMethodLineNumber(sourcePath: Path, methodName: String): Int? {
         val escapedMethodName = Regex.escape(methodName)
         val pattern = Regex(

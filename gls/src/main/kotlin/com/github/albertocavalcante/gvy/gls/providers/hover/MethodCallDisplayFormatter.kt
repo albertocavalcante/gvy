@@ -117,14 +117,19 @@ internal object MethodCallDisplayFormatter {
     }
 
     /**
-     * Resolves the constructed class and argument count for a constructor call expression.
+     * Resolves the constructed class and positional argument count for a constructor call expression.
+     *
+     * Returns null for Groovy named-argument constructor calls (e.g. `new Random(seed: 1L)`), where
+     * map entries represent bean properties rather than positional formal constructor parameters.
      */
-    fun constructorCallTarget(node: ConstructorCallExpression, model: GroovyAstModel?): Pair<ClassNode, Int?> {
+    fun constructorCallTarget(node: ConstructorCallExpression, model: GroovyAstModel?): Pair<ClassNode, Int?>? {
         val constructed = node.constructedClass(model).redirect()
         val arity = when (val args = node.arguments) {
-            is ArgumentListExpression -> args.expressions.size
-            is TupleExpression -> args.expressions.size
-            is MapExpression -> 0
+            is MapExpression -> return null
+            is TupleExpression -> {
+                if (args.expressions.size == 1 && args.expressions.first() is MapExpression) return null
+                args.expressions.size
+            }
             else -> null
         }
         return constructed to arity

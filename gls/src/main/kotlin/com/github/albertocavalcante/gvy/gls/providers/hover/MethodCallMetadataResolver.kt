@@ -49,6 +49,7 @@ class MethodCallMetadataResolver(
         val methodName: String? = null,
         val parameterTypes: List<String>? = null,
         val targetMethodNode: MethodNode? = null,
+        val sourceClassName: String? = null,
     )
 
     fun resolveMethodCall(
@@ -209,6 +210,7 @@ class MethodCallMetadataResolver(
             documentationModel = null,
             methodName = name,
             parameterTypes = sourceParameterTypes,
+            sourceClassName = qualifiedOriginClass,
         )
     }
 

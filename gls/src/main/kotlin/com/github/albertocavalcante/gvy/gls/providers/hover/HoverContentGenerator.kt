@@ -22,6 +22,7 @@ import com.github.albertocavalcante.gvy.gls.providers.hover.MetadataNodeRenderer
 import com.github.albertocavalcante.gvy.gls.providers.hover.MethodCallDisplayFormatter.renderConstructorCallExpression
 import com.github.albertocavalcante.gvy.gls.providers.hover.MethodCallDisplayFormatter.renderMethodCallExpression
 import com.github.albertocavalcante.gvy.gls.providers.hover.model.BadgeTone
+import com.github.albertocavalcante.gvy.gls.providers.hover.model.DeclarationLookupDescriptor
 import com.github.albertocavalcante.gvy.gls.providers.hover.model.HoverModel
 import com.github.albertocavalcante.gvy.gls.providers.hover.model.HoverSymbolKind
 import com.github.albertocavalcante.gvy.gls.providers.hover.model.ProvenanceHeader
@@ -204,13 +205,15 @@ class HoverContentGenerator(
             SourceDocTarget(it, SourceDocMemberKind.FIELD, memberName = described.name)
         }
         node is ConstructorCallExpression -> {
-            val (constructed, arity) = MethodCallDisplayFormatter.constructorCallTarget(node, model)
-            SourceDocTarget(constructed.name, SourceDocMemberKind.CONSTRUCTOR, arity = arity)
+            MethodCallDisplayFormatter.constructorCallTarget(node, model)?.let { (constructed, arity) ->
+                SourceDocTarget(constructed.name, SourceDocMemberKind.CONSTRUCTOR, arity = arity)
+            }
         }
         node is MethodCallExpression || node is StaticMethodCallExpression -> {
             val metadata = resolveMethodCallTarget(node, moduleNode, model)
             val methodName = metadata?.methodName
-            val owner = metadata?.declaringClass?.takeUnless { it.isBlank() || it == "unknown" }
+            val owner = (metadata?.sourceClassName ?: metadata?.declaringClass)
+                ?.takeUnless { it.isBlank() || it == "unknown" }
             if (owner != null && methodName != null) {
                 SourceDocTarget(
                     className = owner,
@@ -227,16 +230,23 @@ class HoverContentGenerator(
     }
 
     /**
-     * Returns `(simpleName, isType, isMethod)` for locating a declaration whose line shifted in an open buffer.
+     * Returns declaration identity metadata for locating a declaration whose line shifted in an open buffer.
      */
-    internal fun declarationLookupDescriptor(declaration: ASTNode): Triple<String, Boolean, Boolean>? =
-        when (declaration) {
-            is ClassNode -> Triple(declaration.nameWithoutPackage, true, false)
-            is MethodNode -> Triple(declaration.name, false, true)
-            is FieldNode -> Triple(declaration.name, false, false)
-            is PropertyNode -> Triple(declaration.name, false, false)
-            else -> null
-        }
+    internal fun declarationLookupDescriptor(declaration: ASTNode): DeclarationLookupDescriptor? = when (declaration) {
+        is ClassNode -> DeclarationLookupDescriptor(declaration.nameWithoutPackage, isType = true, isMethod = false)
+        is MethodNode -> DeclarationLookupDescriptor(
+            simpleName = declaration.name,
+            isType = false,
+            isMethod = true,
+            parameterCount = declaration.parameters.size,
+            parameterTypes = declaration.parameters.map { param ->
+                if (param.isDynamicTyped) "" else param.type.nameWithoutPackage
+            },
+        )
+        is FieldNode -> DeclarationLookupDescriptor(declaration.name, isType = false, isMethod = false)
+        is PropertyNode -> DeclarationLookupDescriptor(declaration.name, isType = false, isMethod = false)
+        else -> null
+    }
 
     private fun findEnclosingMethodForParameter(
         parameter: Parameter,

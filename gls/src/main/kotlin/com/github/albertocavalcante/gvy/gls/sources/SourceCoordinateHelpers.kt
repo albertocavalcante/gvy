@@ -145,60 +145,19 @@ private fun extractFromFilename(fileName: String): SourceNavigationService.Maven
 
 internal fun findPatternInGroovyFile(sourcePath: Path, pattern: Regex): Int? {
     val content = runCatching { Files.readString(sourcePath, StandardCharsets.UTF_8) }.getOrNull() ?: return null
-    return findPatternInGroovyLines(content.lines(), pattern)
-}
-
-internal fun buildGroovyInspectionResult(sourcePath: Path, lineNumber: Int): JavaSourceInspector.InspectionResult {
-    val content = runCatching { Files.readString(sourcePath, StandardCharsets.UTF_8) }.getOrNull()
-    val doc = content?.let { DocExtractor.extractDocumentationAtLine(it, lineNumber) }
-        ?: com.github.albertocavalcante.gvy.gls.documentation.Documentation.EMPTY
-    return JavaSourceInspector.InspectionResult(lineNumber, doc)
-}
-
-private fun findPatternInGroovyLines(lines: List<String>, pattern: Regex): Int? {
-    var inBlockComment = false
-    for ((index, line) in lines.withIndex()) {
-        val stripped = stripCommentsFromLine(line, inBlockComment)
-        inBlockComment = stripped.inBlockComment
-        val text = stripped.text
-        if (text != null && pattern.containsMatchIn(text)) {
-            return index + 1
-        }
+    val masked = maskGroovyCommentsPreservingColumns(content.lines())
+    for ((index, line) in masked.withIndex()) {
+        if (pattern.containsMatchIn(line)) return index + 1
     }
     return null
 }
 
-private data class StrippedLine(val text: String?, val inBlockComment: Boolean)
-
-private fun stripCommentsFromLine(line: String, startsInBlockComment: Boolean): StrippedLine {
-    var inBlockComment = startsInBlockComment
-    var text = line
-
-    if (inBlockComment) {
-        val end = text.indexOf("*/")
-        if (end == -1) return StrippedLine(text = null, inBlockComment = true)
-        text = text.substring(end + 2)
-        inBlockComment = false
-    }
-
-    text = stripBlockComments(text) { inBlockComment = it }
-    val uncommented = text.takeUnless { it.trimStart().startsWith("//") }
-    return StrippedLine(text = uncommented, inBlockComment = inBlockComment)
-}
-
-private inline fun stripBlockComments(text: String, setBlockCommentState: (Boolean) -> Unit): String {
-    var result = text
-    while (true) {
-        val start = result.indexOf("/*")
-        if (start < 0) break
-
-        val end = result.indexOf("*/", start + 2)
-        result = if (end >= 0) {
-            result.removeRange(start, end + 2)
-        } else {
-            setBlockCommentState(true)
-            result.substring(0, start)
-        }
-    }
-    return result
+internal fun buildGroovyInspectionResult(
+    sourcePath: Path,
+    match: GroovyDeclarationMatch,
+): JavaSourceInspector.InspectionResult {
+    val content = runCatching { Files.readString(sourcePath, StandardCharsets.UTF_8) }.getOrNull()
+    val doc = content?.let { DocExtractor.extractDocumentationAtLine(it, match.lineNumber, match.columnNumber) }
+        ?: com.github.albertocavalcante.gvy.gls.documentation.Documentation.EMPTY
+    return JavaSourceInspector.InspectionResult(match.lineNumber, doc)
 }

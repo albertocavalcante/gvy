@@ -164,6 +164,7 @@ class GroovyGdkProvider internal constructor(
                     originClass = clazz.simpleName,
                     doc = "Groovy GDK method from ${clazz.simpleName}",
                     displayParameterTypes = method.displayParameterTypes().drop(1),
+                    qualifiedOriginClass = clazz.name,
                 )
 
                 // Also index by simple name for looser matching if needed, or interfaces
@@ -336,4 +337,5 @@ data class GdkExtensionMethod(
     val originClass: String,
     val doc: String,
     val displayParameterTypes: List<String> = parameterTypes,
+    val qualifiedOriginClass: String = originClass,
 )

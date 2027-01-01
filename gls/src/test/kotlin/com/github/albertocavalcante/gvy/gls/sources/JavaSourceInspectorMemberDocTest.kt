@@ -3,6 +3,7 @@
 
 package com.github.albertocavalcante.gvy.gls.sources
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -12,6 +13,7 @@ import java.nio.file.Path
 import java.util.jar.JarEntry
 import java.util.jar.JarOutputStream
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -298,24 +300,28 @@ class JavaSourceInspectorMemberDocTest {
             val binaryJar = createDemoSourceJarFixture()
             val service = SourceNavigationService(sourceExtractor = SourceJarExtractor(tempDir.resolve("extracted")))
 
-            val groovyClassUri = URI.create("jar:file://${binaryJar.toAbsolutePath()}!/com/example/GroovyHelper.class")
+            val groovyClassUri = URI.create("jar:${binaryJar.toUri()}!/com/example/GroovyHelper.class")
             val groovyClassResult = service.navigateToSource(groovyClassUri, "com.example.GroovyHelper")
             assertTrue(groovyClassResult is SourceNavigator.SourceResult.SourceLocation)
-            assertTrue(groovyClassResult.documentation?.summary?.contains("Groovy helper class") == true)
+            val classDoc = assertNotNull(groovyClassResult.documentation)
+            assertTrue(classDoc.summary.contains("Groovy helper class"))
 
             val groovyMethodResult = service.navigateToMethodSource(
                 groovyClassUri,
                 "com.example.GroovyHelper",
                 "format",
+                parameterCount = 1,
+                parameterTypes = listOf("java.lang.String"),
             )
             assertTrue(groovyMethodResult is SourceNavigator.SourceResult.SourceLocation)
-            assertTrue(groovyMethodResult.documentation?.summary?.contains("Formats the given label") == true)
-            assertEquals("raw text", groovyMethodResult.documentation?.params?.get("label"))
+            val methodDoc = assertNotNull(groovyMethodResult.documentation)
+            assertTrue(methodDoc.summary.contains("Formats the given label"))
+            assertEquals("raw text", methodDoc.params["label"])
 
-            val javaClassUri = URI.create("jar:file://${binaryJar.toAbsolutePath()}!/com/example/JavaHelper.class")
+            val javaClassUri = URI.create("jar:${binaryJar.toUri()}!/com/example/JavaHelper.class")
             val fieldResult = service.navigateToFieldSource(javaClassUri, "com.example.JavaHelper", "MAX_RETRIES")
             assertTrue(fieldResult is SourceNavigator.SourceResult.SourceLocation)
-            assertTrue(fieldResult.documentation?.summary?.contains("Maximum retries") == true)
+            assertTrue(assertNotNull(fieldResult.documentation).summary.contains("Maximum retries"))
 
             val ctorResult = service.navigateToConstructorSource(
                 javaClassUri,
@@ -324,8 +330,151 @@ class JavaSourceInspectorMemberDocTest {
                 parameterTypes = listOf("java.lang.String"),
             )
             assertTrue(ctorResult is SourceNavigator.SourceResult.SourceLocation)
-            assertTrue(ctorResult.documentation?.summary?.contains("custom prefix") == true)
+            assertTrue(assertNotNull(ctorResult.documentation).summary.contains("custom prefix"))
         }
+
+    @Test
+    fun `erases class and method generic type parameters when matching Java overloads`() {
+        val source = """
+            package com.example;
+
+            public class GenericBox<E extends Number> {
+                /** Adds a bounded numeric element. */
+                public void add(E value) {}
+
+                /** Copies elements into the provided typed array. */
+                public <T> T[] toArray(T[] target) { return target; }
+
+                /** Copies elements into a new object array. */
+                public Object[] toArray() { return new Object[0]; }
+            }
+        """.trimIndent()
+
+        val addMatch = assertNotNull(
+            inspector.inspectMethodFromContent(
+                source,
+                "com.example.GenericBox",
+                "add",
+                parameterCount = 1,
+                parameterTypes = listOf("java.lang.Number"),
+            ),
+        )
+        assertTrue(addMatch.documentation.summary.contains("bounded numeric element"))
+
+        val toArrayMatch = assertNotNull(
+            inspector.inspectMethodFromContent(
+                source,
+                "com.example.GenericBox",
+                "toArray",
+                parameterCount = 1,
+                parameterTypes = listOf("[Ljava.lang.Object;"),
+            ),
+        )
+        assertTrue(toArrayMatch.documentation.summary.contains("provided typed array"))
+    }
+
+    @Test
+    fun `propagates cancellation check during file-based member inspection`() {
+        val sampleFile = tempDir.resolve("com/example/CancelMe.java")
+        Files.createDirectories(sampleFile.parent)
+        Files.writeString(sampleFile, FILE_MEMBERS_SOURCE, Charsets.UTF_8)
+
+        assertFailsWith<CancellationException> {
+            inspector.inspectField(sampleFile, "com.example.FileMembers", "VERSION") {
+                throw CancellationException("timed out")
+            }
+        }
+        assertFailsWith<CancellationException> {
+            inspector.inspectConstructor(sampleFile, "com.example.FileMembers", 1) {
+                throw CancellationException("timed out")
+            }
+        }
+    }
+
+    @Test
+    fun `Groovy source JAR member lookup handles overloads, same-line docs, class scoping, and fallback lines`(): Unit =
+        runBlocking {
+            val binaryJar = createDemoSourceJarFixture()
+            val service = SourceNavigationService(sourceExtractor = SourceJarExtractor(tempDir.resolve("extracted-g")))
+            val groovyUri = URI.create("jar:${binaryJar.toUri()}!/com/example/GroovyHelper.class")
+
+            // Overload filtering + same-line /** ... */ Groovydoc extraction
+            val intOverload = service.navigateToMethodSource(
+                groovyUri,
+                "com.example.GroovyHelper",
+                "format",
+                parameterCount = 1,
+                parameterTypes = listOf("int"),
+            )
+            assertTrue(intOverload is SourceNavigator.SourceResult.SourceLocation)
+            assertTrue(assertNotNull(intOverload.documentation).summary.contains("numeric count"))
+
+            // Inner-class field scoping: Outer.OUTER_ONLY must NOT match Outer$Inner.OUTER_ONLY
+            val innerUri = URI.create("jar:${binaryJar.toUri()}!/com/example/GroovyHelper\$Inner.class")
+            val innerField = service.navigateToFieldSource(innerUri, "com.example.GroovyHelper\$Inner", "VALUE")
+            assertTrue(innerField is SourceNavigator.SourceResult.SourceLocation)
+            assertTrue(assertNotNull(innerField.documentation).summary.contains("Inner constant"))
+
+            val leakedOuter = service.navigateToFieldSource(innerUri, "com.example.GroovyHelper\$Inner", "OUTER_ONLY")
+            assertTrue(leakedOuter is SourceNavigator.SourceResult.SourceLocation)
+            assertNull(leakedOuter.documentation, "Outer field must not match inner class lookup")
+            assertNotNull(leakedOuter.lineNumber, "Class-level fallback must preserve declaration line number")
+        }
+
+    @Test
+    fun `switching artifact versions does not reuse stale extracted source from older JAR`(): Unit = runBlocking {
+        val libDir = Files.createDirectories(tempDir.resolve("versioned-libs"))
+        val jarV1 = libDir.resolve("demo-1.0.jar")
+        val srcV1 = libDir.resolve("demo-1.0-sources.jar")
+        val jarV2 = libDir.resolve("demo-2.0.jar")
+        val srcV2 = libDir.resolve("demo-2.0-sources.jar")
+
+        writeDemoJar(jarV1, emptyMap())
+        writeDemoJar(
+            srcV1,
+            mapOf(
+                "com/example/Api.java" to
+                    "package com.example;\npublic class Api { /** V1 token. */ public static final int TOKEN = 1; }\n",
+            ),
+        )
+        writeDemoJar(jarV2, emptyMap())
+        writeDemoJar(
+            srcV2,
+            mapOf(
+                "com/example/Api.java" to
+                    "package com.example;\npublic class Api { /** V2 token. */ public static final int TOKEN = 2; }\n",
+            ),
+        )
+
+        val service = SourceNavigationService(sourceExtractor = SourceJarExtractor(tempDir.resolve("extracted-ver")))
+        val r1 = service.navigateToFieldSource(
+            URI.create("jar:${jarV1.toUri()}!/com/example/Api.class"),
+            "com.example.Api",
+            "TOKEN",
+        )
+        val r2 = service.navigateToFieldSource(
+            URI.create("jar:${jarV2.toUri()}!/com/example/Api.class"),
+            "com.example.Api",
+            "TOKEN",
+        )
+        assertTrue(r1 is SourceNavigator.SourceResult.SourceLocation)
+        assertTrue(r2 is SourceNavigator.SourceResult.SourceLocation)
+        assertTrue(assertNotNull(r1.documentation).summary.contains("V1 token"))
+        assertTrue(assertNotNull(r2.documentation).summary.contains("V2 token"))
+    }
+
+    private fun writeDemoJar(path: Path, entries: Map<String, String>) {
+        JarOutputStream(Files.newOutputStream(path)).use { jar ->
+            jar.putNextEntry(JarEntry("META-INF/MANIFEST.MF"))
+            jar.write("Manifest-Version: 1.0\n".toByteArray(Charsets.UTF_8))
+            jar.closeEntry()
+            for ((name, content) in entries) {
+                jar.putNextEntry(JarEntry(name))
+                jar.write(content.toByteArray(Charsets.UTF_8))
+                jar.closeEntry()
+            }
+        }
+    }
 
     private fun createDemoSourceJarFixture(): Path {
         val libDir = tempDir.resolve("libs")
@@ -384,9 +533,19 @@ class JavaSourceInspectorMemberDocTest {
              * Groovy helper class from a source JAR.
              */
             class GroovyHelper {
+                /** Outer-only constant. */
+                static final int OUTER_ONLY = 1
+
                 /// Formats the given label.
                 /// @param label raw text
                 String format(String label) { label }
+
+                /** Formats a numeric count. */ String format(int count) { count.toString() }
+
+                static class Inner {
+                    /** Inner constant. */
+                    static final int VALUE = 42
+                }
             }
         """.trimIndent()
 

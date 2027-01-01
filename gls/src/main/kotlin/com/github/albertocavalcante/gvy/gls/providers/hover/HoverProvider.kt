@@ -549,7 +549,8 @@ class HoverProvider(
             }
             loading = loading || parentResult.loading
             if (!parentResult.doc.isEmpty()) {
-                doc = DocumentationInheritance.merge(doc, parentResult.doc)
+                val paramNameMap = buildInheritedParamNameMap(method, candidateMethod, parentResult.doc)
+                doc = DocumentationInheritance.merge(doc, parentResult.doc, paramNameMap)
                 if (!hadOwnDoc && inheritedFrom == null) {
                     inheritedFrom = DocumentationInheritance.inheritedFromNote(
                         candidate.owner.nameWithoutPackage,
@@ -577,8 +578,8 @@ class HoverProvider(
             paramSignature = target.parameterTypes?.joinToString(","),
         )
         return when (
-            val outcome = sourceDocCache.lookup(key) {
-                HoverSourceDocCache.fetchFromNavigator(navigator, classpathUri, key, target.parameterTypes)
+            val outcome = sourceDocCache.lookupResult(key) {
+                HoverSourceDocCache.fetchResultFromNavigator(navigator, classpathUri, key, target.parameterTypes)
             }
         ) {
             is DocLookupOutcome.Hit -> HoverDocEnrichment(doc = outcome.doc ?: Documentation.EMPTY)
@@ -621,6 +622,27 @@ private data class HoverDocEnrichment(
     val inheritedFrom: SemanticNote? = null,
     val loading: Boolean = false,
 )
+
+private fun buildInheritedParamNameMap(
+    childMethod: MethodNode,
+    parentMethod: MethodNode?,
+    parentDoc: Documentation,
+): Map<String, String> {
+    val childParams = childMethod.parameters
+    if (childParams.isEmpty() || parentDoc.params.isEmpty()) return emptyMap()
+    if (parentMethod != null && parentMethod.parameters.size == childParams.size) {
+        return parentMethod.parameters.indices.associate { index ->
+            parentMethod.parameters[index].name to childParams[index].name
+        }
+    }
+    val childNames = childParams.map { it.name }
+    val parentDocNames = parentDoc.params.keys.toList()
+    return if (parentDocNames.size == childNames.size && parentDocNames.none { it in childNames }) {
+        parentDocNames.zip(childNames).toMap()
+    } else {
+        emptyMap()
+    }
+}
 
 private fun declaringModuleOf(node: ASTNode): ModuleNode? = when (node) {
     is ClassNode -> node.module

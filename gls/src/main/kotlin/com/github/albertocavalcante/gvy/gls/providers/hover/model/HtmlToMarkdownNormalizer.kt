@@ -33,7 +33,12 @@ object HtmlToMarkdownNormalizer {
     fun normalize(input: String): String {
         val normalized = CodeFence.normalizeLineEndings(input)
         if ('<' !in normalized && '&' !in normalized) {
-            return normalized.trim()
+            val withoutLeadingBlankLines = normalized.trimStart('\n')
+            return if (isIndentedCodeLine(withoutLeadingBlankLines.substringBefore('\n'))) {
+                withoutLeadingBlankLines.trimEnd()
+            } else {
+                normalized.trim()
+            }
         }
         return normalizePreservingCodeFences(normalized)
     }
@@ -44,6 +49,7 @@ object HtmlToMarkdownNormalizer {
         var openFenceChar: Char? = null
         var openFenceLen = 0
         var htmlPreDepth = 0
+        var inHtmlComment = false
 
         fun flush(isFence: Boolean) {
             if (buffer.isEmpty()) return
@@ -60,14 +66,16 @@ object HtmlToMarkdownNormalizer {
                     openFenceChar = null
                     openFenceLen = 0
                 }
-            } else if (htmlPreDepth == 0 && opensFenceLine(match)) {
+            } else if (!inHtmlComment && htmlPreDepth == 0 && opensFenceLine(match)) {
                 flush(isFence = false)
                 val fenceRun = requireNotNull(match).groupValues[1]
                 openFenceChar = fenceRun[0]
                 openFenceLen = fenceRun.length
                 buffer += line
             } else {
-                htmlPreDepth = updateHtmlPreDepth(htmlPreDepth, line)
+                val (nextComment, outsideComments) = advanceHtmlCommentState(inHtmlComment, line)
+                inHtmlComment = nextComment
+                htmlPreDepth = updateHtmlPreDepth(htmlPreDepth, outsideComments)
                 buffer += line
             }
         }
@@ -76,7 +84,31 @@ object HtmlToMarkdownNormalizer {
         val rebuilt = segments.joinToString("\n") { (isFence, chunk) ->
             if (isFence) chunk else cleanupProseSpacing(HtmlBlockConverter().convert(chunk))
         }
-        return collapseBlankLinesOutsideFences(rebuilt).trim()
+        return collapseBlankLinesOutsideFences(rebuilt).trimStart('\n').trimEnd()
+    }
+
+    private fun advanceHtmlCommentState(startsInComment: Boolean, line: String): Pair<Boolean, String> {
+        var inComment = startsInComment
+        val outside = StringBuilder(line.length)
+        var pos = 0
+        while (pos < line.length) {
+            if (inComment) {
+                val close = line.indexOf("-->", pos)
+                if (close < 0) return true to outside.toString()
+                inComment = false
+                pos = close + HTML_COMMENT_CLOSE_LEN
+            } else {
+                val open = line.indexOf("<!--", pos)
+                if (open < 0) {
+                    outside.append(line, pos, line.length)
+                    return false to outside.toString()
+                }
+                outside.append(line, pos, open)
+                inComment = true
+                pos = open + HTML_COMMENT_OPEN_LEN
+            }
+        }
+        return inComment to outside.toString()
     }
 
     private fun updateHtmlPreDepth(currentDepth: Int, line: String): Int {
@@ -143,6 +175,10 @@ private class HtmlBlockConverter(
 
     @Suppress("ReturnCount")
     private fun processAngleBracket(text: String, pos: Int, out: StringBuilder): Int {
+        if (isEscaped(text, pos)) {
+            out.append('<')
+            return pos + 1
+        }
         if (text.startsWith("<!--", pos)) {
             val close = text.indexOf("-->", pos + HTML_COMMENT_OPEN_LEN)
             return if (close >= 0) close + HTML_COMMENT_CLOSE_LEN else text.length
@@ -396,9 +432,9 @@ private fun extractPreCodeContent(rawInner: String): String {
 }
 
 private fun trimOuterBlankNewlines(text: String): String {
-    var result = text
-    while (result.startsWith('\n')) result = result.substring(1)
-    return result.trimEnd('\n', ' ', '\t')
+    var start = 0
+    while (start < text.length && text[start] == '\n') start++
+    return text.substring(start).trimEnd('\n', ' ', '\t')
 }
 
 private fun findListItemEnd(text: String, contentStart: Int): Pair<Int, Int> {
@@ -455,6 +491,7 @@ private fun cleanupProseSpacing(text: String): String {
     var openFenceChar: Char? = null
     var openFenceLen = 0
     var inList = false
+    var canStartIndentedCode = true
     for (line in text.lines()) {
         val match = matchFenceLine(line)
         if (openFenceChar != null) {
@@ -469,22 +506,32 @@ private fun cleanupProseSpacing(text: String): String {
             openFenceLen = fenceRun.length
             result += line
             inList = false
+            canStartIndentedCode = false
+        } else if (canStartIndentedCode && !inList && isIndentedCodeLine(line)) {
+            result += line.trimEnd()
+            canStartIndentedCode = true
         } else {
             val cleaned = cleanupProseLine(line, inList)
             inList = isListOrContinuationLine(cleaned, inList)
+            canStartIndentedCode = cleaned.isEmpty()
             result += cleaned
         }
     }
-    return collapseBlankLinesOutsideFences(result.joinToString("\n")).trim()
+    return collapseBlankLinesOutsideFences(result.joinToString("\n")).trimStart('\n').trimEnd()
 }
+
+private fun isIndentedCodeLine(line: String): Boolean =
+    line.isNotBlank() && (line.startsWith("    ") || line.startsWith("\t"))
 
 private fun cleanupProseLine(line: String, inList: Boolean): String {
     val trimmedRight = line.trimEnd()
     if (trimmedRight.isEmpty()) return ""
+    val hardBreakSuffix = if (line.endsWith("  ")) "  " else ""
     val strippedLeft = trimmedRight.trimStart()
     val isListOrQuote = isListStart(strippedLeft) || strippedLeft.startsWith(">")
     val keepIndent = isListOrQuote || (inList && trimmedRight.startsWith("  "))
-    return if (keepIndent) trimmedRight else strippedLeft
+    val body = if (keepIndent) trimmedRight else strippedLeft
+    return body + hardBreakSuffix
 }
 
 private fun isListStart(trimmedLeft: String): Boolean = trimmedLeft.startsWith("- ") ||

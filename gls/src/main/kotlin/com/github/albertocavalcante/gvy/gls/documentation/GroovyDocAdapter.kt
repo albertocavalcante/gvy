@@ -108,7 +108,7 @@ object GroovyDocAdapter {
      *
      * Note: Trailing sentence-ending punctuation is stripped from the summary.
      */
-    private fun extractSummary(description: String): String {
+    internal fun extractSummary(description: String): String {
         if (description.isBlank()) return ""
 
         val trimmed = description.trim()

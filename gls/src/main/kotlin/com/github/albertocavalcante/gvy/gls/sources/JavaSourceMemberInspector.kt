@@ -16,6 +16,8 @@ import com.github.javaparser.ast.body.MethodDeclaration
 import com.github.javaparser.ast.body.Parameter
 import com.github.javaparser.ast.body.TypeDeclaration
 import com.github.javaparser.ast.comments.JavadocComment
+import com.github.javaparser.ast.nodeTypes.NodeWithTypeParameters
+import com.github.javaparser.ast.type.TypeParameter
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
 
@@ -84,6 +86,7 @@ internal fun inspectConstructorInUnit(
     return buildCallableInspectionResult(selected)
 }
 
+@Suppress("ReturnCount")
 internal fun inspectFieldInUnit(
     unit: CompilationUnit,
     className: String,
@@ -91,15 +94,6 @@ internal fun inspectFieldInUnit(
     checkCancelled: () -> Unit,
 ): JavaSourceInspector.InspectionResult? {
     val classDecl = findJavaTypeDeclaration(unit, className, checkCancelled) ?: return null
-    return findFieldInType(classDecl, fieldName, checkCancelled)
-        ?: (classDecl as? EnumDeclaration)?.let { findEnumConstantInType(it, fieldName, checkCancelled) }
-}
-
-private fun findFieldInType(
-    classDecl: TypeDeclaration<*>,
-    fieldName: String,
-    checkCancelled: () -> Unit,
-): JavaSourceInspector.InspectionResult? {
     for (field in classDecl.members.filterIsInstance<FieldDeclaration>()) {
         checkCancelled()
         val variable = field.variables.firstOrNull { it.nameAsString == fieldName } ?: continue
@@ -108,17 +102,9 @@ private fun findFieldInType(
         val doc = field.javadocComment.orElse(null)?.let(::parseJavadocComment) ?: Documentation()
         return buildNamedInspectionResult(field.range.orElse(null), variable.name.range.orElse(null), lineNumber, doc)
     }
-    return null
-}
-
-private fun findEnumConstantInType(
-    enumDecl: EnumDeclaration,
-    constantName: String,
-    checkCancelled: () -> Unit,
-): JavaSourceInspector.InspectionResult? {
-    val entry = enumDecl.entries.firstOrNull {
+    val entry = (classDecl as? EnumDeclaration)?.entries?.firstOrNull {
         checkCancelled()
-        it.nameAsString == constantName
+        it.nameAsString == fieldName
     } ?: return null
     val lineNumber = entry.name.begin.map { it.line }.orElse(0)
     if (lineNumber <= 0) return null
@@ -181,7 +167,8 @@ internal fun <T : CallableDeclaration<*>> selectCallableOverload(
     if (parameterTypes != null) {
         val expected = parameterTypes.map(::normalizeSimpleErasedType)
         val exactMatches = candidates.filter { callable ->
-            callable.parameters.map(::normalizeParameterType) == expected
+            val typeParamErasures = collectTypeParameterErasures(callable)
+            callable.parameters.map { normalizeParameterType(it, typeParamErasures) } == expected
         }
         if (exactMatches.size == 1) return exactMatches.single()
         if (exactMatches.size > 1) return null
@@ -202,9 +189,46 @@ internal fun <T : CallableDeclaration<*>> selectCallableOverload(
     return candidates.singleOrNull()
 }
 
-internal fun normalizeParameterType(param: Parameter): String {
-    val base = normalizeSimpleErasedType(param.typeAsString)
-    return if (param.isVarArgs) "$base[]" else base
+internal fun normalizeParameterType(param: Parameter, typeParamErasures: Map<String, String> = emptyMap()): String {
+    val raw = normalizeSimpleErasedType(param.typeAsString)
+    val erased = if (typeParamErasures.isEmpty()) {
+        raw
+    } else {
+        var base = raw
+        var dims = 0
+        while (base.endsWith("[]")) {
+            base = base.removeSuffix("[]")
+            dims++
+        }
+        val resolved = typeParamErasures[base]
+        if (resolved != null) resolved + "[]".repeat(dims) else raw
+    }
+    return if (param.isVarArgs) "$erased[]" else erased
+}
+
+private fun collectTypeParameterErasures(callable: CallableDeclaration<*>): Map<String, String> {
+    val scopes = mutableListOf<List<TypeParameter>>()
+    var parent = callable.parentNode.orElse(null)
+    while (parent != null) {
+        if (parent is NodeWithTypeParameters<*>) scopes.add(parent.typeParameters)
+        parent = parent.parentNode.orElse(null)
+    }
+    val rawBounds = LinkedHashMap<String, String>()
+    for (typeParams in scopes.asReversed() + listOf(callable.typeParameters)) {
+        for (tp in typeParams) {
+            rawBounds[tp.nameAsString] = tp.typeBound.firstOrNull()?.asString()?.let(::normalizeSimpleErasedType)
+                ?: "Object"
+        }
+    }
+    if (rawBounds.isEmpty()) return emptyMap()
+    return rawBounds.keys.associateWith { name ->
+        val visited = hashSetOf(name)
+        var current = rawBounds[name] ?: "Object"
+        while (current in rawBounds && visited.add(current)) {
+            current = rawBounds[current] ?: "Object"
+        }
+        if (current in rawBounds) "Object" else current
+    }
 }
 
 internal fun normalizeSimpleErasedType(rawType: String): String {

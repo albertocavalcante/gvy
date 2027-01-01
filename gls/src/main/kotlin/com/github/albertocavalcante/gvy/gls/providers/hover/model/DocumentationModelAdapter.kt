@@ -138,11 +138,8 @@ object DocumentationModelAdapter {
     private fun renderNonBlank(raw: String): String? =
         raw.takeIf { it.isNotBlank() }?.let(::formatDocText)?.takeIf { it.isNotEmpty() }
 
-    private fun formatDocText(raw: String): String {
-        val hadInheritDoc = "{@inheritDoc" in raw
-        val rendered = InlineTagRenderer.render(HtmlToMarkdownNormalizer.normalize(raw)).trim()
-        return if (hadInheritDoc) DocumentationInheritance.cleanupResidualSpacing(rendered) else rendered
-    }
+    private fun formatDocText(raw: String): String =
+        InlineTagRenderer.render(HtmlToMarkdownNormalizer.normalize(raw)).trim()
 }
 
 /**
