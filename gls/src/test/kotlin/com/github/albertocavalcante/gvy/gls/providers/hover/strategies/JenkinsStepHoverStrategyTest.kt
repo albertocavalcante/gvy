@@ -637,6 +637,8 @@ class JenkinsStepHoverStrategyTest {
         val signatureBlock = value.substringAfter("```groovy\n").substringBefore("\n```")
         assertThat(signatureBlock.lines().all { it.length <= 56 }).isTrue()
         assertThat(signatureBlock).contains("…")
+        // Full untruncated default must still appear in the Band 3 parameter bullet.
+        assertThat(value).contains(longDefault)
     }
 
     // Helper function to create mock MergedJenkinsMetadata

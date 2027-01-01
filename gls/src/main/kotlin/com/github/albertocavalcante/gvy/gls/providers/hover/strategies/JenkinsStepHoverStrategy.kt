@@ -436,11 +436,13 @@ private fun buildStepSignature(
         requiredParams + unspecifiedParams + optionalParams
     }
     val omittedOptionalCount = if (shouldElide) optionalParams.size - MAX_OPTIONAL_IN_SIGNATURE else 0
-    val formatted = shownParams.map(::formatSignatureNamedParam)
+    val formattedPairs = shownParams.map(::formatSignatureNamedParam)
+    val formatted = formattedPairs.map { it.first }
+    val anyEntryTruncated = formattedPairs.any { it.second }
 
     val singleLine = "$stepName(${formatted.joinToString(", ")})"
     if (omittedOptionalCount == 0 && singleLine.length <= MAX_SIGNATURE_LINE_LENGTH) {
-        return SignatureBlock(code = singleLine, parametersElidedInSignature = false)
+        return SignatureBlock(code = singleLine, parametersElidedInSignature = anyEntryTruncated)
     }
 
     val lines = buildList {
@@ -455,7 +457,7 @@ private fun buildStepSignature(
     }
     return SignatureBlock(
         code = "$stepName(\n${lines.joinToString("\n")}\n)",
-        parametersElidedInSignature = omittedOptionalCount > 0,
+        parametersElidedInSignature = omittedOptionalCount > 0 || anyEntryTruncated,
     )
 }
 
@@ -463,22 +465,22 @@ private fun formatPositionalSignature(stepName: String, positionalParams: List<S
     if (positionalParams.isEmpty()) return "$stepName()"
     val singleLine = "$stepName(${positionalParams.joinToString(", ")})"
     if (singleLine.length <= MAX_SIGNATURE_LINE_LENGTH) return singleLine
-    val bounded = positionalParams.map { truncateSignatureEntry(it) }
+    val bounded = positionalParams.map { truncateSignatureEntry(it).first }
     return "$stepName(\n${bounded.joinToString(",\n") { "    $it" }}\n)"
 }
 
-private fun formatSignatureNamedParam(param: MergedParameter): String {
+private fun formatSignatureNamedParam(param: MergedParameter): Pair<String, Boolean> {
     val prefix = "${param.name}: ${param.type}"
     val defaultValue = param.defaultValue?.takeIf { it.isNotBlank() }
     val full = if (defaultValue != null) "$prefix = $defaultValue" else prefix
     return truncateSignatureEntry(full)
 }
 
-private fun truncateSignatureEntry(entry: String): String {
+private fun truncateSignatureEntry(entry: String): Pair<String, Boolean> {
     // Reserve 4-space indentation + trailing comma so every wrapped line stays within MAX_SIGNATURE_LINE_LENGTH.
     val maxEntryLength = MAX_SIGNATURE_LINE_LENGTH - SIGNATURE_ENTRY_OVERHEAD
-    if (entry.length <= maxEntryLength) return entry
-    return "${entry.take((maxEntryLength - 1).coerceAtLeast(1)).trimEnd()}…"
+    if (entry.length <= maxEntryLength) return entry to false
+    return "${entry.take((maxEntryLength - 1).coerceAtLeast(1)).trimEnd()}…" to true
 }
 
 private fun buildStepDocumentation(

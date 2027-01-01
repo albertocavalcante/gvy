@@ -132,31 +132,21 @@ internal object MarkdownSanitizer {
         return out.toString()
     }
 
-    private fun neutralizeInlineLinks(text: String, keepSafeAsMarkdown: Boolean): String {
+    private fun neutralizeInlineLinks(
+        text: String,
+        keepSafeAsMarkdown: Boolean,
+        preserveCodeSpans: Boolean = keepSafeAsMarkdown,
+    ): String {
         val out = StringBuilder(text.length)
         var i = 0
         while (i < text.length) {
-            val codeSpan = matchInlineCodeSpan(text, i)
-            if (codeSpan != null) {
-                out.append(text, i, codeSpan.endExclusive)
-                i = codeSpan.endExclusive
+            if (preserveCodeSpans && text[i] == '`') {
+                i = appendCodeSpanOrBacktickRun(out, text, i)
                 continue
             }
             val parsed = if (text[i] == '[' && !isEscaped(text, i)) parseInlineLink(text, i) else null
             if (parsed != null) {
-                val dest = extractUnwrappedDestination(parsed.rawTarget)
-                val safe = isAllowedLinkDestination(dest)
-                val safeLabel = if ('[' in parsed.label) {
-                    neutralizeInlineLinks(parsed.label, keepSafeAsMarkdown = false)
-                } else {
-                    parsed.label
-                }
-                val replacement = when {
-                    safe && keepSafeAsMarkdown -> "[$safeLabel](${parsed.rawTarget})"
-                    safe && CodeFence.isSafeExternalUrl(dest) -> "$safeLabel ($dest)"
-                    else -> safeLabel
-                }
-                out.append(replacement)
+                out.append(renderSanitizedLink(parsed, keepSafeAsMarkdown, preserveCodeSpans))
                 i = parsed.endExclusive
             } else {
                 out.append(text[i])
@@ -164,6 +154,32 @@ internal object MarkdownSanitizer {
             }
         }
         return out.toString()
+    }
+
+    private fun renderSanitizedLink(
+        parsed: ParsedLink,
+        keepSafeAsMarkdown: Boolean,
+        preserveCodeSpans: Boolean,
+    ): String {
+        val dest = extractUnwrappedDestination(parsed.rawTarget)
+        val safe = isAllowedLinkDestination(dest)
+        val safeLabel = if ('[' in parsed.label) {
+            neutralizeInlineLinks(parsed.label, keepSafeAsMarkdown = false, preserveCodeSpans = preserveCodeSpans)
+        } else {
+            parsed.label
+        }
+        return when {
+            safe && keepSafeAsMarkdown -> "[$safeLabel](${parsed.rawTarget})"
+            safe && CodeFence.isSafeExternalUrl(dest) -> "$safeLabel ($dest)"
+            else -> safeLabel
+        }
+    }
+
+    private fun appendCodeSpanOrBacktickRun(out: StringBuilder, text: String, start: Int): Int {
+        val codeSpan = matchInlineCodeSpan(text, start)
+        val end = codeSpan?.endExclusive ?: (start + countRun(text, start, '`'))
+        out.append(text, start, end)
+        return end
     }
 
     private fun escapeUnescapedHtmlTags(text: String): String = RAW_HTML_TAG_REGEX.replace(text) { match ->

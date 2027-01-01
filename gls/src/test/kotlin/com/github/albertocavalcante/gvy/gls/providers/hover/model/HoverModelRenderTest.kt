@@ -562,6 +562,45 @@ class HoverModelRenderTest {
         assertFalse(rendered.contains("<script>"), rendered)
     }
 
+    @Test
+    fun `prose truncation ending on a closing fence keeps the fence bare before ellipsis`() {
+        val docWithExactSixLineFence = listOf(
+            "Example:",
+            "",
+            "```groovy",
+            "step(a: 1)",
+            "step(b: 2)",
+            "```",
+            "More text after the example.",
+        ).joinToString("\n")
+        val model = HoverModel(
+            kind = HoverSymbolKind.JENKINS_STEP,
+            signature = SignatureBlock(code = "step(a: int)"),
+            documentation = StructuredDocumentation(
+                summary = docWithExactSixLineFence,
+                params = listOf(DocumentedParam(name = "a", description = "First option")),
+            ),
+        )
+
+        val rendered = HoverRenderer.render(model, HoverRenderProfile.STANDARD_MARKDOWN).contents.right.value
+        assertFalse(rendered.contains("```…"), "Closing fence must remain bare:\n$rendered")
+        assertTrue(rendered.contains("```\n\n…"), rendered)
+        assertTrue(rendered.contains("- `a` — First option"), rendered)
+    }
+
+    @Test
+    fun `unmatched backtick runs and backtick-wrapped links in Band 1 or deprecation since are neutralized`() {
+        val model = HoverModel(
+            kind = HoverSymbolKind.JENKINS_STEP,
+            signature = SignatureBlock(code = "safe()"),
+            deprecation = DeprecationNotice(message = "Old", since = "`[pwn](command:exec)`"),
+            documentation = StructuredDocumentation(summary = "Bad ``[pwn](command:exec)` run."),
+        )
+
+        val rendered = HoverRenderer.render(model, HoverRenderProfile.STANDARD_MARKDOWN).contents.right.value
+        assertFalse(rendered.contains("command:exec"), rendered)
+    }
+
     private fun sampleFullModel(hoverRange: Range? = null): HoverModel = HoverModel(
         kind = HoverSymbolKind.JENKINS_STEP,
         provenance = ProvenanceHeader(

@@ -207,7 +207,10 @@ private fun closeOrTrimOpenFence(sliced: String): String {
     }
 
     if (openFenceChar == null) {
-        return "${sliced.trimEnd('.', ' ', '\n', '\\')}…"
+        val trimmed = sliced.trimEnd()
+        val lastLine = trimmed.substringAfterLast('\n')
+        val endsWithClosingFence = matchFenceLine(lastLine)?.let { it.groupValues[2].trim().isEmpty() } == true
+        return if (endsWithClosingFence) "$trimmed\n\n…" else "${trimmed.trimEnd('.', ' ', '\n', '\\')}…"
     }
     val beforeFence = lines.take(openFenceLineIndex).joinToString("\n").trimEnd('.', ' ', '\n', '\\')
     if (beforeFence.isNotEmpty()) {
