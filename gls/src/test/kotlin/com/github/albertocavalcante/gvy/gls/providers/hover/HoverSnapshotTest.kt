@@ -4,6 +4,7 @@
 package com.github.albertocavalcante.gvy.gls.providers.hover
 
 import com.github.albertocavalcante.gvy.gls.compilation.CompilationResult
+import com.github.albertocavalcante.gvy.gls.compilation.CompiledDocumentSnapshot
 import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
 import com.github.albertocavalcante.gvy.gls.services.DocumentProvider
 import com.github.albertocavalcante.gvy.gls.services.GroovyTextDocumentService
@@ -143,8 +144,13 @@ class HoverSnapshotTest {
                 every { fixture.compilation.createHoverProvider() } answers {
                     val provider = callOriginal()
                     mockk<HoverProvider> {
-                        coEvery { provideHover(any(), any(), any()) } coAnswers {
-                            val result = provider.provideHover(firstArg(), secondArg(), thirdArg())
+                        coEvery { provideHover(any(), any(), any<CompiledDocumentSnapshot>(), any()) } coAnswers {
+                            val result = provider.provideHover(
+                                firstArg(),
+                                secondArg(),
+                                thirdArg<CompiledDocumentSnapshot>(),
+                                arg(3),
+                            )
                             verify(exactly = 0) { loader.close() }
                             result
                         }

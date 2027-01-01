@@ -20,6 +20,8 @@ import com.github.albertocavalcante.gvy.gls.errors.InvalidPositionException
 import com.github.albertocavalcante.gvy.gls.errors.NodeNotFoundAtPositionException
 import com.github.albertocavalcante.gvy.gls.errors.SymbolResolutionException
 import com.github.albertocavalcante.gvy.gls.errors.invalidPosition
+import com.github.albertocavalcante.gvy.gls.providers.hover.model.CodeFence
+import com.github.albertocavalcante.gvy.gls.providers.hover.model.HoverRenderProfile
 import com.github.albertocavalcante.gvy.gls.providers.hover.strategies.ClassDeclarationHoverStrategy
 import com.github.albertocavalcante.gvy.gls.providers.hover.strategies.ClosureHoverStrategy
 import com.github.albertocavalcante.gvy.gls.providers.hover.strategies.ConstructorCallHoverStrategy
@@ -117,18 +119,27 @@ class HoverProvider(
      * Provide hover information for the symbol at the given position.
      * Returns null if no hover information is available.
      */
-    suspend fun provideHover(uri: String, position: Position): Hover? = provideHoverInternal(uri, position, null)
+    suspend fun provideHover(
+        uri: String,
+        position: Position,
+        renderProfile: HoverRenderProfile = HoverRenderProfile.STANDARD_MARKDOWN,
+    ): Hover? = provideHoverInternal(uri, position, null, renderProfile)
 
-    internal suspend fun provideHover(uri: String, position: Position, snapshot: CompiledDocumentSnapshot): Hover? =
-        provideHoverInternal(uri, position, snapshot)
+    internal suspend fun provideHover(
+        uri: String,
+        position: Position,
+        snapshot: CompiledDocumentSnapshot,
+        renderProfile: HoverRenderProfile = HoverRenderProfile.STANDARD_MARKDOWN,
+    ): Hover? = provideHoverInternal(uri, position, snapshot, renderProfile)
 
     private suspend fun provideHoverInternal(
         uri: String,
         position: Position,
         snapshot: CompiledDocumentSnapshot?,
+        renderProfile: HoverRenderProfile,
     ): Hover? = withContext(Dispatchers.Default) {
         try {
-            hoverForSource(uri, position, snapshot)
+            hoverForSource(uri, position, snapshot, renderProfile)
         } catch (e: CancellationException) {
             throw e
         } catch (e: NodeNotFoundAtPositionException) {
@@ -166,7 +177,12 @@ class HoverProvider(
         }
     }
 
-    private suspend fun hoverForSource(uri: String, position: Position, snapshot: CompiledDocumentSnapshot?): Hover? {
+    private suspend fun hoverForSource(
+        uri: String,
+        position: Position,
+        snapshot: CompiledDocumentSnapshot?,
+        renderProfile: HoverRenderProfile,
+    ): Hover? {
         val documentUri = URI.create(uri)
         if (snapshot == null) ensureAstPrepared(documentUri)
         val compiled = snapshot ?: compilationService.getCompiledSnapshot(documentUri)
@@ -185,6 +201,7 @@ class HoverProvider(
                 documentUri,
                 compiled,
                 parseResult?.isSuccessful == true && !parseResult.outcome.isDegraded,
+                renderProfile,
             )?.apply {
                 range = range?.let { index.utf16Range(it) } ?: hoverIdentifierRange(index, position)
             }
@@ -353,6 +370,7 @@ class HoverProvider(
         documentUri: URI,
         snapshot: CompiledDocumentSnapshot?,
         reliableSource: Boolean,
+        renderProfile: HoverRenderProfile,
     ): Hover? {
         val module = module(documentUri, snapshot)
         val context = HoverContext(
@@ -361,6 +379,7 @@ class HoverProvider(
             documentUri = documentUri,
             astModel = snapshot?.parseResult?.astModel ?: compilationService.getAstModel(documentUri),
             reliableSource = reliableSource,
+            renderProfile = renderProfile,
         )
 
         // Use strategy pattern to generate base hover
@@ -403,11 +422,12 @@ class HoverProvider(
         // This handles both ClassNode and ImportNode (which wraps a class reference)
         if (doc.isEmpty()) doc = sourceDocumentation(node) ?: doc
 
-        return when {
+        val finalHover = when {
             declarationLine != null -> baseHover.ledBy(declarationLine, DocFormatter.formatAsMarkdown(doc))
             doc.isEmpty() -> baseHover
             else -> enhanceHoverWithDocumentation(baseHover, doc)
         }
+        return adaptHoverToRenderProfile(finalHover, renderProfile)
     }
 
     private fun documentationFor(node: ASTNode, uri: URI, snapshot: CompiledDocumentSnapshot?): Documentation {
@@ -448,23 +468,20 @@ class HoverProvider(
      * Enhance existing hover content with documentation.
      */
     private fun enhanceHoverWithDocumentation(baseHover: Hover, doc: Documentation): Hover {
-        val existingContent = baseHover.contents.right?.value ?: return baseHover
+        val existingMarkup = baseHover.contents?.takeIf { it.isRight }?.right ?: return baseHover
+        val existingContent = existingMarkup.value ?: return baseHover
         val docMarkdown = DocFormatter.formatAsMarkdown(doc)
 
         if (docMarkdown.isBlank()) {
             return baseHover
         }
 
-        // Combine existing hover content with documentation
-        val enhancedContent = buildString {
-            append(existingContent)
-            append("\n\n---\n\n")
-            append(docMarkdown)
-        }
-
-        val markupContent = MarkupContent().apply {
-            kind = MarkupKind.MARKDOWN
-            value = enhancedContent
+        val markupContent = if (existingMarkup.kind == MarkupKind.PLAINTEXT) {
+            val plainDoc = CodeFence.stripMarkdownForPlainText(docMarkdown)
+            if (plainDoc.isBlank()) return baseHover
+            MarkupContent(MarkupKind.PLAINTEXT, "$existingContent\n\n$plainDoc")
+        } else {
+            MarkupContent(MarkupKind.MARKDOWN, "$existingContent\n\n---\n\n$docMarkdown")
         }
 
         return Hover().apply {
@@ -506,5 +523,16 @@ private fun ASTNode.isDeclaredInAnotherModule(current: ModuleNode?): Boolean {
     return when {
         this is ClassNode -> module !== current
         else -> owner?.module.let { it != null && current != null && it !== current }
+    }
+}
+
+private fun adaptHoverToRenderProfile(hover: Hover, renderProfile: HoverRenderProfile): Hover {
+    if (renderProfile != HoverRenderProfile.PLAIN_TEXT) return hover
+    val markup = hover.contents?.takeIf { it.isRight }?.right ?: return hover
+    if (markup.kind != MarkupKind.MARKDOWN) return hover
+    val plainText = CodeFence.stripMarkdownForPlainText(markup.value)
+    return Hover().apply {
+        contents = Either.forRight(MarkupContent(MarkupKind.PLAINTEXT, plainText))
+        range = hover.range
     }
 }

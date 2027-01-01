@@ -72,10 +72,10 @@ class JenkinsParameterHoverTest {
         hoverAt(content, line, character, name)?.contents?.right?.value
 
     /** True when [text] is this strategy's parameter hover. */
-    private fun isParameterHover(text: String?) = text?.contains("Parameter `") == true
+    private fun isParameterHover(text: String?) = text?.lines()?.firstOrNull()?.contains(" · Parameter") == true
 
     /** True when [text] is this strategy's global-variable hover. */
-    private fun isGlobalHover(text: String?) = text?.contains("Jenkins Global Variable") == true
+    private fun isGlobalHover(text: String?) = text?.startsWith("Jenkins Global\n") == true
 
     @Test
     fun `hover on a step's named argument shows the parameter documentation`(): Unit = runBlocking {
@@ -85,7 +85,7 @@ class JenkinsParameterHoverTest {
         assertNotNull(text)
         assertTrue(text.contains("returnStdout") && text.contains("boolean"), "parameter name and type: $text")
         assertTrue(text.contains("return stdout"), "parameter description: $text")
-        assertTrue(text.contains("`sh`"), "names the step: $text")
+        assertTrue(text.startsWith("sh · Parameter"), "names the step: $text")
     }
 
     @Test
@@ -229,7 +229,7 @@ class JenkinsParameterHoverTest {
         val text = hoverText(code, line = 3, character = line.indexOf("timeout") + 2)
 
         assertNotNull(text)
-        assertTrue(text.contains("Declarative option `timeout`"), "option hover: $text")
+        assertTrue(text.startsWith("Declarative Option\n") && text.contains("timeout("), "option hover: $text")
     }
 
     @Test
@@ -240,7 +240,7 @@ class JenkinsParameterHoverTest {
         val text = hoverText(code, line = 5, character = line.indexOf("timeout") + 2)
 
         assertNotNull(text)
-        assertTrue(text.contains("Jenkins Step: `timeout`"), "step hover: $text")
+        assertTrue(text.startsWith("Jenkins Step\n") && text.contains("timeout("), "step hover: $text")
     }
 
     @Test
@@ -253,7 +253,10 @@ class JenkinsParameterHoverTest {
 
         assertTrue(agent?.contains("Specifies where") == true, "agent section: $agent")
         assertTrue(options?.contains("Configure pipeline or stage options") == true, "options directive: $options")
-        assertTrue(stages?.contains("Declarative section `stages`") == true, "stages section: $stages")
+        assertTrue(
+            stages?.startsWith("Declarative Section\n") == true && stages.contains("stages { ... }"),
+            "stages section: $stages",
+        )
     }
 
     @Test
@@ -263,7 +266,7 @@ class JenkinsParameterHoverTest {
             "$line\n            }\n        }\n    }\n}"
         val text = hoverText(code, line = 5, character = line.indexOf("stage") + 2)
 
-        assertTrue(text == null || !text.contains("Declarative section"), "stage inside steps: $text")
+        assertTrue(text == null || !text.contains("Declarative Section"), "stage inside steps: $text")
     }
 
     @Test
@@ -294,23 +297,36 @@ class JenkinsParameterHoverTest {
         val matrixStages = hoverText(code, line = 11, character = lines[11].indexOf("stages") + 2)
         val inMatrix = hoverText(code, line = 12, character = lines[12].indexOf("stage") + 2)
 
-        assertTrue(inParallel?.contains("Declarative section `stage`") == true, "stage in parallel: $inParallel")
-        assertTrue(matrixAgent?.contains("Declarative section `agent`") == true, "agent in matrix: $matrixAgent")
-        assertTrue(matrixStages?.contains("Declarative section `stages`") == true, "stages in matrix: $matrixStages")
-        assertTrue(inMatrix?.contains("Declarative section `stage`") == true, "stage in matrix stages: $inMatrix")
+        assertTrue(
+            inParallel?.startsWith("Declarative Section\n") == true && inParallel.contains("stage { ... }"),
+            "stage in parallel: $inParallel",
+        )
+        assertTrue(
+            matrixAgent?.startsWith("Declarative Section\n") == true && matrixAgent.contains("agent { ... }"),
+            "agent in matrix: $matrixAgent",
+        )
+        assertTrue(
+            matrixStages?.startsWith("Declarative Section\n") == true && matrixStages.contains("stages { ... }"),
+            "stages in matrix: $matrixStages",
+        )
+        assertTrue(
+            inMatrix?.startsWith("Declarative Section\n") == true && inMatrix.contains("stage { ... }"),
+            "stage in matrix stages: $inMatrix",
+        )
     }
 
     @Test
     fun `a direct node agent and each option have declarative hover`(): Unit = runBlocking {
         val code = "pipeline { agent { node { label 'linux'; customWorkspace 'build'; retries 3 } } }"
         val agent = hoverText(code, 0, code.indexOf("node") + 1)
-        assertContains(agent, "Declarative agent `node`")
+        assertContains(agent, "Declarative Agent")
+        assertContains(agent, "node { ... }")
 
         val types = mapOf("label" to "String", "customWorkspace" to "String", "retries" to "int")
         for ((name, type) in types) {
             val text = hoverText(code, 0, code.indexOf(name) + 1)
-            assertContains(text, "Declarative agent option `$name`")
-            assertContains(text, "**Type:** `$type`")
+            assertContains(text, "Declarative Agent Option")
+            assertContains(text, "$name: $type")
         }
     }
 
@@ -321,7 +337,9 @@ class JenkinsParameterHoverTest {
             "pipeline { stages { stage('Build') { steps { script { node { echo 'x' } } } } } }",
         )
         for (code in scripted) {
-            assertContains(hoverText(code, 0, code.indexOf("node") + 1), "Jenkins Step: `node`")
+            val text = hoverText(code, 0, code.indexOf("node") + 1)
+            assertContains(text, "Jenkins Step")
+            assertContains(text, "node(")
         }
 
         val lookAlikes = listOf(
@@ -334,12 +352,12 @@ class JenkinsParameterHoverTest {
         for (code in lookAlikes) {
             val node = hoverText(code, 0, code.indexOf("node") + 1)
             val retry = hoverText(code, 0, code.indexOf("retries") + 1)
-            assertTrue(node?.contains("Declarative agent") != true, "$code: $node")
-            assertTrue(retry?.contains("Declarative agent option") != true, "$code: $retry")
+            assertTrue(node?.contains("Declarative Agent") != true, "$code: $node")
+            assertTrue(retry?.contains("Declarative Agent Option") != true, "$code: $retry")
         }
         val nested = "pipeline { agent { node { wrap { retries 3 } } } }"
         val retry = hoverText(nested, 0, nested.indexOf("retries") + 1)
-        assertTrue(retry?.contains("Declarative agent option") != true, "$nested: $retry")
+        assertTrue(retry?.contains("Declarative Agent Option") != true, "$nested: $retry")
     }
 
     @Test
@@ -349,7 +367,7 @@ class JenkinsParameterHoverTest {
             "$line\n            }\n        }\n    }\n}"
         val text = hoverText(code, line = 5, character = line.indexOf("stage") + 2)
 
-        assertTrue(text == null || !text.contains("Declarative section"), "stage in a parallel map value: $text")
+        assertTrue(text == null || !text.contains("Declarative Section"), "stage in a parallel map value: $text")
     }
 
     @Test
@@ -380,11 +398,21 @@ class JenkinsParameterHoverTest {
         val code = lines.joinToString("\n")
         fun at(line: Int, word: String) = lines[line].indexOf(word) + 2
 
-        assertContains(hoverText(code, 2, at(2, "triggers")), "Declarative directive `triggers`")
-        assertContains(hoverText(code, 5, at(5, "input")), "Declarative directive `input`")
-        assertContains(hoverText(code, 9, at(9, "parallel")), "Declarative section `parallel`")
-        assertContains(hoverText(code, 14, at(14, "matrix")), "Declarative section `matrix`")
-        assertContains(hoverText(code, 15, at(15, "axes")), "Declarative section `axes`")
+        val triggers = hoverText(code, 2, at(2, "triggers"))
+        assertContains(triggers, "Declarative Directive")
+        assertContains(triggers, "triggers { ... }")
+        val input = hoverText(code, 5, at(5, "input"))
+        assertContains(input, "Declarative Directive")
+        assertContains(input, "input { ... }")
+        val parallel = hoverText(code, 9, at(9, "parallel"))
+        assertContains(parallel, "Declarative Section")
+        assertContains(parallel, "parallel { ... }")
+        val matrix = hoverText(code, 14, at(14, "matrix"))
+        assertContains(matrix, "Declarative Section")
+        assertContains(matrix, "matrix { ... }")
+        val axes = hoverText(code, 15, at(15, "axes"))
+        assertContains(axes, "Declarative Section")
+        assertContains(axes, "axes { ... }")
     }
 
     @Test
@@ -394,7 +422,7 @@ class JenkinsParameterHoverTest {
             "$line\n            }\n        }\n    }\n}"
         val text = hoverText(code, line = 5, character = line.indexOf("input") + 2)
 
-        assertTrue(text == null || !text.contains("Declarative directive"), "input step: $text")
+        assertTrue(text == null || !text.contains("Declarative Directive"), "input step: $text")
     }
 
     @Test
@@ -412,7 +440,8 @@ class JenkinsParameterHoverTest {
             "                script {\n$line\n                }\n            }\n        }\n    }\n}"
         val text = hoverText(code, line = 6, character = line.indexOf("sh") + 1)
 
-        assertContains(text, "Jenkins Step: `sh`")
+        assertContains(text, "Jenkins Step")
+        assertContains(text, "sh(")
     }
 
     private fun assertContains(text: String?, expected: String) =
@@ -424,7 +453,10 @@ class JenkinsParameterHoverTest {
         val pipeline = assertNotNull(hoverAt(code, line = 0, character = 2))
         val stages = assertNotNull(hoverAt(code, line = 2, character = 6))
 
-        assertTrue(pipeline.contents?.right?.value?.contains("Declarative section `pipeline`") == true)
+        assertTrue(
+            pipeline.contents?.right?.value?.startsWith("Declarative Section\n") == true &&
+                pipeline.contents?.right?.value?.contains("pipeline { ... }") == true,
+        )
         assertEquals(Range(Position(0, 0), Position(0, 8)), pipeline.range)
         assertEquals(Range(Position(2, 4), Position(2, 10)), stages.range)
     }

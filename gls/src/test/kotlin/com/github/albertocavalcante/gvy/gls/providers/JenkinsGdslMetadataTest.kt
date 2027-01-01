@@ -74,8 +74,9 @@ class JenkinsGdslMetadataTest {
             .generateHover(parseCall("myStep('hi')"), HoverContext(null, mockk(relaxed = true), jenkinsFileUri))
 
         val value = hover!!.contents.right.value
-        assertThat(value).contains("Jenkins Step: `myStep`")
-        assertThat(value).contains("**`message`**: `String`")
+        assertThat(value).startsWith("Jenkins Step\n")
+        assertThat(value).contains("myStep(message: String)")
+        assertThat(value).contains("- `message`")
         assertThat(value).contains("Deploys\\. \\[Open terminal\\]\\(command\\:workbench")
         assertThat(value).contains("\\<b\\>now\\<\\/b\\>")
         assertThat(value).doesNotContain("](command:")

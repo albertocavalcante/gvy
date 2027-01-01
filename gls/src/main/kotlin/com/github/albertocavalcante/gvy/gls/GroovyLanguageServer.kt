@@ -28,6 +28,7 @@ import com.github.albertocavalcante.gvy.gls.providers.coverage.GetCoverageParams
 import com.github.albertocavalcante.gvy.gls.providers.dependencies.DependenciesResult
 import com.github.albertocavalcante.gvy.gls.providers.dependencies.DependencyRequestHandler
 import com.github.albertocavalcante.gvy.gls.providers.dependencies.GetDependenciesParams
+import com.github.albertocavalcante.gvy.gls.providers.hover.model.HoverRenderProfile
 import com.github.albertocavalcante.gvy.gls.providers.indexing.ExportIndexParams
 import com.github.albertocavalcante.gvy.gls.providers.testing.BuildToolInfo
 import com.github.albertocavalcante.gvy.gls.providers.testing.DiscoverTestsParams
@@ -83,6 +84,7 @@ import org.eclipse.lsp4j.ClientCapabilities
 import org.eclipse.lsp4j.InitializeParams
 import org.eclipse.lsp4j.InitializeResult
 import org.eclipse.lsp4j.InitializedParams
+import org.eclipse.lsp4j.MarkupKind
 import org.eclipse.lsp4j.jsonrpc.ResponseErrorException
 import org.eclipse.lsp4j.jsonrpc.messages.ResponseError
 import org.eclipse.lsp4j.jsonrpc.messages.ResponseErrorCode
@@ -406,6 +408,9 @@ class GroovyLanguageServer(
         textDocumentService.updateLabelDetailsSupport(
             params.capabilities?.textDocument?.completion?.completionItem?.labelDetailsSupport == true,
         )
+        textDocumentService.updateHoverRenderProfile(
+            negotiateHoverRenderProfile(params.capabilities?.textDocument?.hover?.contentFormat),
+        )
 
         sessionAuthority.readInitializationOptions(params.initializationOptions)
         val initOptionsMap = parseInitOptions(params.initializationOptions, logger)
@@ -652,6 +657,17 @@ class GroovyLanguageServer(
     fun waitForDependencies(timeoutSeconds: Long = 60): Boolean = startupManager.waitForDependencies(timeoutSeconds)
 
     fun waitForDependencyStatus(timeoutSeconds: Long = 60) = startupManager.waitForDependencyStatus(timeoutSeconds)
+}
+
+private fun negotiateHoverRenderProfile(contentFormats: List<String>?): HoverRenderProfile {
+    val preferred = contentFormats.orEmpty().firstOrNull {
+        it == MarkupKind.MARKDOWN || it == MarkupKind.PLAINTEXT
+    }
+    return if (preferred == MarkupKind.PLAINTEXT) {
+        HoverRenderProfile.PLAIN_TEXT
+    } else {
+        HoverRenderProfile.STANDARD_MARKDOWN
+    }
 }
 
 private fun workspaceFolderPaths(params: InitializeParams): List<Path> =

@@ -7,10 +7,12 @@ import com.github.albertocavalcante.groovyparser.GroovyParserFacade
 import com.github.albertocavalcante.gvy.gls.config.ModeResolver
 import com.github.albertocavalcante.gvy.gls.project.JenkinsCapabilities
 import com.github.albertocavalcante.gvy.gls.providers.hover.HoverContext
+import com.github.albertocavalcante.gvy.gls.providers.hover.model.HoverRenderProfile
 import com.github.albertocavalcante.gvy.jenkins.GlobalVariable
 import com.github.albertocavalcante.gvy.jenkins.metadata.MergedJenkinsMetadata
 import com.github.albertocavalcante.gvy.jenkins.metadata.MergedParameter
 import com.github.albertocavalcante.gvy.jenkins.metadata.MergedStepMetadata
+import com.github.albertocavalcante.gvy.jenkins.metadata.enrichment.DeprecationInfo
 import com.github.albertocavalcante.gvy.jenkins.metadata.enrichment.StepCategory
 import com.github.albertocavalcante.gvy.jenkins.metadata.extracted.StepScope
 import com.github.albertocavalcante.nativeapi.ParseRequest
@@ -124,9 +126,11 @@ class JenkinsStepHoverStrategyTest {
         assertThat(result).isNotNull()
         val markupContent = result!!.contents.right
         assertThat(markupContent.kind).isEqualTo(MarkupKind.MARKDOWN)
-        assertThat(markupContent.value).contains("Jenkins Shared Library: `myCustomStep`")
+        assertThat(markupContent.value).startsWith("Jenkins Shared Library\n")
+        assertThat(markupContent.value).contains("```groovy\nmyCustomStep(...)\n```")
         assertThat(markupContent.value).contains("This is a custom step from shared library")
-        assertThat(markupContent.value).contains("**Source:** `myCustomStep.groovy`")
+        assertThat(markupContent.value).contains("*vars/myCustomStep.groovy*")
+        assertThat(markupContent.value).doesNotContain("## Jenkins Shared Library")
 
         // Check hover range
         assertThat(result.range).isNotNull()
@@ -154,9 +158,12 @@ class JenkinsStepHoverStrategyTest {
         assertThat(result).isNotNull()
         val markupContent = result!!.contents.right
         assertThat(markupContent.kind).isEqualTo(MarkupKind.MARKDOWN)
-        assertThat(markupContent.value).contains("Jenkins Shared Library: `undocumentedStep`")
-        assertThat(markupContent.value).contains("No documentation available")
-        assertThat(markupContent.value).contains("Add a `vars/undocumentedStep.txt` file")
+        assertThat(markupContent.value).startsWith("Jenkins Shared Library\n")
+        assertThat(markupContent.value).contains("```groovy\nundocumentedStep(...)\n```")
+        assertThat(markupContent.value).contains("*vars/undocumentedStep.groovy*")
+        assertThat(markupContent.value).doesNotContain("No documentation available")
+        assertThat(markupContent.value).doesNotContain("Add a `vars/undocumentedStep.txt`")
+        assertThat(markupContent.value).doesNotContain("---")
     }
 
     @Test
@@ -188,12 +195,15 @@ class JenkinsStepHoverStrategyTest {
         assertThat(result).isNotNull()
         val markupContent = result!!.contents.right
         assertThat(markupContent.kind).isEqualTo(MarkupKind.MARKDOWN)
-        assertThat(markupContent.value).contains("Jenkins Step: `echo`")
+        assertThat(markupContent.value).startsWith("Jenkins Step\n")
+        assertThat(markupContent.value).contains("```groovy\necho(message: String)\n```")
         assertThat(markupContent.value).contains("Prints a message to the console")
-        assertThat(markupContent.value).contains("**Plugin:** workflow-basic-steps")
-        assertThat(markupContent.value).contains("### Parameters")
-        assertThat(markupContent.value).contains("**`message`**: `String` *(required)*")
-        assertThat(markupContent.value).contains("The message to print")
+        assertThat(markupContent.value).contains("**Parameters**")
+        assertThat(markupContent.value).contains("- `message` *(required)* — The message to print")
+        assertThat(markupContent.value).contains("*workflow-basic-steps*")
+        assertThat(markupContent.value).doesNotContain("## Jenkins Step:")
+        assertThat(markupContent.value).doesNotContain("### Parameters")
+        assertThat(markupContent.value).doesNotContain("**Plugin:**")
     }
 
     @Test
@@ -233,10 +243,11 @@ class JenkinsStepHoverStrategyTest {
 
         assertThat(result).isNotNull()
         val markupContent = result!!.contents.right
-        assertThat(markupContent.value).contains("Jenkins Step: `readFile`")
-        assertThat(markupContent.value).contains("**`file`**: `String` *(required)*")
-        assertThat(markupContent.value).contains("**`encoding`**: `String` (default: `UTF-8`)")
-        assertThat(markupContent.value).doesNotContain("*(required)*\n  - **`encoding`")
+        assertThat(markupContent.value).startsWith("Jenkins Step\n")
+        assertThat(markupContent.value).contains("readFile(file: String, encoding: String = UTF-8)")
+        assertThat(markupContent.value).contains("- `file` *(required)* — Path to the file")
+        assertThat(markupContent.value).contains("- `encoding` — File encoding")
+        assertThat(markupContent.value).doesNotContain("- `encoding` *(required)*")
     }
 
     @Test
@@ -374,7 +385,8 @@ class JenkinsStepHoverStrategyTest {
         assertThat(result).isNotNull()
         val markupContent = result!!.contents.right
         // Should prefer the vars/ global variable
-        assertThat(markupContent.value).contains("Jenkins Shared Library: `echo`")
+        assertThat(markupContent.value).startsWith("Jenkins Shared Library\n")
+        assertThat(markupContent.value).contains("```groovy\necho(...)\n```")
         assertThat(markupContent.value).contains("Custom echo from shared library")
         assertThat(markupContent.value).doesNotContain("Built-in echo step")
     }
@@ -407,7 +419,8 @@ class JenkinsStepHoverStrategyTest {
 
         assertThat(result).isNotNull()
         val markupContent = result!!.contents.right
-        assertThat(markupContent.value).contains("Jenkins Step: `sh`")
+        assertThat(markupContent.value).startsWith("Jenkins Step\n")
+        assertThat(markupContent.value).contains("```groovy\nsh(script: String)\n```")
         assertThat(markupContent.value).contains("Execute shell script")
         assertThat(markupContent.value).doesNotContain("**Plugin:**")
     }
@@ -430,8 +443,10 @@ class JenkinsStepHoverStrategyTest {
 
         assertThat(result).isNotNull()
         val markupContent = result!!.contents.right
-        assertThat(markupContent.value).contains("Jenkins Step: `checkout`")
+        assertThat(markupContent.value).startsWith("Jenkins Step\n")
+        assertThat(markupContent.value).contains("```groovy\ncheckout()\n```")
         assertThat(markupContent.value).contains("Check out from version control")
+        assertThat(markupContent.value).doesNotContain("**Parameters**")
         assertThat(markupContent.value).doesNotContain("### Parameters")
     }
 
@@ -487,12 +502,102 @@ class JenkinsStepHoverStrategyTest {
         assertThat(result).isNotNull()
         val markupContent = result!!.contents.right
         assertThat(markupContent.kind).isEqualTo(MarkupKind.MARKDOWN)
-        assertThat(markupContent.value).contains("Jenkins Step: `echo`")
+        assertThat(markupContent.value).startsWith("Jenkins Step\n")
+        assertThat(markupContent.value).contains("```groovy\necho(message: String)\n```")
         assertThat(markupContent.value).contains("Prints a message to the console")
-        assertThat(markupContent.value).contains("**Plugin:** workflow-basic-steps")
-        assertThat(markupContent.value).contains("### Parameters")
-        assertThat(markupContent.value).contains("**`message`**: `String` *(required)*")
-        assertThat(markupContent.value).contains("The message to print")
+        assertThat(markupContent.value).contains("**Parameters**")
+        assertThat(markupContent.value).contains("- `message` *(required)* — The message to print")
+        assertThat(markupContent.value).contains("*workflow-basic-steps*")
+    }
+
+    @Test
+    fun `progressive parameter compression bounds signature and docs for a 10+ parameter step`() {
+        val node = createMethodCallExpression("deployRelease")
+        val params = linkedMapOf(
+            "optFirst" to MergedParameter("optFirst", "String", "alpha", "First optional", false, null, emptyList()),
+            "service" to MergedParameter("service", "String", null, "Target service", true, null, emptyList()),
+            "optSecond" to MergedParameter("optSecond", "int", "30", "Timeout seconds", false, null, emptyList()),
+            "cluster" to MergedParameter("cluster", "String", null, "Cluster name", true, null, emptyList()),
+            "optThird" to MergedParameter("optThird", "boolean", "false", "Dry run flag", false, null, emptyList()),
+            "optFourth" to MergedParameter("optFourth", "String", "v1", "API version", false, null, emptyList()),
+            "optFifth" to MergedParameter("optFifth", "int", "3", "Retry count", false, null, emptyList()),
+            "optSixth" to MergedParameter("optSixth", "String", null, "Region", false, null, emptyList()),
+            "optSeventh" to MergedParameter("optSeventh", "boolean", "true", "Wait ready", false, null, emptyList()),
+            "optEighth" to MergedParameter("optEighth", "String", null, "Namespace", false, null, emptyList()),
+            "optNinth" to MergedParameter("optNinth", "String", null, "Owner tag", false, null, emptyList()),
+        )
+        val metadata = createMockMetadata(
+            stepName = "deployRelease",
+            stepDoc = "Deploys a release artifact.",
+            plugin = "deploy-plugin",
+            params = params,
+            deprecation = DeprecationInfo(since = "3.0", replacement = "deployV2", message = "Legacy step."),
+        )
+
+        every { modeResolver.isJenkinsModeEnabled(jenkinsFileUri) } returns true
+        every { jenkinsCapabilities.getGlobalVariables() } returns emptyList()
+        every { jenkinsCapabilities.getAllMetadata(any()) } returns metadata
+
+        val result = requireNotNull(strategy.generateHover(node, context))
+        val value = result.contents.right.value
+        val signatureBlock = value.substringAfter("```groovy\n").substringBefore("\n```")
+        // Signature shows 2 required params first + 3 optional params + elision comment for remaining 6 optional params
+        assertThat(signatureBlock).contains("service: String")
+        assertThat(signatureBlock).contains("cluster: String")
+        assertThat(signatureBlock).contains("optFirst: String = alpha")
+        assertThat(signatureBlock).contains("optSecond: int = 30")
+        assertThat(signatureBlock).contains("optThird: boolean = false")
+        assertThat(signatureBlock).contains("// +6 optional parameters")
+        assertThat(signatureBlock).doesNotContain("optFourth")
+        assertThat(signatureBlock.indexOf("service")).isLessThan(signatureBlock.indexOf("optFirst"))
+        assertThat(signatureBlock.lines().all { it.length <= 56 }).isTrue()
+
+        // Deprecation blockquote appears in Band 2 without warning emoji
+        assertThat(value).contains("> **Deprecated** (since 3.0): Legacy step. Use `deployV2` instead.")
+        assertThat(value).doesNotContain("⚠")
+
+        // Band 3 docs cap at 5 params (2 required + 3 optional), include (`Type = default`), and show +6 omitted
+        assertThat(value).contains("- `service` (`String`) *(required)* — Target service")
+        assertThat(value).contains("- `cluster` (`String`) *(required)* — Cluster name")
+        assertThat(value).contains("- `optFirst` (`String = alpha`) — First optional")
+        assertThat(value).contains("- `optSecond` (`int = 30`) — Timeout seconds")
+        assertThat(value).contains("- `optThird` (`boolean = false`) — Dry run flag")
+        assertThat(value).doesNotContain("- `optFourth`")
+        assertThat(value).contains("*+6 more parameters*")
+
+        // PLAIN_TEXT profile strips all markdown cleanly
+        val plainHover = requireNotNull(
+            strategy.generateHover(
+                node,
+                context.copy(renderProfile = HoverRenderProfile.PLAIN_TEXT),
+            ),
+        )
+        assertThat(plainHover.contents.right.kind).isEqualTo(MarkupKind.PLAINTEXT)
+        assertThat(plainHover.contents.right.value).doesNotContain("```")
+        assertThat(plainHover.contents.right.value).doesNotContain("**")
+        assertThat(plainHover.contents.right.value).contains("+6 more parameters")
+    }
+
+    @Test
+    fun `step with five total parameters documents all five and uses singular optional signature notice`() {
+        val node = createMethodCallExpression("notifyBuild")
+        val params = linkedMapOf(
+            "message" to MergedParameter("message", "String", null, "Message body", true, null, emptyList()),
+            "opt1" to MergedParameter("opt1", "String", "a", "First", false, null, emptyList()),
+            "opt2" to MergedParameter("opt2", "String", "b", "Second", false, null, emptyList()),
+            "opt3" to MergedParameter("opt3", "String", "c", "Third", false, null, emptyList()),
+            "opt4" to MergedParameter("opt4", "String", "d", "Fourth", false, null, emptyList()),
+        )
+        val metadata = createMockMetadata("notifyBuild", "Sends notice.", "notify-plugin", params)
+        every { modeResolver.isJenkinsModeEnabled(jenkinsFileUri) } returns true
+        every { jenkinsCapabilities.getGlobalVariables() } returns emptyList()
+        every { jenkinsCapabilities.getAllMetadata(any()) } returns metadata
+
+        val value = requireNotNull(strategy.generateHover(node, context)).contents.right.value
+        assertThat(value).contains("// +1 optional parameter\n")
+        assertThat(value).doesNotContain("optional parameters")
+        assertThat(value).contains("- `opt4` (`String = d`) — Fourth")
+        assertThat(value).doesNotContain("more parameter")
     }
 
     // Helper function to create mock MergedJenkinsMetadata
@@ -501,6 +606,7 @@ class JenkinsStepHoverStrategyTest {
         stepDoc: String?,
         plugin: String?,
         params: Map<String, MergedParameter>,
+        deprecation: DeprecationInfo? = null,
     ): MergedJenkinsMetadata {
         val stepMetadata = MergedStepMetadata(
             name = stepName,
@@ -514,7 +620,7 @@ class JenkinsStepHoverStrategyTest {
             documentationUrl = null,
             category = StepCategory.UTILITY,
             examples = emptyList(),
-            deprecation = null,
+            deprecation = deprecation,
         )
 
         return MergedJenkinsMetadata(

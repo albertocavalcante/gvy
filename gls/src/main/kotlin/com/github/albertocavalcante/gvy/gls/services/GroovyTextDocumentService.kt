@@ -26,6 +26,7 @@ import com.github.albertocavalcante.gvy.gls.providers.crossfile.CrossFileOperati
 import com.github.albertocavalcante.gvy.gls.providers.folding.FoldingRangeRequestHandler
 import com.github.albertocavalcante.gvy.gls.providers.highlight.DocumentHighlightProvider
 import com.github.albertocavalcante.gvy.gls.providers.hover.HoverRequestHandler
+import com.github.albertocavalcante.gvy.gls.providers.hover.model.HoverRenderProfile
 import com.github.albertocavalcante.gvy.gls.providers.inlayhints.InlayHintsProvider
 import com.github.albertocavalcante.gvy.gls.providers.rename.RenameProvider
 import com.github.albertocavalcante.gvy.gls.providers.rename.RenameRefusedException
@@ -189,6 +190,9 @@ class GroovyTextDocumentService(
     // LSP: a client that does not say it renders `DocumentSymbol` trees gets flat `SymbolInformation`.
     private var hierarchicalDocumentSymbolSupport = false
 
+    // Read once from the client's initialize capabilities (`textDocument.hover.contentFormat`).
+    private var hoverRenderProfile = HoverRenderProfile.STANDARD_MARKDOWN
+
     private val logger = KotlinLogging.logger {}
 
     /** Providers are built per request; this keeps unchanged workspace files cached across rename checks. */
@@ -233,6 +237,11 @@ class GroovyTextDocumentService(
     fun updateDefinitionLinkSupport(supported: Boolean) {
         definitionLinkSupport = supported
         logger.info { "Definition link support set to $supported" }
+    }
+
+    /** Hover render profile negotiated from `textDocument.hover.contentFormat` during initialize. */
+    fun updateHoverRenderProfile(profile: HoverRenderProfile) {
+        hoverRenderProfile = profile
     }
 
     // Initialization and configuration changes share this monitor so a newly initialized
@@ -548,10 +557,12 @@ class GroovyTextDocumentService(
         HoverRequestHandler(compilationService, documentProvider)
     }
 
-    override fun hover(params: HoverParams): CompletableFuture<Hover?> =
-        requestMetrics.future(coroutineScope, "textDocument/hover") {
-            hoverRequestHandler.getHover(params)
+    override fun hover(params: HoverParams): CompletableFuture<Hover?> {
+        val profile = hoverRenderProfile
+        return requestMetrics.future(coroutineScope, "textDocument/hover") {
+            hoverRequestHandler.getHover(params, profile)
         }
+    }
 
     override fun definition(params: DefinitionParams): CompletableFuture<Either<List<Location>, List<LocationLink>>> =
         requestMetrics.future(coroutineScope, "textDocument/definition") {
