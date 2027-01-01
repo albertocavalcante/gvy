@@ -22,6 +22,8 @@ export const DOCS_PANEL_EMPTY_MESSAGE =
 
 const MAX_BLOCKQUOTE_DEPTH = 4;
 const MAX_INLINE_DEPTH = 4;
+const MAX_LINK_TITLE_LENGTH = 256;
+const MAX_URL_PAREN_DEPTH = 8;
 const SAFE_FENCE_LANGUAGE_PATTERN = /^[a-zA-Z0-9_+-]+$/;
 const SAFE_NONCE_PATTERN = /^[A-Za-z0-9+/=_-]{8,128}$/;
 
@@ -520,19 +522,33 @@ interface ParsedInlineLink {
   readonly title?: string;
 }
 
+interface InlineLinkScanState {
+  noMoreCloseBracket: boolean;
+  noMoreCloseParen: boolean;
+  lastCloseParenIndex?: number;
+}
+
 /**
  * Parses `[label](url ["title"])` starting at `startIndex` (`text[startIndex] === "["`)
- * in a single non-backtracking scan. Returns `undefined` if malformed.
+ * in a single bounded, non-backtracking scan. Returns `undefined` if malformed.
  */
 function parseInlineLinkAt(
   text: string,
   startIndex: number,
-  state: { noMoreCloseBracket: boolean; noMoreCloseParen: boolean },
+  state: InlineLinkScanState,
 ): ParsedInlineLink | undefined {
   if (state.noMoreCloseBracket || state.noMoreCloseParen) {
     return undefined;
   }
   const len = text.length;
+  if (state.lastCloseParenIndex === undefined) {
+    state.lastCloseParenIndex = text.lastIndexOf(")");
+  }
+  if (state.lastCloseParenIndex <= startIndex + 2) {
+    state.noMoreCloseParen = true;
+    return undefined;
+  }
+
   let j = startIndex + 1;
   let labelEnd = -1;
   while (j < len) {
@@ -559,30 +575,43 @@ function parseInlineLinkAt(
   if (openParen >= len || text[openParen] !== "(") {
     return undefined;
   }
+  if (state.lastCloseParenIndex <= openParen) {
+    state.noMoreCloseParen = true;
+    return undefined;
+  }
 
+  const scanLimit = Math.min(
+    len,
+    openParen + 1 + MAX_EXTERNAL_URL_LENGTH + MAX_LINK_TITLE_LENGTH,
+  );
   let p = openParen + 1;
-  while (p < len && (text[p] === " " || text[p] === "\t")) {
+  while (p < scanLimit && (text[p] === " " || text[p] === "\t")) {
     p++;
   }
 
   let url: string;
-  if (p < len && text[p] === "<") {
+  if (p < scanLimit && text[p] === "<") {
     const urlStart = p + 1;
+    const urlLimit = Math.min(scanLimit, urlStart + MAX_EXTERNAL_URL_LENGTH);
     p++;
-    while (p < len && text[p] !== ">" && text[p] !== "<") {
+    while (p < urlLimit && text[p] !== ">" && text[p] !== "<") {
       p++;
     }
-    if (p >= len || text[p] !== ">") {
+    if (p >= urlLimit || text[p] !== ">") {
       return undefined;
     }
     url = text.slice(urlStart, p);
     p++;
   } else {
     const urlStart = p;
+    const urlLimit = Math.min(scanLimit, urlStart + MAX_EXTERNAL_URL_LENGTH);
     let parenDepth = 0;
-    while (p < len && text[p] !== " " && text[p] !== "\t") {
+    while (p < urlLimit && text[p] !== " " && text[p] !== "\t") {
       if (text[p] === "(") {
         parenDepth++;
+        if (parenDepth > MAX_URL_PAREN_DEPTH) {
+          return undefined;
+        }
       } else if (text[p] === ")") {
         if (parenDepth === 0) {
           break;
@@ -591,32 +620,42 @@ function parseInlineLinkAt(
       }
       p++;
     }
+    if (
+      p === urlLimit &&
+      p < len &&
+      text[p] !== ")" &&
+      text[p] !== " " &&
+      text[p] !== "\t"
+    ) {
+      return undefined;
+    }
     url = text.slice(urlStart, p);
   }
 
-  while (p < len && (text[p] === " " || text[p] === "\t")) {
+  while (p < scanLimit && (text[p] === " " || text[p] === "\t")) {
     p++;
   }
 
   let title: string | undefined;
-  if (p < len && (text[p] === '"' || text[p] === "'")) {
+  if (p < scanLimit && (text[p] === '"' || text[p] === "'")) {
     const quote = text[p];
     const titleStart = p + 1;
+    const titleLimit = Math.min(scanLimit, titleStart + MAX_LINK_TITLE_LENGTH);
     p++;
-    while (p < len && text[p] !== quote) {
+    while (p < titleLimit && text[p] !== quote) {
       p++;
     }
-    if (p >= len || text[p] !== quote) {
+    if (p >= titleLimit || text[p] !== quote) {
       return undefined;
     }
     title = text.slice(titleStart, p);
     p++;
-    while (p < len && (text[p] === " " || text[p] === "\t")) {
+    while (p < scanLimit && (text[p] === " " || text[p] === "\t")) {
       p++;
     }
   }
 
-  if (p >= len || text[p] !== ")") {
+  if (p >= scanLimit || text[p] !== ")") {
     if (p >= len) {
       state.noMoreCloseParen = true;
     }
@@ -714,7 +753,10 @@ function renderInlineMarkdown(
   let out = "";
   let i = 0;
 
-  const linkState = { noMoreCloseBracket: false, noMoreCloseParen: false };
+  const linkState: InlineLinkScanState = {
+    noMoreCloseBracket: false,
+    noMoreCloseParen: false,
+  };
   const spanState = { noMoreCloseSpan: false };
   const unclosedCodeTicks = new Set<number>();
   const unclosedEmphasis = new Set<string>();

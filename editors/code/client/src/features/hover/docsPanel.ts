@@ -230,6 +230,7 @@ export class GroovyDocsPanelProvider
   private _activeTokenSource: DocsCancellationTokenSource | undefined;
   private _debounceTimer: ReturnType<typeof setTimeout> | undefined;
   private _explicitLoadInFlight = 0;
+  private _pendingAutoFollowAfterExplicit = false;
   private _inFlightAutoFollow = false;
   private _suppressNextVisibilityAutoFollow = false;
   private _jumpGeneration = 0;
@@ -281,6 +282,7 @@ export class GroovyDocsPanelProvider
         }
         if (!this._view.visible) {
           this._suppressNextVisibilityAutoFollow = false;
+          this._pendingAutoFollowAfterExplicit = false;
           const wasLoading = this._status === "loading";
           this._cancelPendingWork();
           if (wasLoading) {
@@ -292,13 +294,18 @@ export class GroovyDocsPanelProvider
           this._suppressNextVisibilityAutoFollow = false;
           return;
         }
-        if (this._explicitLoadInFlight > 0 || this._pinned) {
+        if (this._pinned) {
+          return;
+        }
+        if (this._explicitLoadInFlight > 0) {
+          this._pendingAutoFollowAfterExplicit = true;
           return;
         }
         this._scheduleAutoFollowFromEditor(this._deps.window.activeTextEditor);
       }),
       webviewView.onDidDispose(() => {
         this._suppressNextVisibilityAutoFollow = false;
+        this._pendingAutoFollowAfterExplicit = false;
         this._cancelPendingWork();
         this._disposeViewListeners();
         this._view = undefined;
@@ -319,8 +326,14 @@ export class GroovyDocsPanelProvider
     if (webviewView.visible) {
       if (this._suppressNextVisibilityAutoFollow) {
         this._suppressNextVisibilityAutoFollow = false;
-      } else if (!this._pinned && this._explicitLoadInFlight === 0) {
-        this._scheduleAutoFollowFromEditor(this._deps.window.activeTextEditor);
+      } else if (!this._pinned) {
+        if (this._explicitLoadInFlight > 0) {
+          this._pendingAutoFollowAfterExplicit = true;
+        } else {
+          this._scheduleAutoFollowFromEditor(
+            this._deps.window.activeTextEditor,
+          );
+        }
       }
     }
   }
@@ -408,6 +421,7 @@ export class GroovyDocsPanelProvider
     this._inFlightAutoFollow = isAutoFollow;
 
     if (!isAutoFollow) {
+      this._pendingAutoFollowAfterExplicit = false;
       this._explicitLoadInFlight++;
     }
 
@@ -577,6 +591,15 @@ export class GroovyDocsPanelProvider
           0,
           this._explicitLoadInFlight - 1,
         );
+        if (
+          this._explicitLoadInFlight === 0 &&
+          this._pendingAutoFollowAfterExplicit
+        ) {
+          this._pendingAutoFollowAfterExplicit = false;
+          this._scheduleAutoFollowFromEditor(
+            this._deps.window.activeTextEditor,
+          );
+        }
       }
       if (tokenSource && this._activeTokenSource === tokenSource) {
         this._activeTokenSource = undefined;
@@ -625,6 +648,7 @@ export class GroovyDocsPanelProvider
     }
     this._pinned = !this._pinned;
     if (this._pinned) {
+      this._pendingAutoFollowAfterExplicit = false;
       this._cancelPendingWork();
     }
     this._render();
@@ -640,6 +664,7 @@ export class GroovyDocsPanelProvider
     }
     this._disposed = true;
     this._suppressNextVisibilityAutoFollow = false;
+    this._pendingAutoFollowAfterExplicit = false;
     this._cancelPendingWork();
     this._disposeViewListeners();
     this._view = undefined;

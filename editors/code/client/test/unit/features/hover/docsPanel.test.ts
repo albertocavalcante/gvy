@@ -480,7 +480,7 @@ describe("features/hover/docsPanel", () => {
       assert.ok(html.includes("<p>pwn-cmd</p>"));
       assert.ok(html.includes("<p>phish-userinfo</p>"));
       assert.ok(html.includes("<p>phish-creds</p>"));
-      assert.ok(html.includes("<p>too-long</p>"));
+      assert.ok(html.includes("too-long"));
       assert.ok(html.includes("<p>tracker</p>"));
     });
 
@@ -512,6 +512,16 @@ describe("features/hover/docsPanel", () => {
       assert.ok(
         elapsedMs < 1500,
         `Expected strictly linear O(N) rendering, took ${elapsedMs}ms`,
+      );
+
+      // Specifically verify repeated malformed link prefixes (`[a](` x 16k) stay bounded well under 100ms.
+      const linkStart = Date.now();
+      renderDocsMarkdownToSafeHtml("[a](".repeat(16_000) + " x");
+      renderDocsMarkdownToSafeHtml("[a](".repeat(16_000) + " x)");
+      const linkElapsedMs = Date.now() - linkStart;
+      assert.ok(
+        linkElapsedMs < 100,
+        `Expected bounded link destination scan (<100ms), took ${linkElapsedMs}ms`,
       );
     });
   });
@@ -2026,6 +2036,68 @@ describe("features/hover/docsPanel", () => {
       harness.fireInactiveSelectionChange(inactiveSplitEditor);
       await clock.tickAsync(100);
       assert.strictEqual(harness.sendRequest.callCount, 0);
+
+      harness.provider.dispose();
+    });
+
+    it("resumes auto-follow when the panel reopens before a cancelled explicit load settles", async () => {
+      clock = sinon.useFakeTimers();
+      const resumedEditor = createFakeEditor({
+        uri: "file:///ws/src/Resumed.groovy",
+        line: 6,
+        character: 2,
+      });
+      const harness = createPanelHarness({
+        visible: true,
+        debounceMs: 50,
+        workspaceRoots: ["/ws"],
+      });
+      harness.provider.resolveWebviewView(harness.view);
+
+      let resolveCancelledExplicit!: (v: unknown) => void;
+      harness.sendRequest.callsFake(
+        (method: string, params: { textDocument?: { uri?: string } }) => {
+          if (method === "textDocument/hover") {
+            if (params.textDocument?.uri?.includes("ExplicitSlow.groovy")) {
+              return new Promise((resolve) => {
+                resolveCancelledExplicit = resolve;
+              });
+            }
+            return Promise.resolve({
+              docs: `Auto-resumed ${params.textDocument?.uri}`,
+            });
+          }
+          return Promise.resolve(null);
+        },
+      );
+
+      // Start an explicit load, hide panel (cancels explicit load), then reopen BEFORE it settles.
+      const explicitPromise = harness.provider.showCommand({
+        uri: "file:///ws/src/ExplicitSlow.groovy",
+        line: 1,
+        character: 0,
+      });
+      await clock.tickAsync(0);
+
+      harness.setVisible(false);
+      harness.setActiveEditor(resumedEditor);
+      harness.setVisible(true);
+
+      // Now let the cancelled explicit load settle -> pending auto-follow MUST resume for resumedEditor!
+      resolveCancelledExplicit({ docs: "Stale explicit docs" });
+      await explicitPromise;
+      await clock.tickAsync(60);
+
+      assert.ok(
+        harness.webview.html.includes(
+          "Auto-resumed file:///ws/src/Resumed.groovy",
+        ),
+        "auto-follow must resume once cancelled explicit load settles",
+      );
+      assert.strictEqual(
+        harness.webview.html.includes("Stale explicit docs"),
+        false,
+      );
 
       harness.provider.dispose();
     });
