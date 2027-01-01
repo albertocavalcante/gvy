@@ -12,3 +12,13 @@
  * Exported for use by error notification handler.
  */
 export const RETRY_DEPENDENCY_RESOLUTION = "groovy.retryDependencyResolution";
+
+/**
+ * Internal validated navigation command invoked from hover action links.
+ */
+export const NAVIGATE_TO_LOCATION_COMMAND = "gvy.navigateToLocation";
+
+/**
+ * Command ID for inspecting the inferred type of the active selection or cursor expression.
+ */
+export const SHOW_EXPRESSION_TYPE_COMMAND = "groovy.showExpressionType";

@@ -48,6 +48,11 @@ import {
   ClientDiagnosticSink,
   DiagnosticContext,
 } from "../utils/clientDiagnostics";
+import {
+  buildGroovyHoverClientCapabilities,
+  createHoverMiddleware,
+  type HoverFeatureSettings,
+} from "../features/hover/hoverTrust";
 
 /**
  * Jenkins shared library configuration
@@ -479,6 +484,79 @@ export function buildServerSettingsMap(): Record<string, unknown> {
     ),
     "groovy.format.enable": config.get<boolean>("format.enable", true),
 
+    "groovy.hover.enabled": config.get<boolean>("hover.enabled", true),
+    "groovy.hover.showFullyQualifiedNames": config.get<
+      "breadcrumb" | "always" | "never"
+    >("hover.showFullyQualifiedNames", "breadcrumb"),
+    "groovy.hover.showModifiers": config.get<"minimal" | "all" | "none">(
+      "hover.showModifiers",
+      "minimal",
+    ),
+    "groovy.hover.showAnnotations": config.get<boolean>(
+      "hover.showAnnotations",
+      true,
+    ),
+    "groovy.hover.showInferredTypes": config.get<boolean>(
+      "hover.showInferredTypes",
+      true,
+    ),
+    "groovy.hover.showOverloadCount": config.get<boolean>(
+      "hover.showOverloadCount",
+      true,
+    ),
+    "groovy.hover.maxSubstitutionLength": config.get<number>(
+      "hover.maxSubstitutionLength",
+      28,
+    ),
+    "groovy.hover.evaluateConstants": config.get<boolean>(
+      "hover.evaluateConstants",
+      true,
+    ),
+    "groovy.hover.showAstTransformDetails": config.get<boolean>(
+      "hover.showAstTransformDetails",
+      true,
+    ),
+    "groovy.hover.literals": config.get<"contextual" | "all" | "off">(
+      "hover.literals",
+      "contextual",
+    ),
+    "groovy.hover.maxDocumentationLines": config.get<number>(
+      "hover.maxDocumentationLines",
+      6,
+    ),
+    "groovy.hover.themeColors.enable": config.get<boolean>(
+      "hover.themeColors.enable",
+      true,
+    ),
+    "groovy.hover.actions.enable": config.get<boolean>(
+      "hover.actions.enable",
+      true,
+    ),
+    "groovy.hover.actions.run.enable": config.get<boolean>(
+      "hover.actions.run.enable",
+      true,
+    ),
+    "groovy.hover.actions.gotoTypeDef.enable": config.get<boolean>(
+      "hover.actions.gotoTypeDef.enable",
+      true,
+    ),
+    "groovy.hover.actions.superMethod.enable": config.get<boolean>(
+      "hover.actions.superMethod.enable",
+      true,
+    ),
+    "groovy.hover.actions.implementations.enable": config.get<boolean>(
+      "hover.actions.implementations.enable",
+      true,
+    ),
+    "groovy.hover.actions.references.enable": config.get<boolean>(
+      "hover.actions.references.enable",
+      true,
+    ),
+    "groovy.hover.actions.showAst.enable": config.get<boolean>(
+      "hover.actions.showAst.enable",
+      false,
+    ),
+
     // VS Code supplies the manifest default; the server applies the same default if this is absent.
     "jenkins.filePatterns": config.get<string[]>("jenkins.filePatterns"),
     "jenkins.sharedLibraries": resolveSharedLibraries(
@@ -592,6 +670,35 @@ function getTraceOutputChannel(): vscode.LogOutputChannel {
   return traceOutputChannel;
 }
 
+function getHoverFeatureSettings(): HoverFeatureSettings {
+  const config = workspace.getConfiguration("groovy");
+  return {
+    enabled: config.get<boolean>("hover.enabled", true),
+    themeColors: config.get<boolean>("hover.themeColors.enable", true),
+    selectionRange: config.get<boolean>("hover.selectionRange.enable", true),
+    actionsEnabled: config.get<boolean>("hover.actions.enable", true),
+    runActionsEnabled: config.get<boolean>("hover.actions.run.enable", true),
+    testDebugSupported,
+    gotoTypeDefEnabled: config.get<boolean>(
+      "hover.actions.gotoTypeDef.enable",
+      true,
+    ),
+    superMethodEnabled: config.get<boolean>(
+      "hover.actions.superMethod.enable",
+      true,
+    ),
+    implementationsEnabled: config.get<boolean>(
+      "hover.actions.implementations.enable",
+      true,
+    ),
+    referencesEnabled: config.get<boolean>(
+      "hover.actions.references.enable",
+      true,
+    ),
+    showAstEnabled: config.get<boolean>("hover.actions.showAst.enable", false),
+  };
+}
+
 function createClientOptions(
   fileWatcher: vscode.FileSystemWatcher,
   isCurrentClient: () => boolean,
@@ -604,6 +711,17 @@ function createClientOptions(
     vscode.CancellationToken,
     { uri: string; token: vscode.CancellationToken; isCurrent: () => boolean }
   >();
+  const provideHover = createHoverMiddleware({
+    getClient: () => client,
+    getHoverSettings: getHoverFeatureSettings,
+    getActiveTextEditor: () => window.activeTextEditor,
+    factories: {
+      createMarkdownString: (value) => new vscode.MarkdownString(value),
+      createRange: (startLine, startCharacter, endLine, endCharacter) =>
+        new vscode.Range(startLine, startCharacter, endLine, endCharacter),
+      createHover: (contents, range) => new vscode.Hover(contents, range),
+    },
+  });
   const clientOptions: LanguageClientOptions = {
     // Register the server for Groovy and Jenkinsfile documents
     documentSelector: [
@@ -618,6 +736,7 @@ function createClientOptions(
     },
     initializationOptions: buildInitializationOptions(executionAuthority),
     middleware: {
+      provideHover,
       // TODO(#3032): Gate resolved debug lenses if the server adds lazy CodeLens resolution.
       provideCodeLenses: async (document, token, next) => {
         const lenses = await next(document, token);
@@ -878,6 +997,7 @@ async function doStart(): Promise<void> {
         capabilities.experimental = {
           ...capabilities.experimental,
           groovyDocumentAnalysis: true,
+          groovyHover: buildGroovyHoverClientCapabilities(),
         };
       },
       initialize: () => {},

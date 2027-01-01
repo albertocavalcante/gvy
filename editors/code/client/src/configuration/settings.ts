@@ -82,6 +82,25 @@ export const RESTART_REQUIRED_SETTINGS: readonly string[] = [
 export const SERVER_DYNAMIC_SETTINGS: readonly string[] = [
   "server.maxNumberOfProblems",
   "format.enable",
+  "hover.enabled",
+  "hover.showFullyQualifiedNames",
+  "hover.showModifiers",
+  "hover.showAnnotations",
+  "hover.showInferredTypes",
+  "hover.showOverloadCount",
+  "hover.maxSubstitutionLength",
+  "hover.evaluateConstants",
+  "hover.showAstTransformDetails",
+  "hover.literals",
+  "hover.maxDocumentationLines",
+  "hover.themeColors.enable",
+  "hover.actions.enable",
+  "hover.actions.run.enable",
+  "hover.actions.gotoTypeDef.enable",
+  "hover.actions.superMethod.enable",
+  "hover.actions.implementations.enable",
+  "hover.actions.references.enable",
+  "hover.actions.showAst.enable",
   "compilation.incrementalThreshold",
   "compilation.maxWorkspaceFiles",
   "compilation.cacheMaxEntries",
@@ -122,6 +141,7 @@ export const CLIENT_ONLY_SETTINGS: readonly string[] = [
   "ai.tools.allowed",
   "codelens.test.enabled",
   "codelens.test.source",
+  "hover.selectionRange.enable",
 ];
 
 function affectsAny(

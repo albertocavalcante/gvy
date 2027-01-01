@@ -192,6 +192,10 @@
         "category": "View"
       },
       {
+        "command": "groovy.showExpressionType",
+        "title": "Groovy: Show Expression Type"
+      },
+      {
         "command": "groovy.configureJava",
         "title": "Groovy: Configure Java Runtime",
         "icon": "$(coffee)"
@@ -735,6 +739,140 @@
           "type": "boolean",
           "default": true,
           "description": "Enable/disable code formatting for Groovy files"
+        },
+        "groovy.hover.enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Enable rich Groovy hover tooltips."
+        },
+        "groovy.hover.showFullyQualifiedNames": {
+          "type": "string",
+          "enum": [
+            "breadcrumb",
+            "always",
+            "never"
+          ],
+          "default": "breadcrumb",
+          "enumDescriptions": [
+            "Show package or enclosing type as a header breadcrumb and keep signatures concise",
+            "Always display fully qualified type names in hover signatures",
+            "Omit package breadcrumbs and display simple type names"
+          ],
+          "description": "Controls how fully qualified type names are displayed in hover tooltips."
+        },
+        "groovy.hover.showModifiers": {
+          "type": "string",
+          "enum": [
+            "minimal",
+            "all",
+            "none"
+          ],
+          "default": "minimal",
+          "enumDescriptions": [
+            "Show only notable modifiers such as static, final, abstract, or private",
+            "Show all explicit and inferred modifiers",
+            "Omit modifiers from hover signatures"
+          ],
+          "description": "Controls which modifiers are shown in hover signatures."
+        },
+        "groovy.hover.showAnnotations": {
+          "type": "boolean",
+          "default": true,
+          "description": "Display annotations on declarations in hover tooltips."
+        },
+        "groovy.hover.showInferredTypes": {
+          "type": "boolean",
+          "default": true,
+          "description": "Display inferred types for def declarations, closures, and dynamic expressions in hover tooltips."
+        },
+        "groovy.hover.showOverloadCount": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show the number of additional overloaded methods in method hover tooltips."
+        },
+        "groovy.hover.maxSubstitutionLength": {
+          "type": "integer",
+          "default": 28,
+          "minimum": 8,
+          "maximum": 120,
+          "description": "Maximum character length for inline generic type substitution display before collapsing."
+        },
+        "groovy.hover.evaluateConstants": {
+          "type": "boolean",
+          "default": true,
+          "description": "Display compile-time constant values in hover tooltips when available."
+        },
+        "groovy.hover.showAstTransformDetails": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show AST transformation details (such as @CompileStatic, @Immutable, or @Delegate) in hover tooltips."
+        },
+        "groovy.hover.literals": {
+          "type": "string",
+          "enum": [
+            "contextual",
+            "all",
+            "off"
+          ],
+          "default": "contextual",
+          "enumDescriptions": [
+            "Show hover details only for literals with extra context (such as hex values, GStrings, or map keys)",
+            "Show hover tooltips for all literals",
+            "Disable hover tooltips on literals"
+          ],
+          "description": "Controls when hover tooltips are shown for literals."
+        },
+        "groovy.hover.maxDocumentationLines": {
+          "type": "integer",
+          "default": 6,
+          "minimum": 1,
+          "maximum": 50,
+          "description": "Maximum number of documentation lines shown in a hover tooltip before truncation."
+        },
+        "groovy.hover.themeColors.enable": {
+          "type": "boolean",
+          "default": true,
+          "description": "Use VS Code theme color accents in hover headers while keeping documentation trust-isolated."
+        },
+        "groovy.hover.selectionRange.enable": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show expression type hover for short selected expressions (up to 3 lines and 200 characters)."
+        },
+        "groovy.hover.actions.enable": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show quick action links in the hover footer."
+        },
+        "groovy.hover.actions.run.enable": {
+          "type": "boolean",
+          "default": true,
+          "description": "Include Run and Debug action links in hover tooltips for runnable scripts and tests."
+        },
+        "groovy.hover.actions.gotoTypeDef.enable": {
+          "type": "boolean",
+          "default": true,
+          "description": "Include Go to Type Definition action links in hover tooltips."
+        },
+        "groovy.hover.actions.superMethod.enable": {
+          "type": "boolean",
+          "default": true,
+          "description": "Include Go to Super Method action links in hover tooltips for overriding methods."
+        },
+        "groovy.hover.actions.implementations.enable": {
+          "type": "boolean",
+          "default": true,
+          "description": "Include Implementations action links in hover tooltips."
+        },
+        "groovy.hover.actions.references.enable": {
+          "type": "boolean",
+          "default": true,
+          "description": "Include References action links in hover tooltips."
+        },
+        "groovy.hover.actions.showAst.enable": {
+          "type": "boolean",
+          "default": false,
+          "description": "Include a Show AST action link in hover tooltips."
         },
         "groovy.compilation.mode": {
           "type": "string",

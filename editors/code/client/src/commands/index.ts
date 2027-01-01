@@ -3,10 +3,14 @@
 
 import {
   ExtensionContext,
+  CancellationTokenSource,
   commands,
   Disposable,
   window,
+  workspace,
   Uri,
+  Position,
+  Selection,
   ProgressLocation,
   version,
 } from "vscode";
@@ -16,11 +20,21 @@ import { ExecuteCommandRequest } from "vscode-languageclient";
 import { UpdateService } from "../features/update/UpdateService";
 import { showStatusMenu, getStatusBarManager } from "../ui/statusBar";
 import { toggleDebugLogs, selectLogLevel } from "./logLevel";
-import { RETRY_DEPENDENCY_RESOLUTION } from "./constants";
+import {
+  NAVIGATE_TO_LOCATION_COMMAND,
+  RETRY_DEPENDENCY_RESOLUTION,
+  SHOW_EXPRESSION_TYPE_COMMAND,
+} from "./constants";
+import { executeNavigateToLocation } from "./navigateToLocation";
+import { executeShowExpressionType } from "./showExpressionType";
 import { registerJavaCommands } from "../java/commands";
 
 // Re-export command constants for backward compatibility
-export { RETRY_DEPENDENCY_RESOLUTION } from "./constants";
+export {
+  RETRY_DEPENDENCY_RESOLUTION,
+  NAVIGATE_TO_LOCATION_COMMAND,
+  SHOW_EXPRESSION_TYPE_COMMAND,
+} from "./constants";
 
 let updateService: UpdateService | null = null;
 let serverOutputChannel: import("vscode").OutputChannel | null = null;
@@ -243,6 +257,33 @@ export function registerCommands(
     },
   );
   disposables.push(retryDependencyResolutionCommand);
+
+  // Register validated hover navigation command (internal, not in Command Palette)
+  const navigateToLocationCommand = commands.registerCommand(
+    NAVIGATE_TO_LOCATION_COMMAND,
+    async (args: unknown) =>
+      executeNavigateToLocation(args, {
+        workspace,
+        window,
+        Uri,
+        Position,
+        Selection,
+      }),
+  );
+  disposables.push(navigateToLocationCommand);
+
+  // Register expression type inspection command (literal kept for manifest.test.ts regex check)
+  const showExpressionTypeCommand = commands.registerCommand(
+    "groovy.showExpressionType" satisfies typeof SHOW_EXPRESSION_TYPE_COMMAND,
+    async () =>
+      executeShowExpressionType({
+        window,
+        getClient,
+        requestInitialStart,
+        createCancellationTokenSource: () => new CancellationTokenSource(),
+      }),
+  );
+  disposables.push(showExpressionTypeCommand);
 
   // Register Java-related commands (configureJava, addFoojayResolver)
   registerJavaCommands(context);
