@@ -21,6 +21,7 @@ import com.github.albertocavalcante.gvy.gls.providers.hover.MetadataNodeRenderer
 import com.github.albertocavalcante.gvy.gls.providers.hover.MetadataNodeRenderer.renderPackageNode
 import com.github.albertocavalcante.gvy.gls.providers.hover.MethodCallDisplayFormatter.renderConstructorCallExpression
 import com.github.albertocavalcante.gvy.gls.providers.hover.MethodCallDisplayFormatter.renderMethodCallExpression
+import com.github.albertocavalcante.gvy.gls.providers.hover.injected.DocLinkReference
 import com.github.albertocavalcante.gvy.gls.providers.hover.model.BadgeTone
 import com.github.albertocavalcante.gvy.gls.providers.hover.model.DeclarationLookupDescriptor
 import com.github.albertocavalcante.gvy.gls.providers.hover.model.HoverModel
@@ -350,3 +351,179 @@ internal data class SourceDocTarget(
     val arity: Int? = null,
     val parameterTypes: List<String>? = null,
 )
+
+/**
+ * Resolves parsed `{@link}` / `{@linkplain}` references to workspace AST declarations or classpath [ClassNode]s.
+ */
+internal object DocLinkTargetResolver {
+    private val DEFAULT_PACKAGES = listOf("java.lang", "java.util", "java.io", "java.net", "groovy.lang", "groovy.util")
+    private val DEFAULT_CLASS_IMPORTS = mapOf(
+        "BigDecimal" to "java.math.BigDecimal",
+        "BigInteger" to "java.math.BigInteger",
+    )
+
+    fun resolve(
+        reference: DocLinkReference,
+        module: ModuleNode?,
+        lookupExternalClass: (String) -> ClassNode?,
+    ): ASTNode? {
+        val targetClass = if (reference.qualifier == null) {
+            findEnclosingClass(module, reference.docCommentEndLine, reference.followingDeclarationLine)
+        } else {
+            resolveClass(reference.qualifier, module, lookupExternalClass)
+        } ?: return null
+
+        val memberName = reference.member ?: return targetClass
+        return resolveMember(targetClass, memberName, reference.parameterTypes)
+    }
+
+    private fun findEnclosingClass(module: ModuleNode?, docCommentEndLine: Int, followingDeclLine: Int?): ClassNode? {
+        val groovyLine = docCommentEndLine + 1
+        val classes = module?.classes.orEmpty()
+        val explicit = classes.filterNot { it.isScript }
+
+        // If the doc comment immediately precedes a class declaration (including an inner class), resolve against it.
+        val attachedClass = followingDeclLine?.let { declLine ->
+            explicit.firstOrNull { it.lineNumber == declLine + 1 }
+        }
+        val containing = explicit
+            .filter { it.lineNumber in 1..groovyLine && it.lastLineNumber >= groovyLine }
+            .minByOrNull { it.lastLineNumber - it.lineNumber }
+        val scriptClass = classes.firstOrNull { it.isScript }
+        val followingClass = explicit.filter { it.lineNumber >= groovyLine }.minByOrNull { it.lineNumber }
+        // In scripts, a doc comment above a top-level script method targets the script class, not a later helper class.
+        return attachedClass
+            ?: containing
+            ?: if (scriptClass != null && followingDeclLine != null) scriptClass else (followingClass ?: scriptClass)
+    }
+
+    private fun resolveClass(
+        qualifier: String,
+        module: ModuleNode?,
+        lookupExternalClass: (String) -> ClassNode?,
+    ): ClassNode? = findModuleClass(module, qualifier)
+        ?: if ('.' in qualifier) {
+            resolveQualifiedOrNestedClass(qualifier, module, lookupExternalClass)
+        } else {
+            resolveSimpleClassName(qualifier, module, lookupExternalClass)
+        }
+
+    private fun findModuleClass(module: ModuleNode?, qualifier: String): ClassNode? {
+        val explicit = module?.classes.orEmpty().filterNot { it.isScript }
+        return explicit.firstOrNull { cls ->
+            cls.name == qualifier ||
+                cls.nameWithoutPackage == qualifier ||
+                cls.nameWithoutPackage.replace('$', '.') == qualifier
+        } ?: explicit.firstOrNull { cls ->
+            cls.nameWithoutPackage.substringAfterLast('$') == qualifier
+        }
+    }
+
+    private fun resolveSimpleClassName(
+        simpleName: String,
+        module: ModuleNode?,
+        lookupExternalClass: (String) -> ClassNode?,
+    ): ClassNode? {
+        val explicitImport = module?.imports.orEmpty().firstOrNull { imp ->
+            imp.alias == simpleName || imp.className?.substringAfterLast('.') == simpleName
+        }
+        explicitImport?.className?.let { fqn ->
+            return findModuleClass(module, fqn) ?: lookupExternalClass(fqn)
+        }
+        val currentPkg = module?.packageName?.trimEnd('.').orEmpty()
+        val candidateFqns = buildList {
+            DEFAULT_CLASS_IMPORTS[simpleName]?.let(::add)
+            if (currentPkg.isEmpty()) add(simpleName) else add("$currentPkg.$simpleName")
+            module?.starImports.orEmpty()
+                .mapNotNull { it.packageName?.trimEnd('.')?.takeIf(String::isNotEmpty) }
+                .forEach { add("$it.$simpleName") }
+            DEFAULT_PACKAGES.forEach { add("$it.$simpleName") }
+        }
+        return candidateFqns.firstNotNullOfOrNull { fqn -> findModuleClass(module, fqn) ?: lookupExternalClass(fqn) }
+    }
+
+    private fun resolveQualifiedOrNestedClass(
+        qualifier: String,
+        module: ModuleNode?,
+        lookupExternalClass: (String) -> ClassNode?,
+    ): ClassNode? {
+        loadQualifiedOrInnerClass(qualifier, lookupExternalClass)?.let { return it }
+        // Resolve nested type references whose outer prefix is imported or in scope (e.g. `Map.Entry`, `Outer.Inner`).
+        var dot = qualifier.indexOf('.')
+        while (dot > 0) {
+            val outerPrefix = qualifier.substring(0, dot)
+            val innerSuffix = qualifier.substring(dot + 1).replace('.', '$')
+            val outerClass = findModuleClass(module, outerPrefix)
+                ?: resolveSimpleClassName(outerPrefix, module, lookupExternalClass)
+            val nested = outerClass?.let { outer ->
+                val nestedFqn = "${outer.name}$$innerSuffix"
+                findModuleClass(module, nestedFqn) ?: lookupExternalClass(nestedFqn)
+            }
+            if (nested != null) return nested
+            dot = qualifier.indexOf('.', dot + 1)
+        }
+        return null
+    }
+
+    private fun loadQualifiedOrInnerClass(qualifier: String, lookupExternalClass: (String) -> ClassNode?): ClassNode? {
+        var candidate = qualifier
+        var resolved = lookupExternalClass(candidate)
+        while (resolved == null && '.' in candidate) {
+            val lastDot = candidate.lastIndexOf('.')
+            candidate = candidate.substring(0, lastDot) + '$' + candidate.substring(lastDot + 1)
+            resolved = lookupExternalClass(candidate)
+        }
+        return resolved
+    }
+
+    private fun resolveMember(owner: ClassNode, memberName: String, parameterTypes: List<String>?): ASTNode? {
+        val simpleOwner = owner.nameWithoutPackage.substringAfterLast('$')
+        if (parameterTypes != null) {
+            val candidates: List<MethodNode> = if (memberName == simpleOwner) {
+                owner.declaredConstructors.orEmpty()
+            } else {
+                owner.getMethods(memberName).orEmpty()
+            }
+            val matching = candidates.filter { matchesParameterTypes(it.parameters, parameterTypes) }
+            return matching.firstOrNull { !it.isSynthetic } ?: matching.firstOrNull()
+        }
+        val declaredMethod = owner.getDeclaredMethods(memberName).orEmpty().firstOrNull { !it.isSynthetic }
+        val inheritedMethod = owner.getMethods(memberName).orEmpty().firstOrNull { !it.isSynthetic }
+        val constructor = if (memberName == simpleOwner) owner.declaredConstructors.orEmpty().firstOrNull() else null
+        return declaredMethod
+            ?: inheritedMethod
+            ?: constructor
+            ?: owner.getProperty(memberName)
+            ?: owner.getField(memberName)
+            ?: owner.getDeclaredField(memberName)
+    }
+
+    private fun matchesParameterTypes(parameters: Array<Parameter>, expected: List<String>): Boolean {
+        if (parameters.size != expected.size) return false
+        return parameters.indices.all { idx ->
+            val actual = normalizeAstType(parameters[idx].type)
+            val target = expected[idx]
+            if ('.' in target) actual == target else simpleErasedName(actual) == target
+        }
+    }
+
+    private fun normalizeAstType(type: ClassNode): String {
+        var current = type.redirect()
+        var dims = 0
+        while (current.isArray) {
+            dims++
+            current = current.componentType.redirect()
+        }
+        return current.name + "[]".repeat(dims)
+    }
+
+    private fun simpleErasedName(qualified: String): String {
+        var base = qualified
+        var dims = 0
+        while (base.endsWith("[]")) {
+            base = base.removeSuffix("[]")
+            dims++
+        }
+        return base.substringAfterLast('.').substringAfterLast('$') + "[]".repeat(dims)
+    }
+}

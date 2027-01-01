@@ -7,8 +7,11 @@ import com.github.albertocavalcante.groovyparser.ast.GroovyAstModel
 import com.github.albertocavalcante.groovyparser.ast.findNodeAt
 import com.github.albertocavalcante.groovyparser.ast.isHoverable
 import com.github.albertocavalcante.groovyparser.ast.resolveToDefinition
+import com.github.albertocavalcante.groovyparser.tokens.GroovyTokenIndex
+import com.github.albertocavalcante.groovyparser.tokens.TokenContext
 import com.github.albertocavalcante.gvy.gls.compilation.CompiledDocumentSnapshot
 import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
+import com.github.albertocavalcante.gvy.gls.config.GroovyMode
 import com.github.albertocavalcante.gvy.gls.config.ModeResolver
 import com.github.albertocavalcante.gvy.gls.converters.toGroovyPosition
 import com.github.albertocavalcante.gvy.gls.documentation.DocExtractor
@@ -19,8 +22,13 @@ import com.github.albertocavalcante.gvy.gls.errors.InvalidPositionException
 import com.github.albertocavalcante.gvy.gls.errors.NodeNotFoundAtPositionException
 import com.github.albertocavalcante.gvy.gls.errors.SymbolResolutionException
 import com.github.albertocavalcante.gvy.gls.errors.invalidPosition
+import com.github.albertocavalcante.gvy.gls.providers.hover.injected.DocLinkReference
+import com.github.albertocavalcante.gvy.gls.providers.hover.injected.InjectedCommentKind
+import com.github.albertocavalcante.gvy.gls.providers.hover.injected.InjectedHoverContext
+import com.github.albertocavalcante.gvy.gls.providers.hover.injected.InjectedHoverDispatcher
 import com.github.albertocavalcante.gvy.gls.providers.hover.model.CrossFileSourceReader
 import com.github.albertocavalcante.gvy.gls.providers.hover.model.DocumentationInheritance
+import com.github.albertocavalcante.gvy.gls.providers.hover.model.HoverModel
 import com.github.albertocavalcante.gvy.gls.providers.hover.model.HoverRenderProfile
 import com.github.albertocavalcante.gvy.gls.providers.hover.model.HoverRenderer
 import com.github.albertocavalcante.gvy.gls.providers.hover.model.SemanticNote
@@ -47,6 +55,7 @@ import com.github.albertocavalcante.gvy.gls.sources.SourceDocMemberKind
 import com.github.albertocavalcante.gvy.gls.sources.SourceNavigator
 import com.github.albertocavalcante.gvy.gls.utils.TextIndex
 import com.github.albertocavalcante.gvy.gls.utils.rethrowIfCancellationOrError
+import com.github.albertocavalcante.gvy.source.Utf16Offset
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -67,6 +76,7 @@ import org.codehaus.groovy.ast.expr.PropertyExpression
 import org.codehaus.groovy.ast.expr.VariableExpression
 import org.eclipse.lsp4j.Hover
 import org.eclipse.lsp4j.Position
+import org.eclipse.lsp4j.Range
 import java.io.IOException
 import java.net.URI
 
@@ -193,27 +203,73 @@ class HoverProvider(
         val compiled = snapshot ?: compilationService.getCompiledSnapshot(documentUri)
         val source = compiled?.sourceText ?: documentProvider.get(documentUri) ?: return null
         val index = TextIndex(source)
+        if (!index.isValidPosition(position)) return null
+
         val parseResult = compiled?.parseResult ?: compilationService.getParseResult(documentUri)
-        if (!isHoverPosition(index, position, parseResult?.tokenIndex)) return null
-        val groovyPosition = checkNotNull(index.codePointPosition(position)).toGroovyPosition()
-        val selected = resolveHoverNode(documentUri, groovyPosition, compiled)
-        val node = selected?.let { parameterTypeHoverNode(it, index, position) }
-        return if (node == null || !node.isHoverable()) {
-            null
-        } else {
-            createHoverContent(
-                node,
-                HoverRenderRequest(
-                    documentUri = documentUri,
-                    snapshot = compiled,
-                    sourceText = source,
-                    reliableSource = parseResult?.isSuccessful == true && !parseResult.outcome.isDegraded,
-                    renderProfile = renderProfile,
-                ),
-            )?.apply {
-                range = range?.let { index.utf16Range(it) } ?: hoverIdentifierRange(index, position)
-            }
+        val tokens = parseResult?.tokenIndex
+        val request = HoverRenderRequest(
+            documentUri = documentUri,
+            snapshot = compiled,
+            sourceText = source,
+            reliableSource = parseResult?.isSuccessful == true && !parseResult.outcome.isDegraded,
+            renderProfile = renderProfile,
+            tokens = tokens,
+        )
+        val injectedContext = buildInjectedHoverContext(compilationService, request, index, position) { r, rng ->
+            resolveDocLinkModel(r, rng, request)
         }
+        val injected = DEFAULT_INJECTED_DISPATCHER.provideHover(injectedContext)
+        return when {
+            injected != null -> HoverRenderer.render(injected, renderProfile)
+            !isHoverPosition(index, position, tokens) -> null
+            else -> resolveHostHover(index, position, request)
+        }
+    }
+
+    private suspend fun resolveHostHover(index: TextIndex, position: Position, request: HoverRenderRequest): Hover? {
+        val groovyPosition = checkNotNull(index.codePointPosition(position)).toGroovyPosition()
+        val selected = resolveHoverNode(request.documentUri, groovyPosition, request.snapshot)
+        val node = selected?.let { parameterTypeHoverNode(it, index, position) }
+        if (node == null || !node.isHoverable()) return null
+        return createHoverContent(node, request)?.apply {
+            range = range?.let { index.utf16Range(it) } ?: hoverIdentifierRange(index, position)
+        }
+    }
+
+    private suspend fun resolveDocLinkModel(
+        reference: DocLinkReference,
+        range: Range,
+        request: HoverRenderRequest,
+    ): HoverModel? {
+        val currentModule = module(request.documentUri, request.snapshot)
+        val targetNode = DocLinkTargetResolver.resolve(reference, currentModule) { fqn ->
+            lookupExternalDocLinkClass(compilationService, documentProvider, fqn, request.documentUri)
+        } ?: return null
+
+        val astModel = request.snapshot?.parseResult?.astModel ?: compilationService.getAstModel(request.documentUri)
+        val baseModel = contentGenerator.generateHoverModel(targetNode, currentModule, astModel, request.sourceText)
+            ?: return null
+        val hoverContext = HoverContext(
+            moduleNode = currentModule,
+            contentGenerator = contentGenerator,
+            documentUri = request.documentUri,
+            astModel = astModel,
+            reliableSource = request.reliableSource,
+            sourceText = request.sourceText,
+        )
+        val enrichment = try {
+            resolveHoverDocumentation(targetNode, targetNode, hoverContext, request)
+        } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
+            rethrowIfCancellationOrError(e)
+            logger.debug(e) { "Failed to enrich doc-link hover documentation" }
+            HoverDocEnrichment()
+        }
+        return baseModel.applyHoverDocumentationEnrichment(
+            doc = enrichment.doc,
+            inheritedFrom = enrichment.inheritedFrom,
+            statusNoticeOverride = HoverSourceDocCache.LOADING_NOTICE.takeIf { enrichment.loading },
+            clearExistingDoc = enrichment.clearExistingDoc,
+        ).copy(range = range)
     }
 
     private suspend fun ensureAstPrepared(documentUri: URI) {
@@ -275,73 +331,6 @@ class HoverProvider(
 
     private fun module(documentUri: URI, snapshot: CompiledDocumentSnapshot?): ModuleNode? =
         if (snapshot != null) snapshot.parseResult.ast else compilationService.getAst(documentUri) as? ModuleNode
-
-    private fun findImportNodeAtLine(module: ModuleNode?, lspLine: Int): ImportNode? {
-        module ?: return null
-        val groovyLine = lspLine + 1
-
-        // NOTE: Heuristic / tradeoff:
-        // We match ImportNode by its start line to detect "hover inside import". This is intentionally simple,
-        // but could be wrong for unusual formatting (multi-line imports) or synthetic imports. If this becomes
-        // a real-world issue, prefer a position-aware import range check (requires reliable end coordinates).
-        val allImports = sequenceOf(
-            module.imports?.asSequence() ?: emptySequence(),
-            module.starImports?.asSequence() ?: emptySequence(),
-            module.staticImports?.values?.asSequence() ?: emptySequence(),
-            module.staticStarImports?.values?.asSequence() ?: emptySequence(),
-        ).flatten()
-
-        return allImports.firstOrNull { it.lineNumber == groovyLine }
-    }
-
-    private fun resolveWithVisitor(
-        node: ASTNode,
-        visitor: GroovyAstModel,
-        symbolTable: com.github.albertocavalcante.groovyparser.ast.SymbolTable,
-    ): ASTNode = when (node) {
-        is ClassNode -> {
-            // For hover, prefer the import statement container when hovering inside an import.
-            // This provides a more intuitive hover (shows the full import text), while definition still
-            // resolves the referenced class via definition/type definition.
-            val parent = visitor.getParent(node)
-            if (parent is ImportNode) parent else node
-        }
-
-        is VariableExpression -> resolveVariable(node, visitor, symbolTable)
-        is ConstantExpression -> resolveFallback(node, visitor)
-        else -> node
-    }
-
-    private fun resolveVariable(
-        node: VariableExpression,
-        visitor: GroovyAstModel,
-        symbolTable: com.github.albertocavalcante.groovyparser.ast.SymbolTable,
-    ): ASTNode {
-        // If it's a declaration, return the DeclarationExpression for richer hover info
-        val parent = visitor.getParent(node)
-        if (parent is DeclarationExpression && parent.leftExpression == node) {
-            return parent // Return parent so GroovySemantics can resolve the type
-        }
-
-        // The implicit `this` receiver of `foo(...)` shares the method name's position; hovering the name
-        // means the call, not the script class `this` resolves to.
-        if (parent is MethodCallExpression && parent.isImplicitThis && parent.objectExpression === node) {
-            return parent
-        }
-
-        // Otherwise resolve to definition
-        return node.resolveToDefinition(visitor, symbolTable, strict = false) ?: node
-    }
-
-    private fun resolveFallback(node: ASTNode, visitor: GroovyAstModel?): ASTNode {
-        if (node is ConstantExpression) {
-            val parent = visitor?.getParent(node)
-            if (parent is MethodCallExpression && parent.method == node) {
-                return parent
-            }
-        }
-        return node
-    }
 
     /**
      * Create hover content using the strategy pattern with documentation enhancement, rendering once at the boundary.
@@ -603,6 +592,8 @@ class HoverProvider(
     }
 
     private companion object {
+        val DEFAULT_INJECTED_DISPATCHER: InjectedHoverDispatcher = InjectedHoverDispatcher()
+
         /**
          * The default workspace-independent strategies (order matters: more specific first, fallback last).
          * Stateless, so one list serves every provider; production builds a provider for each hover request.
@@ -630,6 +621,7 @@ private data class HoverRenderRequest(
     val sourceText: String,
     val reliableSource: Boolean,
     val renderProfile: HoverRenderProfile,
+    val tokens: GroovyTokenIndex? = null,
 )
 
 private data class DirectDocResolution(val doc: Documentation, val fromAuthoritativeOpenBuffer: Boolean = false)
@@ -701,6 +693,163 @@ private fun ASTNode.isDeclaredInAnotherModule(current: ModuleNode?): Boolean {
     val declaring = declaringModuleOf(this)
     return when {
         this is ClassNode -> declaring !== current
-        else -> declaring != null && current != null && declaring !== current
+        else -> current != null && declaring !== current
     }
+}
+
+private fun lookupExternalDocLinkClass(
+    compilationService: GroovyCompilationService,
+    documentProvider: DocumentProvider,
+    fqn: String,
+    excludeUri: URI,
+): ClassNode? {
+    val candidateUris = LinkedHashSet<URI>().apply {
+        addAll(documentProvider.getAllUris())
+        addAll(compilationService.compilationCacheService.getCachedUris())
+        remove(excludeUri)
+    }
+    for (uri in candidateUris) {
+        val mod = compilationService.getAst(uri) as? ModuleNode ?: continue
+        val found = mod.classes.firstOrNull { cls -> !cls.isScript && cls.name == fqn }
+        if (found != null) return found
+    }
+    return if (compilationService.findClasspathClass(fqn) == null) {
+        null
+    } else {
+        compilationService.classpathService.loadClass(fqn)?.let(ClassFileClassNodes::of)
+    }
+}
+
+private fun isJenkinsFileForHover(compilationService: GroovyCompilationService, documentUri: URI): Boolean {
+    val jenkinsCapabilities = compilationService.workspaceManager.getJenkinsCapabilities()
+    if (jenkinsCapabilities != null) {
+        return ModeResolver.fromConfig(compilationService.serverConfiguration, jenkinsCapabilities)
+            .isJenkinsModeEnabled(documentUri)
+    }
+    return when (compilationService.serverConfiguration.groovyMode) {
+        GroovyMode.JENKINS -> true
+        GroovyMode.GROOVY -> false
+        GroovyMode.AUTO -> hasJenkinsFileName(documentUri)
+    }
+}
+
+private fun hasJenkinsFileName(documentUri: URI): Boolean {
+    val fileName = documentUri.path?.substringAfterLast('/').orEmpty()
+    return fileName == "Jenkinsfile" ||
+        fileName.startsWith("Jenkinsfile.") ||
+        fileName.endsWith(".jenkinsfile") ||
+        fileName.endsWith(".jenkins")
+}
+
+private fun enclosingStringRange(tokens: GroovyTokenIndex?, offset: Int): IntRange? {
+    val span = tokens?.tokenAt(Utf16Offset(offset)) ?: return null
+    if (span.context != TokenContext.StringLiteral || span.start >= span.end) return null
+    return span.start until span.end
+}
+
+private fun enclosingCommentInfo(tokens: GroovyTokenIndex?, offset: Int): Pair<IntRange, InjectedCommentKind>? {
+    val span = tokens?.tokenAt(Utf16Offset(offset)) ?: return null
+    if (span.start >= span.end) return null
+    val kind = when (span.context) {
+        TokenContext.LineComment -> InjectedCommentKind.LINE
+        TokenContext.BlockComment -> InjectedCommentKind.BLOCK
+        else -> return null
+    }
+    return (span.start until span.end) to kind
+}
+
+private fun buildInjectedHoverContext(
+    compilationService: GroovyCompilationService,
+    request: HoverRenderRequest,
+    index: TextIndex,
+    position: Position,
+    resolveDocLink: suspend (DocLinkReference, Range) -> HoverModel?,
+): InjectedHoverContext {
+    val tokens = request.tokens
+    val offset = index.offsetOf(position)
+    val stringRange = enclosingStringRange(tokens, offset)
+    val commentInfo = enclosingCommentInfo(tokens, offset)
+    return InjectedHoverContext(
+        sourceText = request.sourceText,
+        utf16Offset = offset,
+        position = position,
+        isInComment = tokens?.isInComment(offset) == true,
+        isInString = tokens?.isInString(offset) == true,
+        isJenkinsFile = isJenkinsFileForHover(compilationService, request.documentUri),
+        textIndex = index,
+        hasLexerTokenInfo = tokens != null,
+        enclosingStringRange = stringRange,
+        enclosingCommentRange = commentInfo?.first,
+        commentKind = commentInfo?.second,
+        isCodeAt = { off -> tokens == null || tokens.tokenAt(Utf16Offset(off))?.context == TokenContext.Code },
+        stringLiteralRangeAt = tokens?.let { tok -> { off -> enclosingStringRange(tok, off) } },
+        resolveDocLink = resolveDocLink,
+    )
+}
+
+private fun findImportNodeAtLine(module: ModuleNode?, lspLine: Int): ImportNode? {
+    module ?: return null
+    val groovyLine = lspLine + 1
+
+    // NOTE: Heuristic / tradeoff:
+    // We match ImportNode by its start line to detect "hover inside import". This is intentionally simple,
+    // but could be wrong for unusual formatting (multi-line imports) or synthetic imports. If this becomes
+    // a real-world issue, prefer a position-aware import range check (requires reliable end coordinates).
+    val allImports = sequenceOf(
+        module.imports?.asSequence() ?: emptySequence(),
+        module.starImports?.asSequence() ?: emptySequence(),
+        module.staticImports?.values?.asSequence() ?: emptySequence(),
+        module.staticStarImports?.values?.asSequence() ?: emptySequence(),
+    ).flatten()
+
+    return allImports.firstOrNull { it.lineNumber == groovyLine }
+}
+
+private fun resolveWithVisitor(
+    node: ASTNode,
+    visitor: GroovyAstModel,
+    symbolTable: com.github.albertocavalcante.groovyparser.ast.SymbolTable,
+): ASTNode = when (node) {
+    is ClassNode -> {
+        // For hover, prefer the import statement container when hovering inside an import.
+        // This provides a more intuitive hover (shows the full import text), while definition still
+        // resolves the referenced class via definition/type definition.
+        val parent = visitor.getParent(node)
+        if (parent is ImportNode) parent else node
+    }
+
+    is VariableExpression -> resolveVariable(node, visitor, symbolTable)
+    is ConstantExpression -> resolveFallback(node, visitor)
+    else -> node
+}
+
+private fun resolveVariable(
+    node: VariableExpression,
+    visitor: GroovyAstModel,
+    symbolTable: com.github.albertocavalcante.groovyparser.ast.SymbolTable,
+): ASTNode {
+    // If it's a declaration, return the DeclarationExpression for richer hover info
+    val parent = visitor.getParent(node)
+    if (parent is DeclarationExpression && parent.leftExpression == node) {
+        return parent // Return parent so GroovySemantics can resolve the type
+    }
+
+    // The implicit `this` receiver of `foo(...)` shares the method name's position; hovering the name
+    // means the call, not the script class `this` resolves to.
+    if (parent is MethodCallExpression && parent.isImplicitThis && parent.objectExpression === node) {
+        return parent
+    }
+
+    // Otherwise resolve to definition
+    return node.resolveToDefinition(visitor, symbolTable, strict = false) ?: node
+}
+
+private fun resolveFallback(node: ASTNode, visitor: GroovyAstModel?): ASTNode {
+    if (node is ConstantExpression) {
+        val parent = visitor?.getParent(node)
+        if (parent is MethodCallExpression && parent.method == node) {
+            return parent
+        }
+    }
+    return node
 }

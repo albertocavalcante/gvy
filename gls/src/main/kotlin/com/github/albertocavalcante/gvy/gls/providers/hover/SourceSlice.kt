@@ -4,17 +4,10 @@
 package com.github.albertocavalcante.gvy.gls.providers.hover
 
 private const val MAX_SOURCE_SLICE_LENGTH = 256
-private const val MIN_SLASHY_LENGTH = 2
-private const val MIN_DOLLAR_SLASHY_LENGTH = 4
 private const val MAX_UNICODE_DECODED_ITEMS = 4
 private val UNICODE_ESCAPE_REGEX = Regex("""\\u([0-9a-fA-F]{4})""")
 
-internal data class SourceSlice(
-    val preview: String,
-    val isSlashyRegex: Boolean,
-    val isDollarSlashyRegex: Boolean,
-    val unicodeEscapes: List<String> = emptyList(),
-)
+internal data class SourceSlice(val preview: String, val unicodeEscapes: List<String> = emptyList())
 
 /**
  * Extracts a bounded source preview and regex-delimiter metadata for an AST node range,
@@ -46,17 +39,8 @@ private fun extractSingleLineSlice(line: String, startCol: Int, endCol: Int): So
     val to = codePointColumnToUtf16(line, endCol).coerceAtLeast(from)
     val trimmed = line.substring(from, to).trim()
     if (trimmed.isEmpty()) return null
-    val isDollarSlashy = trimmed.length >= MIN_DOLLAR_SLASHY_LENGTH &&
-        trimmed.startsWith("$/") &&
-        trimmed.endsWith("/$")
-    val isSlashy = !isDollarSlashy &&
-        trimmed.length >= MIN_SLASHY_LENGTH &&
-        trimmed.startsWith("/") &&
-        trimmed.endsWith("/")
     return SourceSlice(
         preview = truncatePreview(trimmed),
-        isSlashyRegex = isSlashy,
-        isDollarSlashyRegex = isDollarSlashy,
         unicodeEscapes = extractUnicodeEscapes(trimmed),
     )
 }
@@ -73,11 +57,6 @@ private fun extractMultiLineSlice(
     val lastLine = lines[lastIndex]
     val lastSegment = lastLine.substring(0, codePointColumnToUtf16(lastLine, endCol))
 
-    val firstTrimmed = firstSegment.trimStart()
-    val lastTrimmed = lastSegment.trimEnd()
-    val isDollarSlashy = firstTrimmed.startsWith("$/") && lastTrimmed.endsWith("/$")
-    val isSlashy = !isDollarSlashy && firstTrimmed.startsWith("/") && lastTrimmed.endsWith("/")
-
     val previewRaw = buildString {
         append(firstSegment)
         for (i in (firstIndex + 1) until lastIndex) {
@@ -92,8 +71,6 @@ private fun extractMultiLineSlice(
     val escapes = collectMultiLineUnicodeEscapes(firstSegment, lines, firstIndex, lastIndex, lastSegment)
     return SourceSlice(
         preview = truncatePreview(previewRaw),
-        isSlashyRegex = isSlashy,
-        isDollarSlashyRegex = isDollarSlashy,
         unicodeEscapes = escapes,
     )
 }
