@@ -88,7 +88,10 @@ class SymbolIndexingService(
 
         /** Detached class FQNs (top-level and named nested) and paths; built before the ownership fence. */
         val declaredPaths: Map<String, List<Path>> = classes
-            .filterNot { it.name.substringAfterLast('$').firstOrNull()?.isDigit() == true }
+            .filterNot { symbol ->
+                symbol.node.outerClass != null &&
+                    symbol.name.split('$').drop(1).any { it.firstOrNull()?.isDigit() == true }
+            }
             .mapNotNull { symbol ->
                 runCatching { Path.of(symbol.uri) }.getOrNull()?.let { symbol.fullyQualifiedName to it }
             }.groupBy({ it.first }, { it.second })

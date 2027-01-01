@@ -589,6 +589,28 @@ class WorkspaceCompileScopeTest {
     }
 
     @Test
+    fun `closed caller waiting for renamed class resolves once declaring file is renamed on disk`(): Unit =
+        runBlocking {
+            val declaring = write("Shapes.groovy", "class Circle {\n    def area() { 1 }\n}\n")
+            val calling = write("Uses.groovy", "class Uses {\n    def run() { new Circle().area() }\n}\n")
+            workspace.initializeWorkspace(root)
+            compiler.compileWorkspace()
+
+            // Step 1: caller switches to Disc first (unresolved; before.references.neededBy(Uses) drops Shapes).
+            write("Uses.groovy", "class Uses {\n    def run() { new Disc().area() }\n}\n")
+            compiler.refreshFromDisk(listOf(calling))
+            assertEquals(emptySet(), filesReferencing("area", declaring), "precondition: Disc is unresolved")
+
+            // Step 2: Shapes renames Circle -> Disc; afterChanged.references.neededBy(Uses) brings Uses back.
+            worker.compiles.clear()
+            write("Shapes.groovy", "class Disc {\n    def area() { 1 }\n}\n")
+            compiler.refreshFromDisk(listOf(declaring))
+
+            assertTrue(calling in worker.compiles.keys, "caller must recompile via post-rename neededBy")
+            assertEquals(setOf(calling), filesReferencing("area", declaring))
+        }
+
+    @Test
     fun `body-only and comment-only edits in closed file do not recompile closed dependents`(): Unit = runBlocking {
         val declaring = write("Shapes.groovy", "class Circle {\n    def area() { 1 }\n}\n")
         val calling = write("Uses.groovy", "class Uses {\n    def run() { new Circle().area() }\n}\n")

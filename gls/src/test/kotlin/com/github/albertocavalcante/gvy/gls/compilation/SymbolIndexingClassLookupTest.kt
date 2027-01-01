@@ -198,6 +198,9 @@ class SymbolIndexingClassLookupTest {
         assertEquals(listOf(oddPath), service.classLocator.find("p.Outer${'$'}In", null).map { it.path })
         assertEquals(listOf(oddPath), service.classLocator.find("p.Outer${'$'}Mid${'$'}Deep", null).map { it.path })
         assertTrue(service.classLocator.find("p.Outer${'$'}1", null).isEmpty(), "anonymous inner classes stay out")
+        val dollarTop = write("DollarTop.groovy", "package p\nclass Foo${'$'}1 {}\n")
+        service.indexFile(dollarTop)
+        assertEquals(listOf(Path.of(dollarTop)), service.classLocator.find("p.Foo${'$'}1", null).map { it.path })
         assertTrue(service.classLocator.find("p.Outer${'$'}Missing", null).isEmpty())
     }
 

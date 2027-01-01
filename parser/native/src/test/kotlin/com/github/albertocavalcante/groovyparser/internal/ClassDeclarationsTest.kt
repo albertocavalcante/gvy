@@ -44,6 +44,7 @@ class ClassDeclarationsTest {
         assertFalse(sourceDeclaresClass("class Other {}", "Holder.groovy", "Holder", DEFAULT_MAX_NESTING) {})
         assertTrue(sourceDeclaresClass("class Other {}", "Holder.groovy", "Other", DEFAULT_MAX_NESTING) {})
         assertTrue(sourceDeclaresClass("println 1", "Holder.groovy", "Holder", DEFAULT_MAX_NESTING) {})
+        assertFalse(sourceDeclaresClass("println 1", "Other.groovy", "Holder", DEFAULT_MAX_NESTING) {})
         assertTrue(sourceDeclaresClass("println 1\nclass Other {}", "Holder.groovy", "Holder", DEFAULT_MAX_NESTING) {})
         assertTrue(
             sourceDeclaresClass("package a\n@interface MyAnno {}", "MyAnno.groovy", "a.MyAnno", DEFAULT_MAX_NESTING) {},

@@ -98,7 +98,10 @@ internal fun sourceDeclaresClass(
     val simpleName = className.substringAfterLast('.')
     val scan = scanSourceTypes(source, checkCancelled)
     val fastAccept = scan.packageName == expectedPackage &&
-        (simpleName in scan.topLevelTypes || !scan.hasAnyType)
+        (
+            simpleName in scan.topLevelTypes ||
+                (!scan.hasAnyType && sourceName.substringBeforeLast('.') == simpleName)
+            )
     return fastAccept || conversionDeclaresClass(source, sourceName, className, maxNesting, checkCancelled)
 }
 
