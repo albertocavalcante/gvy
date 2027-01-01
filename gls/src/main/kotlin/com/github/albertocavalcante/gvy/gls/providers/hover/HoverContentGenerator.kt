@@ -363,19 +363,27 @@ internal object DocLinkTargetResolver {
     )
     private val PRIMITIVE_TYPES = setOf("boolean", "byte", "short", "char", "int", "long", "float", "double")
 
+    private class ResolutionScope(
+        val module: ModuleNode?,
+        val enclosingClass: ClassNode?,
+        val lookupExternalClass: suspend (String) -> ClassNode?,
+    )
+
     suspend fun resolve(
         reference: DocLinkReference,
         module: ModuleNode?,
         lookupExternalClass: suspend (String) -> ClassNode?,
     ): ASTNode? {
+        val enclosingClass = findEnclosingClass(module, reference.docCommentEndLine, reference.followingDeclarationLine)
+        val scope = ResolutionScope(module, enclosingClass, lookupExternalClass)
         val targetClass = if (reference.qualifier == null) {
-            findEnclosingClass(module, reference.docCommentEndLine, reference.followingDeclarationLine)
+            enclosingClass
         } else {
-            resolveClass(reference.qualifier, module, lookupExternalClass)
+            resolveClass(reference.qualifier, scope)
         } ?: return null
 
         val memberName = reference.member ?: return targetClass
-        return resolveMember(targetClass, memberName, reference.parameterTypes, module, lookupExternalClass)
+        return resolveMember(targetClass, memberName, reference.parameterTypes, scope)
     }
 
     private fun findEnclosingClass(module: ModuleNode?, docCommentEndLine: Int, followingDeclLine: Int?): ClassNode? {
@@ -400,16 +408,13 @@ internal object DocLinkTargetResolver {
             ?: if (scriptClass != null && followingDeclLine != null) scriptClass else (followingClass ?: scriptClass)
     }
 
-    private suspend fun resolveClass(
-        qualifier: String,
-        module: ModuleNode?,
-        lookupExternalClass: suspend (String) -> ClassNode?,
-    ): ClassNode? = findModuleClass(module, qualifier)
-        ?: if ('.' in qualifier) {
-            resolveQualifiedOrNestedClass(qualifier, module, lookupExternalClass)
-        } else {
-            resolveSimpleClassName(qualifier, module, lookupExternalClass)
-        }
+    private suspend fun resolveClass(qualifier: String, scope: ResolutionScope): ClassNode? = if ('.' in qualifier) {
+        findModuleClass(scope.module, qualifier) ?: resolveQualifiedOrNestedClass(qualifier, scope)
+    } else {
+        findLexicalNestedClass(scope.module, scope.enclosingClass, qualifier)
+            ?: findModuleClass(scope.module, qualifier)
+            ?: resolveSimpleClassName(qualifier, scope)
+    }
 
     private fun findModuleClass(module: ModuleNode?, qualifier: String): ClassNode? {
         val explicit = module?.classes.orEmpty().filterNot { it.isScript }
@@ -417,22 +422,17 @@ internal object DocLinkTargetResolver {
             cls.name == qualifier ||
                 cls.nameWithoutPackage == qualifier ||
                 cls.nameWithoutPackage.replace('$', '.') == qualifier
-        } ?: explicit.firstOrNull { cls ->
-            cls.nameWithoutPackage.substringAfterLast('$') == qualifier
         }
     }
 
-    private suspend fun resolveSimpleClassName(
-        simpleName: String,
-        module: ModuleNode?,
-        lookupExternalClass: suspend (String) -> ClassNode?,
-    ): ClassNode? {
+    private suspend fun resolveSimpleClassName(simpleName: String, scope: ResolutionScope): ClassNode? {
+        val module = scope.module
         val explicitImport = module?.imports.orEmpty().firstOrNull { imp ->
             val visibleName = imp.alias?.takeIf { it.isNotBlank() } ?: imp.className?.substringAfterLast('.')
             visibleName == simpleName
         }
         explicitImport?.className?.let { fqn ->
-            return findModuleClass(module, fqn) ?: lookupExternalClass(fqn)
+            return findModuleClass(module, fqn) ?: scope.lookupExternalClass(fqn)
         }
         val currentPkg = module?.packageName?.trimEnd('.').orEmpty()
         val candidateFqns = buildList {
@@ -444,28 +444,25 @@ internal object DocLinkTargetResolver {
             DEFAULT_PACKAGES.forEach { add("$it.$simpleName") }
         }
         for (fqn in candidateFqns) {
-            val found = findModuleClass(module, fqn) ?: lookupExternalClass(fqn)
+            val found = findModuleClass(module, fqn) ?: scope.lookupExternalClass(fqn)
             if (found != null) return found
         }
         return null
     }
 
-    private suspend fun resolveQualifiedOrNestedClass(
-        qualifier: String,
-        module: ModuleNode?,
-        lookupExternalClass: suspend (String) -> ClassNode?,
-    ): ClassNode? {
-        loadQualifiedOrInnerClass(qualifier, lookupExternalClass)?.let { return it }
-        // Resolve nested type references whose outer prefix is imported or in scope (e.g. `Map.Entry`, `Outer.Inner`).
+    private suspend fun resolveQualifiedOrNestedClass(qualifier: String, scope: ResolutionScope): ClassNode? {
+        loadQualifiedOrInnerClass(qualifier, scope.lookupExternalClass)?.let { return it }
+        // Resolve nested type references whose outer prefix is imported or in lexical scope (e.g. `Map.Entry`).
         var dot = qualifier.indexOf('.')
         while (dot > 0) {
             val outerPrefix = qualifier.substring(0, dot)
             val innerSuffix = qualifier.substring(dot + 1).replace('.', '$')
-            val outerClass = findModuleClass(module, outerPrefix)
-                ?: resolveSimpleClassName(outerPrefix, module, lookupExternalClass)
+            val outerClass = findLexicalNestedClass(scope.module, scope.enclosingClass, outerPrefix)
+                ?: findModuleClass(scope.module, outerPrefix)
+                ?: resolveSimpleClassName(outerPrefix, scope)
             val nested = outerClass?.let { outer ->
                 val nestedFqn = "${outer.name}$$innerSuffix"
-                findModuleClass(module, nestedFqn) ?: lookupExternalClass(nestedFqn)
+                findModuleClass(scope.module, nestedFqn) ?: scope.lookupExternalClass(nestedFqn)
             }
             if (nested != null) return nested
             dot = qualifier.indexOf('.', dot + 1)
@@ -491,14 +488,11 @@ internal object DocLinkTargetResolver {
         owner: ClassNode,
         memberName: String,
         parameterTypes: List<String>?,
-        module: ModuleNode?,
-        lookupExternalClass: suspend (String) -> ClassNode?,
+        scope: ResolutionScope,
     ): ASTNode? {
         val simpleOwner = owner.nameWithoutPackage.substringAfterLast('$')
         if (parameterTypes != null) {
-            val resolvedTargets = parameterTypes.map { raw ->
-                resolveParameterTypeTarget(raw, module, lookupExternalClass)
-            }
+            val resolvedTargets = parameterTypes.map { raw -> resolveParameterTypeTarget(raw, scope) }
             val candidates: List<MethodNode> = if (memberName == simpleOwner) {
                 owner.declaredConstructors.orEmpty()
             } else {
@@ -518,11 +512,7 @@ internal object DocLinkTargetResolver {
             ?: owner.getDeclaredField(memberName)
     }
 
-    private suspend fun resolveParameterTypeTarget(
-        rawType: String,
-        module: ModuleNode?,
-        lookupExternalClass: suspend (String) -> ClassNode?,
-    ): Pair<String, String?> {
+    private suspend fun resolveParameterTypeTarget(rawType: String, scope: ResolutionScope): Pair<String, String?> {
         var base = rawType
         var dims = 0
         while (base.endsWith("[]")) {
@@ -532,7 +522,7 @@ internal object DocLinkTargetResolver {
         val arraySuffix = "[]".repeat(dims)
         val resolvedFqn = when {
             base in PRIMITIVE_TYPES -> "$base$arraySuffix"
-            else -> resolveClass(base, module, lookupExternalClass)?.let { "${it.name}$arraySuffix" }
+            else -> resolveClass(base, scope)?.let { "${it.name}$arraySuffix" }
         }
         return rawType to resolvedFqn
     }
@@ -569,4 +559,22 @@ internal object DocLinkTargetResolver {
         }
         return base.substringAfterLast('.').substringAfterLast('$') + "[]".repeat(dims)
     }
+}
+
+/**
+ * Resolves an unqualified type name within the enclosing lexical class scope chain
+ * ([enclosingClass], its nested types, and its enclosing outer classes), never matching
+ * unrelated nested classes declared under sibling classes in the same file.
+ */
+private fun findLexicalNestedClass(module: ModuleNode?, enclosingClass: ClassNode?, simpleName: String): ClassNode? {
+    val explicit = module?.classes.orEmpty().filterNot { it.isScript }
+    var current = enclosingClass
+    while (current != null) {
+        if (current.nameWithoutPackage.substringAfterLast('$') == simpleName) return current
+        val nestedFqn = "${current.name}$$simpleName"
+        explicit.firstOrNull { it.name == nestedFqn }?.let { return it }
+        val outerName = current.name.takeIf { '$' in it }?.substringBeforeLast('$')
+        current = current.outerClass ?: outerName?.let { name -> explicit.firstOrNull { it.name == name } }
+    }
+    return null
 }

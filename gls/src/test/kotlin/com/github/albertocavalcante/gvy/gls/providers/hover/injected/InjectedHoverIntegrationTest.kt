@@ -4,18 +4,23 @@
 package com.github.albertocavalcante.gvy.gls.providers.hover.injected
 
 import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
+import com.github.albertocavalcante.gvy.gls.config.ServerConfiguration
 import com.github.albertocavalcante.gvy.gls.providers.hover.HoverContentGenerator
 import com.github.albertocavalcante.gvy.gls.providers.hover.HoverProvider
 import com.github.albertocavalcante.gvy.gls.providers.hover.MethodCallMetadataResolver
 import com.github.albertocavalcante.gvy.gls.providers.hover.model.HoverRenderProfile
 import com.github.albertocavalcante.gvy.gls.services.DocumentProvider
+import com.github.albertocavalcante.gvy.jenkins.JenkinsConfiguration
 import com.github.albertocavalcante.gvy.semantics.native.GroovySemantics
 import kotlinx.coroutines.test.runTest
 import org.eclipse.lsp4j.MarkupKind
 import org.eclipse.lsp4j.Position
 import org.eclipse.lsp4j.Range
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
 import java.net.URI
+import java.nio.file.Files
+import java.nio.file.Path
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -23,6 +28,9 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 
 class InjectedHoverIntegrationTest {
+
+    @TempDir
+    lateinit var tempDir: Path
 
     private fun createHoverSetup(): Triple<GroovyCompilationService, DocumentProvider, HoverProvider> {
         val documents = DocumentProvider()
@@ -220,5 +228,41 @@ class InjectedHoverIntegrationTest {
             val cronHover = assertNotNull(provider.provideHover(cronUri.toString(), Position(1, litStart + 2)))
             assertContains(cronHover.contents.right.value, "04:00")
             assertEquals(Range(Position(1, litStart), Position(1, litEnd)), cronHover.range)
+        }
+
+    @Test
+    fun `Jenkins cron hover honors configured JenkinsFileDetector patterns and empty pattern opt-out`(): Unit =
+        runTest {
+            val (compilation, documents, provider) = createHoverSetup()
+            compilation.workspaceManager.initializeWorkspace(tempDir)
+            val varsDir = tempDir.resolve("vars")
+            Files.createDirectories(varsDir)
+
+            val pipelineCode = "pipeline {\n    triggers { cron('H 4 * * 1-5') }\n}\n"
+            val cronCol = pipelineCode.lines()[1].indexOf("H 4") + 1
+
+            val matchingUris = listOf(
+                tempDir.resolve("Jenkinsfile-prod").toUri(),
+                tempDir.resolve("deploy.Jenkinsfile").toUri(),
+                varsDir.resolve("build.groovy").toUri(),
+            )
+            for (uri in matchingUris) {
+                documents.put(uri, pipelineCode)
+                compilation.compile(uri, pipelineCode)
+                val hover = assertNotNull(
+                    provider.provideHover(uri.toString(), Position(1, cronCol)),
+                    "Expected cron hover for default Jenkins pattern match: $uri",
+                )
+                assertContains(hover.contents.right.value, "04:00")
+            }
+
+            // Disabling filePatterns in AUTO mode disables Jenkins cron hover on Jenkinsfile.
+            compilation.updateServerConfiguration(
+                ServerConfiguration(jenkinsConfig = JenkinsConfiguration(filePatterns = emptyList())),
+            )
+            val disabledUri = tempDir.resolve("Jenkinsfile").toUri()
+            documents.put(disabledUri, pipelineCode)
+            compilation.compile(disabledUri, pipelineCode)
+            assertNull(provider.provideHover(disabledUri.toString(), Position(1, cronCol)))
         }
 }

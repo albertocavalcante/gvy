@@ -13,19 +13,13 @@ import kotlinx.coroutines.test.runTest
 import org.eclipse.lsp4j.Position
 import org.eclipse.lsp4j.Range
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.io.TempDir
 import java.net.URI
-import java.nio.file.Files
-import java.nio.file.Path
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 
 class DocLinkInjectedHoverTest {
-
-    @TempDir
-    lateinit var tempDir: Path
 
     private fun createHoverSetup(): Triple<GroovyCompilationService, DocumentProvider, HoverProvider> {
         val documents = DocumentProvider()
@@ -438,39 +432,96 @@ class DocLinkInjectedHoverTest {
         }
 
     @Test
-    fun `local variable doc, repeated unclosed link recovery, and unopened indexed workspace class resolve`(): Unit =
+    fun `local variable doc and repeated unclosed link recovery resolve cleanly`(): Unit = runTest {
+        val localVarCode = """
+            /** Local counter documentation. */
+            def counter = 1
+            println(counter)
+        """.trimIndent()
+        val localHover = assertNotNull(hoverAt("local-var-doc", localVarCode, Position(1, 5)))
+        assertContains(localHover.contents.right.value, "Local counter documentation.")
+
+        // Repeated unclosed `{@link ` fragments before a real `{@link Helper}` stay linear and still resolve
+        val unclosedPrefix = "{@link Unclosed ".repeat(200)
+        val linearCode =
+            "/** Target helper. */\nclass Helper {}\n/** $unclosedPrefix {@link Helper} */\nclass App {}"
+        val helperCol = linearCode.lines()[2].lastIndexOf("Helper")
+        val linearHover = assertNotNull(hoverAt("linear-unclosed", linearCode, Position(2, helperCol + 2)))
+        assertContains(linearHover.contents.right.value, "class Helper")
+    }
+
+    @Test
+    fun `unqualified nested types respect lexical scope over unrelated sibling nested classes`(): Unit = runTest {
+        val lexicalCode = """
+            import java.util.Date
+
+            class A {
+                /** Nested Date inside A. */
+                static class Date {}
+
+                /** Inside A: {@link Date}. */
+                void inA() {}
+            }
+
+            class B {
+                /** Inside B: {@link Date} and {@link A.Date}. */
+                void inB() {}
+            }
+        """.trimIndent()
+
+        val inAHover = assertNotNull(
+            hoverAt("lex-in-a", lexicalCode, Position(6, lexicalCode.lines()[6].indexOf("Date") + 1)),
+        )
+        assertContains(inAHover.contents.right.value, "Nested Date inside A.")
+
+        val line11 = lexicalCode.lines()[11]
+        val inBDateCol = line11.indexOf("{@link Date}") + "{@link ".length + 1
+        val inBDateHover = assertNotNull(hoverAt("lex-in-b", lexicalCode, Position(11, inBDateCol)))
+        assertContains(inBDateHover.contents.right.value, "java.util")
+
+        val inBQualifiedHover = assertNotNull(
+            hoverAt("lex-in-b-qual", lexicalCode, Position(11, line11.indexOf("A.Date") + 2)),
+        )
+        assertContains(inBQualifiedHover.contents.right.value, "Nested Date inside A.")
+    }
+
+    @Test
+    fun `declarations on the doc comment closing line attach accurately without stealing next inner class`(): Unit =
         runTest {
-            val localVarCode = """
-                /** Local counter documentation. */
-                def counter = 1
-                println(counter)
+            val closingLineCode = """
+                class Outer {
+                    /** Outer ping. */
+                    void ping() {}
+
+                    /** See {@link #ping}. */ void run() {}
+                    class Inner {
+                        /** Inner ping. */
+                        void ping() {}
+                    }
+
+                    /** See {@link #innerOnly}. */ class SameLineInner {
+                        /** Same-line inner method. */
+                        void innerOnly() {}
+                    }
+                }
             """.trimIndent()
-            val localHover = assertNotNull(hoverAt("local-var-doc", localVarCode, Position(1, 5)))
-            assertContains(localHover.contents.right.value, "Local counter documentation.")
 
-            // Repeated unclosed `{@link ` fragments before a real `{@link Helper}` stay linear and still resolve
-            val unclosedPrefix = "{@link Unclosed ".repeat(200)
-            val linearCode =
-                "/** Target helper. */\nclass Helper {}\n/** $unclosedPrefix {@link Helper} */\nclass App {}"
-            val helperCol = linearCode.lines()[2].lastIndexOf("Helper")
-            val linearHover = assertNotNull(hoverAt("linear-unclosed", linearCode, Position(2, helperCol + 2)))
-            assertContains(linearHover.contents.right.value, "class Helper")
+            val outerPingHover = assertNotNull(
+                hoverAt(
+                    "closing-line-method",
+                    closingLineCode,
+                    Position(4, closingLineCode.lines()[4].indexOf("#ping") + 2),
+                ),
+            )
+            assertContains(outerPingHover.contents.right.value, "Outer ping.")
 
-            // Unopened workspace file resolved via SymbolIndexingService without DocumentProvider or precompilation
-            val (compilation, documents, provider) = createHoverSetup()
-            compilation.workspaceManager.initializeWorkspace(tempDir)
-            val unopenedFile = tempDir.resolve("UnopenedService.groovy")
-            Files.writeString(unopenedFile, "/** Indexed from disk. */\nclass UnopenedService {}\n")
-            val unopenedUri = unopenedFile.toUri()
-            compilation.symbolIndexingService.indexAllWorkspaceSources(listOf(unopenedUri))
-
-            val callerUri = tempDir.resolve("Caller.groovy").toUri()
-            val callerCode = "/** Uses {@link UnopenedService}. */\nclass Caller {}"
-            documents.put(callerUri, callerCode)
-            compilation.compile(callerUri, callerCode)
-
-            val col = callerCode.indexOf("UnopenedService")
-            val indexedHover = assertNotNull(provider.provideHover(callerUri.toString(), Position(0, col + 3)))
-            assertContains(indexedHover.contents.right.value, "class UnopenedService")
+            val sameLineInnerHover = assertNotNull(
+                hoverAt(
+                    "closing-line-class",
+                    closingLineCode,
+                    Position(10, closingLineCode.lines()[10].indexOf("#innerOnly") + 2),
+                ),
+            )
+            assertContains(sameLineInnerHover.contents.right.value, "Same-line inner method.")
         }
 }

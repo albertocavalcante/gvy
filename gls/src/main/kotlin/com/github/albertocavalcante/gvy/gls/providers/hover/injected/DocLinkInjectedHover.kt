@@ -30,7 +30,7 @@ object DocLinkInjectedHover : InjectedHoverProvider {
         if (!context.isInComment) return null
         val docSpan = findEnclosingDocComment(context) ?: return null
         val match = findLinkTargetAtOffset(context.sourceText, docSpan, context.utf16Offset) ?: return null
-        val followingDeclLine = findFollowingDeclarationLine(context.sourceText, context.textIndex, docSpan.endLine)
+        val followingDeclLine = findFollowingDeclarationLine(context.sourceText, context.textIndex, docSpan)
         val reference = DocLinkReferenceParser.parse(match.rawTarget, docSpan.endLine, followingDeclLine) ?: return null
         val range = Range(
             context.textIndex.positionOf(match.startOffset),
@@ -43,6 +43,7 @@ object DocLinkInjectedHover : InjectedHoverProvider {
 private data class DocCommentSpan(
     val contentStart: Int,
     val contentEnd: Int,
+    val closeEnd: Int,
     val endLine: Int,
     val isTripleSlash: Boolean,
 )
@@ -79,7 +80,7 @@ private fun docSpanFromLexerComment(
     }
     return if (isBlockDoc && context.utf16Offset in contentStart until contentEnd) {
         val endLine = context.textIndex.positionOf(endExclusive).line
-        DocCommentSpan(contentStart, contentEnd, endLine, isTripleSlash = false)
+        DocCommentSpan(contentStart, contentEnd, endExclusive, endLine, isTripleSlash = false)
     } else {
         null
     }
@@ -102,7 +103,7 @@ private fun findTripleSlashDocSpan(context: InjectedHoverContext): DocCommentSpa
     val startBounds = lineOffsets(source, index, startLine)
     val endBounds = lineOffsets(source, index, endLine)
     return if (startBounds != null && endBounds != null) {
-        DocCommentSpan(startBounds.first, endBounds.second, endLine, isTripleSlash = true)
+        DocCommentSpan(startBounds.first, endBounds.second, endBounds.second, endLine, isTripleSlash = true)
     } else {
         null
     }
@@ -128,8 +129,9 @@ private fun findBlockDocSpanFallback(context: InjectedHoverContext): DocCommentS
     val contentStart = openIdx + BLOCK_DOC_OPEN.length
     val isValid = closeIdx > contentStart && offset in contentStart until closeIdx
     return if (isValid) {
-        val endLine = context.textIndex.positionOf(closeIdx + BLOCK_COMMENT_CLOSE.length).line
-        DocCommentSpan(contentStart, closeIdx, endLine, isTripleSlash = false)
+        val closeEnd = closeIdx + BLOCK_COMMENT_CLOSE.length
+        val endLine = context.textIndex.positionOf(closeEnd).line
+        DocCommentSpan(contentStart, closeIdx, closeEnd, endLine, isTripleSlash = false)
     } else {
         null
     }
@@ -145,8 +147,17 @@ private fun findEnclosingBlockOpen(source: String, offset: Int): Int? {
     return null
 }
 
-private fun findFollowingDeclarationLine(source: String, index: TextIndex, docEndLine: Int): Int? {
-    var line = docEndLine + 1
+private fun findFollowingDeclarationLine(source: String, index: TextIndex, docSpan: DocCommentSpan): Int? {
+    if (!docSpan.isTripleSlash) {
+        val endLineBounds = lineOffsets(source, index, docSpan.endLine)
+        if (endLineBounds != null && docSpan.closeEnd < endLineBounds.second) {
+            val trailing = stripLeadingAnnotations(source.substring(docSpan.closeEnd, endLineBounds.second).trim())
+            if (trailing.isNotEmpty() && !trailing.startsWith("//") && !trailing.startsWith(BLOCK_COMMENT_OPEN)) {
+                return docSpan.endLine
+            }
+        }
+    }
+    var line = docSpan.endLine + 1
     while (true) {
         val bounds = lineOffsets(source, index, line) ?: return null
         val remainder = stripLeadingAnnotations(source.substring(bounds.first, bounds.second).trim())

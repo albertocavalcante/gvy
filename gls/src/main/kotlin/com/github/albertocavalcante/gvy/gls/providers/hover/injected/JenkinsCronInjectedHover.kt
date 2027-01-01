@@ -20,6 +20,10 @@ private const val HOUR_MAX = 23
 private const val DOM_MAX = 31
 private const val MONTH_MAX = 12
 private const val DOW_MAX = 7
+private const val MINUTES_PER_HOUR = 60
+private const val HOURS_PER_DAY = 24
+private const val DOM_HASH_WIDTH = 28
+private const val DOW_HASH_WIDTH = 7
 private const val MAX_SUMMARIZED_LINES = 3
 private const val MAX_PREVIEW_LENGTH = 256
 private const val MAX_CRON_LIST_ITEMS = 32
@@ -27,6 +31,7 @@ private const val MAX_CRON_SUMMARY_LENGTH = 300
 private const val MAX_ERROR_TOKEN_LENGTH = 64
 private const val MAX_RAW_EXPANSION_FACTOR = 6
 private const val TWO_DIGIT_THRESHOLD = 10
+private const val DISABLED_SCHEDULE_SUMMARY = "No active schedules (disabled)"
 
 private val CRON_TRIGGER_NAMES = setOf("cron", "pollSCM")
 private val WHITESPACE_SPLIT_REGEX = Regex("""\s+""")
@@ -72,7 +77,7 @@ object JenkinsCronInjectedHover : InjectedHoverProvider {
         val literal = extractEnclosingStringLiteral(context) ?: return null
         val isSlashy = literal.delimiter == StringDelimiterKind.SLASHY ||
             literal.delimiter == StringDelimiterKind.DOLLAR_SLASHY
-        if (isSlashy || !isCronTriggerArgument(context, literal.start)) return null
+        if (isSlashy || !isCronTriggerArgument(context, literal)) return null
 
         val range = Range(
             context.textIndex.positionOf(literal.start),
@@ -94,7 +99,7 @@ object JenkinsCronInjectedHover : InjectedHoverProvider {
 }
 
 private fun evaluateCronExpression(rawExpr: String, range: Range): HoverModel {
-    val preview = truncateCronText(rawExpr.trim(), MAX_PREVIEW_LENGTH)
+    val preview = truncateCronText(rawExpr.trim().ifEmpty { "(empty)" }, MAX_PREVIEW_LENGTH)
     if (rawExpr.length > JenkinsCronInjectedHover.MAX_CRON_EXPRESSION_LENGTH) {
         return buildSkippedCronCard(preview, range)
     }
@@ -104,13 +109,18 @@ private fun evaluateCronExpression(rawExpr: String, range: Range): HoverModel {
     }
 }
 
-private data class CronFieldSpec(val name: String, val min: Int, val max: Int)
+private data class CronFieldSpec(
+    val name: String,
+    val min: Int,
+    val max: Int,
+    val bareHashWidth: Int,
+)
 
-private val MINUTE_SPEC = CronFieldSpec("minute", 0, MINUTE_MAX)
-private val HOUR_SPEC = CronFieldSpec("hour", 0, HOUR_MAX)
-private val DOM_SPEC = CronFieldSpec("day-of-month", 1, DOM_MAX)
-private val MONTH_SPEC = CronFieldSpec("month", 1, MONTH_MAX)
-private val DOW_SPEC = CronFieldSpec("day-of-week", 0, DOW_MAX)
+private val MINUTE_SPEC = CronFieldSpec("minute", 0, MINUTE_MAX, MINUTES_PER_HOUR)
+private val HOUR_SPEC = CronFieldSpec("hour", 0, HOUR_MAX, HOURS_PER_DAY)
+private val DOM_SPEC = CronFieldSpec("day-of-month", 1, DOM_MAX, DOM_HASH_WIDTH)
+private val MONTH_SPEC = CronFieldSpec("month", 1, MONTH_MAX, MONTH_MAX)
+private val DOW_SPEC = CronFieldSpec("day-of-week", 0, DOW_MAX, DOW_HASH_WIDTH)
 
 private sealed interface CronAtom {
     data object Wildcard : CronAtom
@@ -132,7 +142,15 @@ private data class CronItem(val atom: CronAtom, val step: Int? = null) {
 private data class ParsedCronField(val items: List<CronItem>) {
     val isWildcard: Boolean get() = items.size == 1 && items[0].atom is CronAtom.Wildcard && items[0].step == null
     val usesHash: Boolean get() = items.any { it.usesHash }
-    val isStepped: Boolean get() = items.size == 1 && items[0].effectiveStep != null
+    val isEveryIntervalMinute: Boolean
+        get() {
+            val item = items.singleOrNull() ?: return false
+            val step = item.effectiveStep ?: return false
+            return when (item.atom) {
+                is CronAtom.Wildcard -> step < MINUTES_PER_HOUR && MINUTES_PER_HOUR % step == 0
+                else -> true
+            }
+        }
 }
 
 private sealed interface FieldResult {
@@ -150,32 +168,85 @@ private sealed interface CronParseResult {
     data class Invalid(val reason: String) : CronParseResult
 }
 
-private fun isCronTriggerArgument(context: InjectedHoverContext, literalStart: Int): Boolean {
+private data class CronCallSite(val nameEndExclusive: Int, val isParenthesized: Boolean)
+
+private fun isCronTriggerArgument(context: InjectedHoverContext, literal: ExtractedStringLiteral): Boolean {
     val source = context.sourceText
-    val nameEndExclusive = findCallNameEndBeforeArgument(context, literalStart)
-    if (nameEndExclusive <= 0) return false
+    val callSite = findCallSiteBeforeArgument(context, literal.start)
+    if (callSite == null || callSite.nameEndExclusive <= 0 ||
+        !isCompleteArgumentEnd(context, literal.end, callSite.isParenthesized)
+    ) {
+        return false
+    }
 
-    var nameStart = nameEndExclusive
+    var nameStart = callSite.nameEndExclusive
     while (nameStart > 0 && Character.isJavaIdentifierPart(source[nameStart - 1])) nameStart--
-    if (nameStart == nameEndExclusive || !isCodeOffset(context, nameStart)) return false
-
-    // Reject member calls like `obj.cron('...')` or `scheduler.\ncron('...')`.
     val beforeName = skipWhitespaceBack(source, nameStart - 1, horizontalOnly = false)
     val isMemberCall = beforeName >= 0 && source[beforeName] == '.' && isCodeOffset(context, beforeName)
-    return !isMemberCall && source.substring(nameStart, nameEndExclusive) in CRON_TRIGGER_NAMES
+    return nameStart < callSite.nameEndExclusive &&
+        isCodeOffset(context, nameStart) &&
+        !isMemberCall &&
+        source.substring(nameStart, callSite.nameEndExclusive) in CRON_TRIGGER_NAMES
 }
 
-private fun findCallNameEndBeforeArgument(context: InjectedHoverContext, literalStart: Int): Int {
+private fun findCallSiteBeforeArgument(context: InjectedHoverContext, literalStart: Int): CronCallSite? {
     val source = context.sourceText
     val beforeParenArg = skipOptionalSpecLabel(context, literalStart, horizontalOnly = false)
     val openParen = skipWhitespaceBack(source, beforeParenArg - 1, horizontalOnly = false)
     if (openParen >= 0 && source[openParen] == '(' && isCodeOffset(context, openParen)) {
-        return skipWhitespaceBack(source, openParen - 1, horizontalOnly = false) + 1
+        val nameEnd = skipWhitespaceBack(source, openParen - 1, horizontalOnly = false) + 1
+        return CronCallSite(nameEnd, isParenthesized = true)
     }
     // Without parentheses (`cron 'H 4 * * *'` or `cron spec: 'H 4 * * *'`), require horizontal whitespace only.
     val beforeUnparenArg = skipOptionalSpecLabel(context, literalStart, horizontalOnly = true)
     val horiz = skipWhitespaceBack(source, beforeUnparenArg - 1, horizontalOnly = true)
-    return if (horiz >= 0 && horiz < beforeUnparenArg - 1) horiz + 1 else -1
+    return if (horiz >= 0 && horiz < beforeUnparenArg - 1) {
+        CronCallSite(horiz + 1, isParenthesized = false)
+    } else {
+        null
+    }
+}
+
+private fun isCompleteArgumentEnd(context: InjectedHoverContext, literalEnd: Int, isParenthesized: Boolean): Boolean {
+    val source = context.sourceText
+    val next = skipTrailingWhitespaceAndComments(source, literalEnd, allowNewlines = isParenthesized)
+    if (next >= source.length) return true
+    val ch = source[next]
+    return when {
+        isParenthesized -> (ch == ')' || ch == ',') && isCodeOffset(context, next)
+        ch == '\n' || ch == '\r' || source.startsWith("//", next) -> true
+        else -> (ch == ';' || ch == ',' || ch == '}' || ch == ')') && isCodeOffset(context, next)
+    }
+}
+
+private fun skipTrailingWhitespaceAndComments(source: String, start: Int, allowNewlines: Boolean): Int {
+    var i = start
+    while (i < source.length) {
+        val next = advancePastIgnoredToken(source, i, allowNewlines) ?: break
+        i = next
+    }
+    return i
+}
+
+private fun advancePastIgnoredToken(source: String, index: Int, allowNewlines: Boolean): Int? {
+    val ch = source[index]
+    val isWs = if (allowNewlines) ch.isWhitespace() else ch == ' ' || ch == '\t'
+    return when {
+        isWs -> index + 1
+        source.startsWith("/*", index) -> skipInlineBlockComment(source, index, allowNewlines)
+        allowNewlines && source.startsWith("//", index) -> {
+            val eol = source.indexOf('\n', index + 2)
+            if (eol < 0) source.length else eol + 1
+        }
+        else -> null
+    }
+}
+
+private fun skipInlineBlockComment(source: String, start: Int, allowNewlines: Boolean): Int? {
+    val close = source.indexOf("*/", start + 2)
+    if (close < 0) return source.length
+    val crossesNewline = !allowNewlines && source.substring(start, close).any { it == '\n' || it == '\r' }
+    return if (crossesNewline) null else close + 2
 }
 
 private fun skipOptionalSpecLabel(context: InjectedHoverContext, literalStart: Int, horizontalOnly: Boolean): Int {
@@ -291,7 +362,7 @@ private object JenkinsCronParser {
             }
         }
         return if (schedules.isEmpty()) {
-            CronParseResult.Invalid("Empty cron expression")
+            CronParseResult.Valid(listOf(DISABLED_SCHEDULE_SUMMARY), timezone, usesHash = false)
         } else {
             CronParseResult.Valid(schedules, timezone, usesHash)
         }
@@ -373,7 +444,7 @@ private object JenkinsCronParser {
         is CronAtom.Wildcard,
         is CronAtom.ValueRange,
         -> step >= 1
-        is CronAtom.Hash -> step in 1..(spec.max - spec.min + 1)
+        is CronAtom.Hash -> step in 1..spec.bareHashWidth
         is CronAtom.HashRange -> step in 1..(atom.end - atom.start + 1)
     }
 
@@ -410,9 +481,9 @@ private object JenkinsCronParser {
                     "Step is not allowed on a single ${spec.name} value ${formatErrorToken(rawItem)}"
                 step == null || step < 1 ->
                     "Invalid step ${formatErrorToken(slashParts[1])} in ${spec.name} field (expected >= 1)"
-                atom is CronAtom.Hash && step > spec.max - spec.min + 1 ->
+                atom is CronAtom.Hash && step > spec.bareHashWidth ->
                     "Invalid step ${formatErrorToken(slashParts[1])} in ${spec.name} field " +
-                        "(exceeds range width ${spec.max - spec.min + 1})"
+                        "(exceeds hash range width ${spec.bareHashWidth})"
                 atom is CronAtom.HashRange && step > atom.end - atom.start + 1 ->
                     "Invalid step ${formatErrorToken(slashParts[1])} in ${spec.name} field " +
                         "(exceeds range width ${atom.end - atom.start + 1})"
@@ -441,7 +512,7 @@ private object CronScheduleDescriber {
         )
         return when {
             dateParts.isNotEmpty() -> "$timePart, ${dateParts.joinToString(", ")}"
-            hour.isWildcard && minute.isStepped -> timePart
+            hour.isWildcard && minute.isEveryIntervalMinute -> timePart
             hour.isWildcard && !minute.isWildcard -> "$timePart, every hour"
             else -> "$timePart, every day"
         }
@@ -481,7 +552,16 @@ private object CronScheduleDescriber {
     private fun describeSteppedMinute(atom: CronAtom, step: Int): String {
         val unit = if (step == 1) "minute" else "$step minutes"
         return when (atom) {
-            is CronAtom.Wildcard -> "Every $unit"
+            is CronAtom.Wildcard -> if (step < MINUTES_PER_HOUR && MINUTES_PER_HOUR % step == 0) {
+                "Every $unit"
+            } else {
+                val values = steppedValues(0, MINUTE_MAX, step)
+                if (values.size == 1) {
+                    "At minute ${pad2(values[0])}"
+                } else {
+                    "At minutes ${values.joinToString(", ") { pad2(it) }}"
+                }
+            }
             is CronAtom.Hash -> "Every $unit (hashed)"
             is CronAtom.HashRange -> "Every $unit (hashed ${atom.start}–${atom.end})"
             is CronAtom.ValueRange -> "Every $unit from minute ${atom.start} to ${atom.end}"
@@ -506,7 +586,16 @@ private object CronScheduleDescriber {
     private fun describeSteppedHour(atom: CronAtom, step: Int): String {
         val unit = if (step == 1) "hour" else "$step hours"
         return when (atom) {
-            is CronAtom.Wildcard -> "every $unit"
+            is CronAtom.Wildcard -> if (step < HOURS_PER_DAY && HOURS_PER_DAY % step == 0) {
+                "every $unit"
+            } else {
+                val values = steppedValues(0, HOUR_MAX, step)
+                if (values.size == 1) {
+                    "at hour ${pad2(values[0])}"
+                } else {
+                    "at hours ${values.joinToString(", ") { pad2(it) }}"
+                }
+            }
             is CronAtom.Hash -> "every $unit (hashed)"
             is CronAtom.HashRange ->
                 "every $unit between ${pad2(atom.start)}:00 and ${pad2(atom.end)}:59 (hashed)"
@@ -515,6 +604,9 @@ private object CronScheduleDescriber {
             is CronAtom.Value -> "every $unit starting at ${pad2(atom.value)}:00"
         }
     }
+
+    private fun steppedValues(min: Int, max: Int, step: Int): List<Int> =
+        generateSequence(min) { it + step }.takeWhile { it <= max }.toList()
 
     private fun formatFieldList(field: ParsedCronField, labelOf: (Int) -> String): String =
         field.items.joinToString(", ") { item ->

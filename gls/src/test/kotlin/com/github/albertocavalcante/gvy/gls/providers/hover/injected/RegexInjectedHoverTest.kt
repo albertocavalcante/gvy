@@ -233,4 +233,17 @@ class RegexInjectedHoverTest {
             val commentedCharClass = assertNotNull(hoverRegex("def p = ~/(?x)[a# comment\n](?<ok>a)/", "ok"))
             assertContains(commentedCharClass.semanticNotes.single { it.label == "Status" }.value, "`ok`")
         }
+
+    @Test
+    fun `partial concatenated or member-chained regex operands return null`(): Unit = runTest {
+        assertNull(hoverRegex("def ok = text ==~ '(' + 'abc)'", "("))
+        assertNull(hoverRegex("def p = ~'(' + 'abc)'", "("))
+        assertNull(hoverRegex("def p = ~'(' + 'abc)'", "~", isInString = false))
+        assertNull(hoverRegex("def ok = text =~ '('.trim()", "("))
+        assertNull(hoverRegex("def ok = text =~ '('?.trim()", "("))
+        assertNull(hoverRegex("def ok = text =~ '('*.trim()", "("))
+        assertNull(hoverRegex("def ok = text =~ '('[0]", "("))
+        assertNull(hoverRegex("def s = '(' + /abc)/", "abc"))
+        assertNull(hoverRegex("def s = /(abc/ + ')'", "abc"))
+    }
 }

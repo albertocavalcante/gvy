@@ -77,7 +77,9 @@ private fun resolveRegexTarget(context: InjectedHoverContext): RegexTarget? {
     val preceding = classifyPrecedingOperator(context, literal.start)
     val isIntrinsicRegex = literal.delimiter == StringDelimiterKind.SLASHY ||
         literal.delimiter == StringDelimiterKind.DOLLAR_SLASHY
-    if (!isIntrinsicRegex && preceding == PrecedingOp.None) return null
+    val isPartialOperand = hasOperandContinuation(context, literal.end) ||
+        (preceding == PrecedingOp.None && isPrecededByPlus(context, literal.start))
+    if ((!isIntrinsicRegex && preceding == PrecedingOp.None) || isPartialOperand) return null
 
     val rangeStart = if (preceding is PrecedingOp.UnaryTilde) preceding.offset else literal.start
     val rawLimit = RegexInjectedHover.MAX_REGEX_PATTERN_LENGTH * MAX_RAW_EXPANSION_FACTOR
@@ -93,6 +95,25 @@ private fun resolveRegexTarget(context: InjectedHoverContext): RegexTarget? {
         }
         RegexTarget(rangeStart, literal.end, preview, pattern)
     }
+}
+
+private fun hasOperandContinuation(context: InjectedHoverContext, literalEnd: Int): Boolean {
+    val source = context.sourceText
+    var i = literalEnd
+    while (i < source.length && (source[i] == ' ' || source[i] == '\t')) i++
+    if (i >= source.length || !isCodeOffset(context, i)) return false
+    return when (source[i]) {
+        '+', '.', '[' -> true
+        '?', '*' -> source.getOrNull(i + 1) == '.' && isCodeOffset(context, i + 1)
+        else -> false
+    }
+}
+
+private fun isPrecededByPlus(context: InjectedHoverContext, literalStart: Int): Boolean {
+    val source = context.sourceText
+    var i = literalStart - 1
+    while (i >= 0 && source[i].isWhitespace()) i--
+    return i >= 0 && source[i] == '+' && isCodeOffset(context, i)
 }
 
 private fun findLiteralAfterTilde(context: InjectedHoverContext, tildeOffset: Int): ExtractedStringLiteral? {

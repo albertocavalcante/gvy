@@ -9,9 +9,13 @@ import com.github.albertocavalcante.groovyparser.ast.isHoverable
 import com.github.albertocavalcante.groovyparser.ast.resolveToDefinition
 import com.github.albertocavalcante.groovyparser.tokens.GroovyTokenIndex
 import com.github.albertocavalcante.groovyparser.tokens.TokenContext
+import com.github.albertocavalcante.gvy.common.UriPathConverter
 import com.github.albertocavalcante.gvy.gls.compilation.ClassNameQuery
 import com.github.albertocavalcante.gvy.gls.compilation.CompiledDocumentSnapshot
+import com.github.albertocavalcante.gvy.gls.compilation.DocumentCompileContext
 import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
+import com.github.albertocavalcante.gvy.gls.compilation.TargetSelection
+import com.github.albertocavalcante.gvy.gls.compilation.WorkspaceModel
 import com.github.albertocavalcante.gvy.gls.config.GroovyMode
 import com.github.albertocavalcante.gvy.gls.config.ModeResolver
 import com.github.albertocavalcante.gvy.gls.converters.toGroovyPosition
@@ -49,6 +53,7 @@ import com.github.albertocavalcante.gvy.gls.providers.hover.strategies.MethodDec
 import com.github.albertocavalcante.gvy.gls.providers.hover.strategies.PropertyExpressionHoverStrategy
 import com.github.albertocavalcante.gvy.gls.providers.hover.strategies.VariableExpressionHoverStrategy
 import com.github.albertocavalcante.gvy.gls.services.DocumentProvider
+import com.github.albertocavalcante.gvy.gls.services.reflectSafely
 import com.github.albertocavalcante.gvy.gls.sources.DocLookupOutcome
 import com.github.albertocavalcante.gvy.gls.sources.HoverSourceDocCache
 import com.github.albertocavalcante.gvy.gls.sources.SourceDocCacheKey
@@ -56,6 +61,8 @@ import com.github.albertocavalcante.gvy.gls.sources.SourceDocMemberKind
 import com.github.albertocavalcante.gvy.gls.sources.SourceNavigator
 import com.github.albertocavalcante.gvy.gls.utils.TextIndex
 import com.github.albertocavalcante.gvy.gls.utils.rethrowIfCancellationOrError
+import com.github.albertocavalcante.gvy.jenkins.JenkinsFileDetector
+import com.github.albertocavalcante.gvy.jenkins.WorkspaceRoots
 import com.github.albertocavalcante.gvy.source.Utf16Offset
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
@@ -80,6 +87,7 @@ import org.eclipse.lsp4j.Position
 import org.eclipse.lsp4j.Range
 import java.io.IOException
 import java.net.URI
+import java.nio.file.Path
 
 /**
  * Kotlin-idiomatic hover provider for Groovy symbols.
@@ -243,13 +251,24 @@ class HoverProvider(
         request: HoverRenderRequest,
     ): HoverModel? {
         val currentModule = module(request.documentUri, request.snapshot)
-        val targetNode = DocLinkTargetResolver.resolve(reference, currentModule) { fqn ->
-            lookupExternalDocLinkClass(compilationService, documentProvider, fqn, request.documentUri)
+        val workspace = compilationService.workspaceManager.current()
+        val requestCompileContext = compilationService.workspaceManager
+            .compileContextFor(request.documentUri, request.sourceText, workspace)
+        val externalResolver = ExternalDocLinkResolver(
+            compilationService = compilationService,
+            documentProvider = documentProvider,
+            excludeUri = request.documentUri,
+            workspace = workspace,
+            requestCompileContext = requestCompileContext,
+        )
+        val targetNode = reflectSafely({ "doc-link target resolution for ${reference.qualifier ?: ""}" }, null) {
+            DocLinkTargetResolver.resolve(reference, currentModule, externalResolver::lookup)
         } ?: return null
 
         val astModel = request.snapshot?.parseResult?.astModel ?: compilationService.getAstModel(request.documentUri)
-        val baseModel = contentGenerator.generateHoverModel(targetNode, currentModule, astModel, request.sourceText)
-            ?: return null
+        val baseModel = reflectSafely({ "doc-link hover model for ${targetNode.javaClass.simpleName}" }, null) {
+            contentGenerator.generateHoverModel(targetNode, currentModule, astModel, request.sourceText)
+        } ?: return null
         val hoverContext = HoverContext(
             moduleNode = currentModule,
             contentGenerator = contentGenerator,
@@ -258,12 +277,14 @@ class HoverProvider(
             reliableSource = request.reliableSource,
             sourceText = request.sourceText,
         )
-        val enrichment = try {
-            resolveHoverDocumentation(targetNode, targetNode, hoverContext, request)
-        } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
-            rethrowIfCancellationOrError(e)
-            logger.debug(e) { "Failed to enrich doc-link hover documentation" }
-            HoverDocEnrichment()
+        val enrichment = reflectSafely({ "doc-link documentation enrichment" }, HoverDocEnrichment()) {
+            try {
+                resolveHoverDocumentation(targetNode, targetNode, hoverContext, request)
+            } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
+                rethrowIfCancellationOrError(e)
+                logger.debug(e) { "Failed to enrich doc-link hover documentation" }
+                HoverDocEnrichment()
+            }
         }
         return baseModel.applyHoverDocumentationEnrichment(
             doc = enrichment.doc,
@@ -702,69 +723,201 @@ private fun ASTNode.isDeclaredInAnotherModule(current: ModuleNode?): Boolean {
     }
 }
 
-private suspend fun lookupExternalDocLinkClass(
-    compilationService: GroovyCompilationService,
-    documentProvider: DocumentProvider,
-    fqn: String,
-    excludeUri: URI,
-): ClassNode? {
-    val candidateUris = LinkedHashSet<URI>().apply {
-        addAll(documentProvider.getAllUris())
-        addAll(compilationService.compilationCacheService.getCachedUris())
-        remove(excludeUri)
-    }
-    for (uri in candidateUris) {
-        val mod = compilationService.getAst(uri) as? ModuleNode ?: continue
-        val found = mod.classes.firstOrNull { cls -> !cls.isScript && cls.name == fqn }
-        if (found != null) return found
-    }
-    lookupIndexedWorkspaceClass(compilationService, fqn, excludeUri)?.let { return it }
-    return if (compilationService.findClasspathClass(fqn) == null) {
-        null
-    } else {
-        compilationService.classpathService.loadClass(fqn)?.let(ClassFileClassNodes::of)
-    }
-}
+private val TYPE_DECLARATION_KEYWORDS = setOf("class", "interface", "trait", "enum", "record")
 
-private suspend fun lookupIndexedWorkspaceClass(
-    compilationService: GroovyCompilationService,
-    fqn: String,
-    excludeUri: URI,
-): ClassNode? {
-    val simpleKeys = buildSet {
-        add(fqn.substringAfterLast('.'))
-        if ('$' in fqn) add(fqn.substringAfterLast('$'))
+/**
+ * Resolves external `{@link}` targets against the requesting document's target scope without
+ * scanning the full compilation cache or returning stale cached declarations.
+ */
+private class ExternalDocLinkResolver(
+    private val compilationService: GroovyCompilationService,
+    private val documentProvider: DocumentProvider,
+    private val excludeUri: URI,
+    private val workspace: WorkspaceModel,
+    private val requestCompileContext: DocumentCompileContext,
+) {
+    private val requestSelection: TargetSelection = requestCompileContext.selection
+
+    private val excludedTargetClasspath: Set<Path> by lazy {
+        if (requestSelection !is TargetSelection.Selected) {
+            emptySet()
+        } else {
+            val allowed = requestCompileContext.classpath.mapTo(HashSet()) { it.toAbsolutePath().normalize() }
+            workspace.classpath.mapTo(HashSet()) { it.toAbsolutePath().normalize() } - allowed
+        }
     }
-    val matchingUri = simpleKeys
-        .asSequence()
-        .flatMap { key -> compilationService.symbolIndexingService.findClasses(ClassNameQuery.Exact(key)).asSequence() }
-        .firstOrNull { it.fullyQualifiedName == fqn && it.uri != excludeUri }
-        ?.uri
-        ?: return null
-    compilationService.ensureCompiled(matchingUri)
-    val mod = compilationService.getAst(matchingUri) as? ModuleNode ?: return null
-    return mod.classes.firstOrNull { cls -> !cls.isScript && cls.name == fqn }
+
+    suspend fun lookup(fqn: String): ClassNode? {
+        val workspaceMatches = findWorkspaceMatches(fqn)
+        if (workspaceMatches.size > 1) return null
+        if (workspaceMatches.size == 1) return workspaceMatches.single()
+        return lookupClasspathClass(fqn)
+    }
+
+    private suspend fun findWorkspaceMatches(fqn: String): List<ClassNode> {
+        val matches = mutableListOf<ClassNode>()
+        for (uri in collectCandidateUris(fqn)) {
+            val found = resolveCurrentClassInUri(uri, fqn) ?: continue
+            matches += found
+            if (matches.size > 1) return matches
+        }
+        return matches
+    }
+
+    private fun collectCandidateUris(fqn: String): LinkedHashSet<URI> {
+        val candidates = LinkedHashSet<URI>()
+        val simpleName = fqn.substringAfterLast('.').substringAfterLast('$')
+        addIndexedCandidates(fqn, simpleName, candidates)
+        addOpenDocumentCandidates(fqn, simpleName, candidates)
+        return candidates
+    }
+
+    private fun addIndexedCandidates(fqn: String, simpleName: String, out: MutableSet<URI>) {
+        val simpleKeys = buildSet {
+            add(fqn.substringAfterLast('.'))
+            if ('$' in fqn) add(simpleName)
+        }
+        for (key in simpleKeys) {
+            for (symbol in compilationService.symbolIndexingService.findClasses(ClassNameQuery.Exact(key))) {
+                if (symbol.fullyQualifiedName == fqn && isVisibleWorkspaceUri(symbol.uri)) {
+                    out += symbol.uri
+                }
+            }
+        }
+    }
+
+    private fun addOpenDocumentCandidates(fqn: String, simpleName: String, out: MutableSet<URI>) {
+        documentProvider.getAllUris()
+            .asSequence()
+            .filter { uri -> uri !in out && isVisibleWorkspaceUri(uri) }
+            .filter { uri -> isOpenCandidateFor(uri, fqn, simpleName) }
+            .forEach(out::add)
+    }
+
+    private fun isOpenCandidateFor(uri: URI, fqn: String, simpleName: String): Boolean {
+        val snapshot = documentProvider.getSnapshot(uri) ?: return false
+        val cached = compilationService.getCompiledSnapshot(uri)
+        val alreadyDeclares = cached != null &&
+            cached.sourceText == snapshot.content &&
+            cached.parseResult.ast?.classes?.any { !it.isScript && it.name == fqn } == true
+        return alreadyDeclares || mightDeclareType(snapshot.content, simpleName)
+    }
+
+    private suspend fun resolveCurrentClassInUri(uri: URI, fqn: String): ClassNode? {
+        val openSnapshot = documentProvider.getSnapshot(uri)
+        val module = if (openSnapshot != null) {
+            val cached = compilationService.getCompiledSnapshot(uri)
+            if (cached != null && cached.sourceText == openSnapshot.content && cached.parseResult.isSuccessful) {
+                cached.parseResult.ast
+            } else {
+                val result = compilationService.ensureCompiled(uri, openSnapshot)
+                if (result.parseCompleted && result.sourceText == openSnapshot.content) {
+                    result.ast as? ModuleNode
+                } else {
+                    null
+                }
+            }
+        } else {
+            val result = compilationService.ensureCompiled(uri)
+            if (result != null && result.parseCompleted) result.ast as? ModuleNode else null
+        }
+        return module?.classes?.firstOrNull { cls -> !cls.isScript && cls.name == fqn }
+    }
+
+    private fun isVisibleWorkspaceUri(uri: URI): Boolean {
+        if (uri == excludeUri) return false
+        return when (val req = requestSelection) {
+            is TargetSelection.Selected -> {
+                val cand = candidateSelection(uri)
+                cand is TargetSelection.Selected && cand.snapshot.target == req.snapshot.target
+            }
+            is TargetSelection.NotComplete -> {
+                val cand = candidateSelection(uri)
+                cand is TargetSelection.NotComplete && cand.snapshot.target == req.snapshot.target
+            }
+            is TargetSelection.Ambiguous -> {
+                val reqTargets = req.candidates.mapTo(HashSet()) { it.target }
+                when (val cand = candidateSelection(uri)) {
+                    is TargetSelection.Selected -> cand.snapshot.target in reqTargets
+                    is TargetSelection.NotComplete -> cand.snapshot.target in reqTargets
+                    else -> false
+                }
+            }
+            TargetSelection.Unowned -> candidateSelection(uri) == TargetSelection.Unowned
+            TargetSelection.LegacyOnly,
+            TargetSelection.StrategyOverride,
+            -> true
+        }
+    }
+
+    private fun candidateSelection(uri: URI): TargetSelection =
+        workspace.compileContextFor(UriPathConverter.toPath(uri)).selection
+
+    private fun lookupClasspathClass(fqn: String): ClassNode? {
+        val resourceUri = compilationService.findClasspathClass(fqn) ?: return null
+        if (isExcludedFromTargetClasspath(resourceUri)) return null
+        return reflectSafely({ "loading classpath doc-link class $fqn" }, null) {
+            compilationService.classpathService.loadClass(fqn)?.let(ClassFileClassNodes::of)
+        }
+    }
+
+    private fun isExcludedFromTargetClasspath(resourceUri: URI): Boolean {
+        if (excludedTargetClasspath.isEmpty()) return false
+        val containerPath = classpathContainerPath(resourceUri) ?: return false
+        return excludedTargetClasspath.any { excluded ->
+            containerPath == excluded || containerPath.startsWith(excluded)
+        }
+    }
+
+    private fun classpathContainerPath(resourceUri: URI): Path? = when {
+        resourceUri.scheme.equals("jar", ignoreCase = true) -> {
+            val rawJar = resourceUri.rawSchemeSpecificPart.substringBefore("!/")
+            runCatching { URI.create(rawJar) }.getOrNull()?.let(UriPathConverter::toPath)
+        }
+        resourceUri.scheme.equals("file", ignoreCase = true) -> UriPathConverter.toPath(resourceUri)
+        else -> null
+    }?.toAbsolutePath()?.normalize()
+
+    private fun mightDeclareType(content: String, simpleName: String): Boolean {
+        if (simpleName.isEmpty() || simpleName !in content) return false
+        var fromIndex = 0
+        while (fromIndex < content.length) {
+            val match = content.indexOf(simpleName, fromIndex)
+            if (match < 0) return false
+            val end = match + simpleName.length
+            val startBoundary = match == 0 || !Character.isJavaIdentifierPart(content[match - 1])
+            val endBoundary = end == content.length || !Character.isJavaIdentifierPart(content[end])
+            if (startBoundary && endBoundary && isPrecededByTypeKeyword(content, match)) return true
+            fromIndex = match + 1
+        }
+        return false
+    }
+
+    private fun isPrecededByTypeKeyword(content: String, nameStart: Int): Boolean {
+        var i = nameStart - 1
+        while (i >= 0 && content[i].isWhitespace()) i--
+        val keywordEnd = i + 1
+        while (i >= 0 && Character.isJavaIdentifierPart(content[i])) i--
+        val keywordStart = i + 1
+        return keywordStart < keywordEnd && content.substring(keywordStart, keywordEnd) in TYPE_DECLARATION_KEYWORDS
+    }
 }
 
 private fun isJenkinsFileForHover(compilationService: GroovyCompilationService, documentUri: URI): Boolean {
+    val config = compilationService.serverConfiguration
     val jenkinsCapabilities = compilationService.workspaceManager.getJenkinsCapabilities()
     if (jenkinsCapabilities != null) {
-        return ModeResolver.fromConfig(compilationService.serverConfiguration, jenkinsCapabilities)
+        return ModeResolver.fromConfig(config, jenkinsCapabilities)
             .isJenkinsModeEnabled(documentUri)
     }
-    return when (compilationService.serverConfiguration.groovyMode) {
+    return when (config.groovyMode) {
         GroovyMode.JENKINS -> true
         GroovyMode.GROOVY -> false
-        GroovyMode.AUTO -> hasJenkinsFileName(documentUri)
+        GroovyMode.AUTO -> {
+            val patternRoots = WorkspaceRoots(listOfNotNull(compilationService.workspaceManager.getWorkspaceRoot()))
+            JenkinsFileDetector(config.jenkinsConfig.filePatterns).isJenkinsFile(documentUri, patternRoots)
+        }
     }
-}
-
-private fun hasJenkinsFileName(documentUri: URI): Boolean {
-    val fileName = documentUri.path?.substringAfterLast('/').orEmpty()
-    return fileName == "Jenkinsfile" ||
-        fileName.startsWith("Jenkinsfile.") ||
-        fileName.endsWith(".jenkinsfile") ||
-        fileName.endsWith(".jenkins")
 }
 
 private fun enclosingStringRange(tokens: GroovyTokenIndex?, offset: Int): IntRange? {
