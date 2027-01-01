@@ -192,6 +192,55 @@ class GdslLoaderTest {
         assertTrue(results.failed.any { it.path == "/nonexistent/pipeline.gdsl" })
     }
 
+    @Test
+    fun `loadGdslFilesWithGlob normalizes backslash separators in relative globs`() {
+        val workspace = Files.createDirectories(tempDir.resolve("workspace"))
+        Files.writeString(workspace.resolve("root.gdsl"), "// Root")
+        val dslDir = Files.createDirectories(workspace.resolve("dsl"))
+        Files.writeString(dslDir.resolve("a.gdsl"), "// A")
+        Files.writeString(dslDir.resolve("b.gdsl"), "// B")
+        val deepDir = Files.createDirectories(dslDir.resolve("deep"))
+        Files.writeString(deepDir.resolve("c.gdsl"), "// C")
+
+        val loader = GdslLoader()
+
+        val shallow = loader.loadGdslFilesWithGlob(listOf("dsl\\*.gdsl"), workspace)
+        assertEquals(listOf("// A", "// B"), shallow.successful.map { it.content })
+        assertTrue(shallow.failed.isEmpty())
+
+        val currentFolderPrefixed = loader.loadGdslFilesWithGlob(listOf(".\\dsl\\*.gdsl"), workspace)
+        assertEquals(listOf("// A", "// B"), currentFolderPrefixed.successful.map { it.content })
+        assertTrue(currentFolderPrefixed.failed.isEmpty())
+
+        val recursive = loader.loadGdslFilesWithGlob(listOf("**\\*.gdsl"), workspace)
+        assertEquals(setOf("// Root", "// A", "// B", "// C"), recursive.successful.map { it.content }.toSet())
+        assertTrue(recursive.failed.isEmpty())
+    }
+
+    @Test
+    fun `splitAbsoluteGlob keeps root slash for bare Windows drive prefixes`() {
+        assertEquals("C:/" to "*.gdsl", GdslLoader.splitAbsoluteGlob("C:\\*.gdsl"))
+        assertEquals("C:/" to "**/*.gdsl", GdslLoader.splitAbsoluteGlob("C:\\**\\*.gdsl"))
+        assertEquals("C:/dsl" to "*.gdsl", GdslLoader.splitAbsoluteGlob("C:\\dsl\\*.gdsl"))
+        assertEquals("/" to "*.gdsl", GdslLoader.splitAbsoluteGlob("/*.gdsl"))
+    }
+
+    @Test
+    fun `loadGdslFilesWithGlob deduplicates canonical files across overlapping patterns`() {
+        val workspace = Files.createDirectories(tempDir.resolve("workspace"))
+        val dslDir = Files.createDirectories(workspace.resolve("dsl"))
+        val aFile = Files.writeString(dslDir.resolve("a.gdsl"), "// A")
+        Files.writeString(dslDir.resolve("b.gdsl"), "// B")
+
+        val results = GdslLoader().loadGdslFilesWithGlob(
+            listOf("dsl/a.gdsl", "dsl/*.gdsl", aFile.toString()),
+            workspace,
+        )
+
+        assertEquals(listOf("// A", "// B"), results.successful.map { it.content })
+        assertTrue(results.failed.isEmpty())
+    }
+
     private fun tryCreateSymlink(link: Path, target: Path): Boolean = try {
         Files.createSymbolicLink(link, target)
         true

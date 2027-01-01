@@ -523,6 +523,7 @@ class JenkinsContextTest {
         val loaded = context.loadGdslMetadata()
         val metadata = context.getAllMetadata(null)
 
+        assertEquals(4, loaded.successful.size)
         assertNotNull(metadata.getStep("relativeSingleStep"))
         assertNotNull(metadata.getStep("relativeGlobStep"))
         assertNotNull(metadata.getStep("recursiveGlobStep"))

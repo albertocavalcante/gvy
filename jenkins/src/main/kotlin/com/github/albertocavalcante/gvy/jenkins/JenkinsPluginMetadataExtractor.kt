@@ -314,8 +314,9 @@ class JenkinsPluginMetadataExtractor internal constructor(
 
     private fun resolveParameterOwner(classInfo: ClassInfo, scanResult: ScanResult): ClassInfo {
         if (!isDescriptorClass(classInfo)) return classInfo
-        val outer = classInfo.outerClasses.firstOrNull()
-            ?: classInfo.name.substringBeforeLast('$', "").takeIf { it.isNotEmpty() }?.let(scanResult::getClassInfo)
+        val immediateOuterName = classInfo.name.substringBeforeLast('$', "")
+        val outer = immediateOuterName.takeIf { it.isNotEmpty() }?.let(scanResult::getClassInfo)
+            ?: classInfo.outerClasses.firstOrNull()
         return outer ?: classInfo
     }
 
