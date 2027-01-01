@@ -244,9 +244,7 @@ class HoverContentGenerator(
             isType = false,
             isMethod = true,
             parameterCount = declaration.parameters.size,
-            parameterTypes = declaration.parameters.map { param ->
-                if (param.isDynamicTyped) "" else param.type.redirect().name
-            },
+            parameterTypes = declaration.parameters.map { param -> param.type.redirect().name },
             enclosingClassName = declaration.declaringClass?.redirect()?.takeUnless { it.isScript }?.name,
         )
         is FieldNode -> DeclarationLookupDescriptor(

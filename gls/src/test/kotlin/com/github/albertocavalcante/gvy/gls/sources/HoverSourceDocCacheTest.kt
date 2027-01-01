@@ -21,6 +21,7 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.eclipse.lsp4j.Position
 import org.junit.jupiter.api.Test
 import java.net.URI
@@ -421,38 +422,42 @@ class HoverSourceDocCacheTest {
                 waitUntilCached(cache, 1)
                 val next = cache.lookup(key) { error("Background warm should have populated cache") }
                 assertEquals("Warmed despite caller cancel", (next as DocLookupOutcome.Hit).doc?.summary)
-
-                // Deterministically admit exactly 64 workers and wait until all 64 have entered their fetcher
-                val allAdmitted = CompletableDeferred<Unit>()
-                val admitted = AtomicInteger(0)
-                val slotRelease = CompletableDeferred<Unit>()
-                val gen = cache.generation()
-                val burst = (1..64).map { idx ->
-                    async(Dispatchers.Default) {
-                        cache.lookup(SourceDocCacheKey(gen, "com.example.Sat$idx", SourceDocMemberKind.TYPE)) {
-                            if (admitted.incrementAndGet() == 64) allAdmitted.complete(Unit)
-                            slotRelease.await()
-                            Documentation(summary = "Doc $idx")
-                        }
-                    }
-                }
-                allAdmitted.await()
-                assertEquals(64, admitted.get(), "Exactly 64 workers must be admitted")
-
-                val overflow = cache.lookup(SourceDocCacheKey(gen, "com.example.Overflow", SourceDocMemberKind.TYPE)) {
-                    error("65th worker must not launch while 64 slots are occupied")
-                }
-                assertEquals(DocLookupOutcome.Loading, overflow)
-
-                slotRelease.complete(Unit)
-                burst.awaitAll()
-
-                val afterRelease = cache.lookup(
-                    SourceDocCacheKey(gen, "com.example.AfterRelease", SourceDocMemberKind.TYPE),
-                ) { Documentation(summary = "Admitted after release") }
-                assertEquals("Admitted after release", (afterRelease as DocLookupOutcome.Hit).doc?.summary)
             }
         }
+
+    @Test
+    fun `saturation caps active background workers at 64 and admits next lookup after release`(): Unit = runBlocking {
+        HoverSourceDocCache(maxEntries = 128, timeoutMs = 2_000L, ioDispatcher = Dispatchers.IO).use { cache ->
+            val allAdmitted = CompletableDeferred<Unit>()
+            val admitted = AtomicInteger(0)
+            val slotRelease = CompletableDeferred<Unit>()
+            val gen = cache.generation()
+            val burst = (1..64).map { idx ->
+                async(Dispatchers.Default) {
+                    cache.lookup(SourceDocCacheKey(gen, "com.example.Sat$idx", SourceDocMemberKind.TYPE)) {
+                        if (admitted.incrementAndGet() == 64) allAdmitted.complete(Unit)
+                        slotRelease.await()
+                        Documentation(summary = "Doc $idx")
+                    }
+                }
+            }
+            withTimeout(5_000) { allAdmitted.await() }
+            assertEquals(64, admitted.get(), "Exactly 64 workers must be admitted")
+
+            val overflow = cache.lookup(SourceDocCacheKey(gen, "com.example.Overflow", SourceDocMemberKind.TYPE)) {
+                error("65th worker must not launch while 64 slots are occupied")
+            }
+            assertEquals(DocLookupOutcome.Loading, overflow)
+
+            slotRelease.complete(Unit)
+            withTimeout(5_000) { burst.awaitAll() }
+
+            val afterRelease = cache.lookup(
+                SourceDocCacheKey(gen, "com.example.AfterRelease", SourceDocMemberKind.TYPE),
+            ) { Documentation(summary = "Admitted after release") }
+            assertEquals("Admitted after release", (afterRelease as DocLookupOutcome.Hit).doc?.summary)
+        }
+    }
 
     @Test
     fun `artifactUri isolates cache keys and competing constructors resolve by parameter type`(): Unit = runBlocking {

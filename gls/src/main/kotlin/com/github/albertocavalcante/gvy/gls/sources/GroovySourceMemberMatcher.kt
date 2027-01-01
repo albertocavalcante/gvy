@@ -127,16 +127,27 @@ internal fun findGroovyFieldMatchInContent(
         """\b(?:def|public|protected|private|static|final|volatile|transient|[A-Za-z_][\w.<>\[\]?]*)\s+""" +
             """$escapedField\b(?![\s(]*\()""",
     )
+    var parenDepth = 0
     for (scoped in scopedLines) {
         checkCancelled()
-        for (match in pattern.findAll(scoped.text)) {
-            val statementPrefix = scoped.text.substring(0, match.range.first).substringAfterLast(';')
-            if (!GROOVY_CONTROL_PREFIX.containsMatchIn(statementPrefix)) {
-                return GroovyDeclarationMatch(
-                    lineNumber = scoped.lineIndex + 1,
-                    columnNumber = scoped.columnOffset + match.range.first + 1,
-                )
-            }
+        // Mask (...) spans across class body lines so method/constructor parameter lists never match as fields.
+        val chars = scoped.text.toCharArray()
+        for (i in chars.indices) {
+            val ch = chars[i]
+            if (ch == '(') parenDepth++
+            if (parenDepth > 0) chars[i] = ' '
+            if (ch == ')') parenDepth = (parenDepth - 1).coerceAtLeast(0)
+        }
+        val fieldSearchText = String(chars)
+        val match = pattern.findAll(fieldSearchText).firstOrNull { candidate ->
+            val statementPrefix = fieldSearchText.substring(0, candidate.range.first).substringAfterLast(';')
+            !GROOVY_CONTROL_PREFIX.containsMatchIn(statementPrefix)
+        }
+        if (match != null) {
+            return GroovyDeclarationMatch(
+                lineNumber = scoped.lineIndex + 1,
+                columnNumber = scoped.columnOffset + match.range.first + 1,
+            )
         }
     }
     return null
@@ -429,11 +440,7 @@ private fun selectGroovyMethodOverload(
         val varargs = candidates.filter { candidate ->
             candidate.params.lastOrNull()?.isVarArgs == true && effectiveArity >= candidate.params.size - 1
         }
-        return when {
-            sameArity.size == 1 && varargs.isEmpty() -> sameArity.single()
-            sameArity.isEmpty() && varargs.size == 1 -> varargs.single()
-            else -> null
-        }
+        return (sameArity + varargs).distinct().singleOrNull()
     }
     return candidates.firstOrNull()
 }

@@ -203,6 +203,7 @@ internal fun HoverModel.applyHoverDocumentationEnrichment(
     inheritedFrom: SemanticNote? = null,
     statusNoticeOverride: String? = null,
     replaceExistingDoc: Boolean = false,
+    clearExistingDoc: Boolean = false,
 ): HoverModel {
     var model = this
     if (!doc.isEmpty()) {
@@ -216,6 +217,8 @@ internal fun HoverModel.applyHoverDocumentationEnrichment(
         } else {
             model.withDocumentation(doc)
         }
+    } else if (clearExistingDoc) {
+        model = model.copy(deprecation = null, documentation = null)
     }
     if (inheritedFrom != null) {
         model = model.copy(semanticNotes = listOf(inheritedFrom) + model.semanticNotes)

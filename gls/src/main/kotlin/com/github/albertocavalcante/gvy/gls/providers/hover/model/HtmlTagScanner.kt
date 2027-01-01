@@ -11,7 +11,8 @@ private const val HEX_RADIX = 16
 private const val DECIMAL_RADIX = 10
 private const val COMMENT_OPEN_MARKER_LEN = 4
 private const val COMMENT_CLOSE_MARKER_LEN = 3
-private val GENERIC_PRECEDING_CHARS = setOf('\n', '_', '$', ']', '(', ',', '<')
+private val ATTACHED_GENERIC_PREV_CHARS = setOf('_', '$', ']')
+private val ANY_GENERIC_PREV_CHARS = setOf('_', '$', ']', '\n', '(', ',', '<')
 
 private val NAMED_ENTITIES = mapOf(
     "amp" to "&",
@@ -427,10 +428,19 @@ private fun skipAttributeValue(text: String, start: Int): Int? {
     return if (pos > start) pos else null
 }
 
+@Suppress("ReturnCount")
 private fun looksLikeGroovyGeneric(text: String, tagStart: Int, rawName: String, attributes: String): Boolean {
-    val isPascal = attributes.isEmpty() && rawName[0].isUpperCase() &&
-        (rawName.length == 1 || rawName.any { it.isLowerCase() })
-    if (!isPascal) return false
+    if (attributes.isNotEmpty() || !rawName[0].isUpperCase()) return false
+    val hasLower = rawName.any { it.isLowerCase() }
+    val directPrev = text.getOrNull(tagStart - 1)
+    if (directPrev != null && (directPrev.isLetterOrDigit() || directPrev in ATTACHED_GENERIC_PREV_CHARS)) {
+        // Directly attached generics (`List<Object>`, `List<T>`, `List<B>`) are always generics,
+        // independent of any unrelated closing tag later in the document.
+        return rawName.length == 1 || hasLower
+    }
+    // Space-separated or leading tags: NEVER treat single-letter or ALL-CAPS HTML tags (`<B>`, `<P>`,
+    // `<I>`, `<CODE>`) as generics; only allow multi-character PascalCase (`List <Object>`, `<Object> foo()`).
+    if (!hasLower) return false
     val lowerName = rawName.lowercase()
     if (lowerName in DANGEROUS_HTML_TAGS && hasClosingRawTag(text, tagStart + rawName.length + 1, lowerName)) {
         return false
@@ -438,7 +448,7 @@ private fun looksLikeGroovyGeneric(text: String, tagStart: Int, rawName: String,
     var prevIdx = tagStart - 1
     while (prevIdx >= 0 && text[prevIdx] in " \t") prevIdx--
     val prev = text.getOrNull(prevIdx)
-    return prev == null || prev.isLetterOrDigit() || prev in GENERIC_PRECEDING_CHARS
+    return prev == null || prev.isLetterOrDigit() || prev in ANY_GENERIC_PREV_CHARS
 }
 
 private fun hasClosingRawTag(text: String, fromIndex: Int, lowerTagName: String): Boolean {

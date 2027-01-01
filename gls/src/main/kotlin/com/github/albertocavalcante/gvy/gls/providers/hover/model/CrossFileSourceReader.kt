@@ -8,6 +8,7 @@ import com.github.albertocavalcante.gvy.gls.documentation.DocExtractor
 import com.github.albertocavalcante.gvy.gls.documentation.Documentation
 import com.github.albertocavalcante.gvy.gls.services.DocumentProvider
 import com.github.albertocavalcante.gvy.gls.sources.collectScopedGroovyBodyLines
+import com.github.albertocavalcante.gvy.gls.sources.findGroovyClassMatchInContent
 import com.github.albertocavalcante.gvy.gls.sources.maskGroovyCommentsAndStringsPreservingColumns
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -96,7 +97,16 @@ internal object CrossFileSourceReader {
         if (descriptor == null) {
             return DocExtractor.extractDocumentationAtLine(sourceText, lineNumber, columnNumber)
         }
-        val pattern = buildDeclarationPattern(descriptor.simpleName, descriptor.isType, descriptor.isMethod)
+        if (descriptor.isType) {
+            val fullClassName = if (!descriptor.enclosingClassName.isNullOrBlank()) {
+                "${descriptor.enclosingClassName}$${descriptor.simpleName}"
+            } else {
+                descriptor.simpleName
+            }
+            val match = findGroovyClassMatchInContent(sourceText, fullClassName) ?: return Documentation.EMPTY
+            return DocExtractor.extractDocumentationAtLine(sourceText, match.lineNumber, match.columnNumber)
+        }
+        val pattern = buildDeclarationPattern(descriptor.simpleName, isType = false, descriptor.isMethod)
             ?: return Documentation.EMPTY
         val maskedLines = maskGroovyCommentsAndStringsPreservingColumns(sourceText.lines())
         val scopedCandidates = collectScopedCandidateLines(maskedLines, descriptor)
@@ -264,8 +274,11 @@ private fun matchesMethodParameters(
 
 private fun typesCompatible(expected: String, declared: String): Boolean {
     if (expected.isEmpty() || declared.isEmpty()) return true
-    if ('.' in declared) return declared == expected
-    return declared == simpleErasedOf(expected)
+    return if ('.' in declared && '.' in expected) {
+        declared == expected
+    } else {
+        simpleErasedOf(declared) == simpleErasedOf(expected)
+    }
 }
 
 private fun simpleErasedOf(qualifiedErased: String): String {
@@ -376,7 +389,8 @@ private fun extractDeclaredParameterType(rawParam: String): String {
     val withoutDefault = rawParam.substringBefore('=').trim()
     val tokens = splitOutsideBrackets(withoutDefault) { it.isWhitespace() }
         .dropWhile { it.startsWith("@") || it in PARAMETER_MODIFIERS }
-    if (tokens.size < 2) return ""
+    // Untyped / `def` Groovy parameters erase to java.lang.Object rather than wildcarding typed overloads.
+    if (tokens.size < 2) return "java.lang.Object"
     return normalizeQualifiedErasedType(tokens.dropLast(1).joinToString(" "))
 }
 

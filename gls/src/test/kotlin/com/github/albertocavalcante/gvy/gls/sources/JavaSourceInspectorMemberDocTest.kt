@@ -395,6 +395,19 @@ class JavaSourceInspectorMemberDocTest {
                 parameterTypes = listOf("java.lang.String"),
             ),
         )
+
+        // Sole varargs constructor must match at exact arity 1 without duplicating itself as ambiguous
+        val varargsCtorSource = """
+            package com.example;
+            public class VarargsBox {
+                /** Builds a box from varargs tags. */
+                public VarargsBox(String... tags) {}
+            }
+        """.trimIndent()
+        val varargsCtor = assertNotNull(
+            inspector.inspectConstructorFromContent(varargsCtorSource, "com.example.VarargsBox", parameterCount = 1),
+        )
+        assertTrue(varargsCtor.documentation.summary.contains("varargs tags"))
     }
 
     @Test
@@ -441,6 +454,8 @@ class JavaSourceInspectorMemberDocTest {
 
                 void run() { int VALUE = 123 }
 
+                void setValue(int VALUE) {}
+
                 static class Inner { /** First overload. */ String m(int x) { "" }; /** Second overload. */ String m(String s) { s }
                     /** True inner field. */
                     static final int VALUE = 42
@@ -448,21 +463,21 @@ class JavaSourceInspectorMemberDocTest {
             }
         """.trimIndent()
 
-        // Method-body local `int VALUE = 123` must NOT match Outer.VALUE
+        // Method-body local `int VALUE = 123` and setter param `setValue(int VALUE)` must NOT match Outer.VALUE
         assertNull(findGroovyFieldMatchInContent(groovy, "com.example.Outer", "VALUE"))
 
         // Full nested chain Outer$Inner matches Outer's Inner, not Other's Inner
         val innerClassMatch = assertNotNull(findGroovyClassMatchInContent(groovy, "com.example.Outer\$Inner"))
-        assertEquals(15, innerClassMatch.lineNumber)
+        assertEquals(17, innerClassMatch.lineNumber)
 
         val innerField = assertNotNull(findGroovyFieldMatchInContent(groovy, "com.example.Outer\$Inner", "VALUE"))
-        assertEquals(17, innerField.lineNumber)
+        assertEquals(19, innerField.lineNumber)
 
         // Multiple declarations on the same line: second overload matches with its own column
         val secondOverload = assertNotNull(
             findGroovyMethodMatchInContent(groovy, "com.example.Outer\$Inner", "m", 1, listOf("java.lang.String")),
         )
-        assertEquals(15, secondOverload.lineNumber)
+        assertEquals(17, secondOverload.lineNumber)
         assertTrue(
             secondOverload.columnNumber > 60,
             "Expected column of second overload, got ${secondOverload.columnNumber}",

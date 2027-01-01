@@ -24,11 +24,17 @@ internal object DocumentationInheritance {
     /**
      * Returns true when any section of [doc] contains an unresolved `{@inheritDoc}` tag outside code regions.
      */
-    fun containsInheritDoc(doc: Documentation): Boolean = hasInheritDocOutsideCode(doc.summary) ||
-        hasInheritDocOutsideCode(doc.description) ||
-        hasInheritDocOutsideCode(doc.returnDoc) ||
-        doc.params.values.any(::hasInheritDocOutsideCode) ||
-        doc.throws.values.any(::hasInheritDocOutsideCode)
+    fun containsInheritDoc(doc: Documentation): Boolean {
+        val proseHasInheritDoc = if (doc.description.isNotBlank()) {
+            hasInheritDocOutsideCode(doc.description)
+        } else {
+            hasInheritDocOutsideCode(doc.summary)
+        }
+        return proseHasInheritDoc ||
+            hasInheritDocOutsideCode(doc.returnDoc) ||
+            doc.params.values.any(::hasInheritDocOutsideCode) ||
+            doc.throws.values.any(::hasInheritDocOutsideCode)
+    }
 
     /**
      * Merges [parent] documentation into [child], optionally remapping parent `@param` keys via
@@ -50,7 +56,7 @@ internal object DocumentationInheritance {
         val parentDescription = remappedParent.description.ifBlank { remappedParent.summary }
         val parentSummary = remappedParent.summary.ifBlank { remappedParent.description }
         val descHadInheritDoc = hasInheritDocOutsideCode(child.description)
-        val summaryHadInheritDoc = hasInheritDocOutsideCode(child.summary)
+        val summaryHadInheritDoc = child.description.isBlank() && hasInheritDocOutsideCode(child.summary)
         val inheritsMissingSections = descHadInheritDoc || summaryHadInheritDoc
 
         val mergedDescription = spliceIfPresent(child.description, parentDescription)

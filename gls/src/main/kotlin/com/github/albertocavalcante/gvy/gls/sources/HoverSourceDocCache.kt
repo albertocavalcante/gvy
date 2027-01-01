@@ -18,6 +18,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withTimeoutOrNull
 import java.net.URI
 
@@ -172,7 +173,7 @@ class HoverSourceDocCache(
     @Suppress("ReturnCount")
     private fun acquireOrHit(key: SourceDocCacheKey, fetcher: suspend () -> SourceDocFetchResult): LookupDecision =
         synchronized(lock) {
-            if (closed || key.generation != currentGeneration) {
+            if (closed || !warmScope.isActive || key.generation != currentGeneration) {
                 return LookupDecision.Immediate(DocLookupOutcome.Hit(null))
             }
             cache[key]?.let { return LookupDecision.Immediate(DocLookupOutcome.Hit(it.doc)) }
@@ -189,6 +190,8 @@ class HoverSourceDocCache(
             val deferred = warmScope.async(start = CoroutineStart.LAZY) {
                 executeFetch(key, fetcher)
             }
+            // Insert before registering invokeOnCompletion so immediate completion/cancellation cannot leak entries.
+            inFlight[key] = InFlightEntry(token, deferred)
             deferred.invokeOnCompletion {
                 synchronized(lock) {
                     activeWorkers = (activeWorkers - 1).coerceAtLeast(0)
@@ -197,7 +200,6 @@ class HoverSourceDocCache(
                     }
                 }
             }
-            inFlight[key] = InFlightEntry(token, deferred)
             LookupDecision.Await(deferred)
         }
 

@@ -156,15 +156,16 @@ class GroovyGdkProvider internal constructor(
                     parameterTypes,
                 ) ?: method.parameters.drop(1).map { it.name } // Fallback to reflection
 
+                val declaringOwner = method.declaringClass
                 val methodInfo = GdkExtensionMethod(
                     name = method.name,
                     returnType = method.returnType.simpleName,
                     parameterTypes = parameterTypes,
                     parameterNames = parameterNames,
-                    originClass = clazz.simpleName,
-                    doc = "Groovy GDK method from ${clazz.simpleName}",
+                    originClass = declaringOwner.simpleName,
+                    doc = "Groovy GDK method from ${declaringOwner.simpleName}",
                     displayParameterTypes = method.displayParameterTypes().drop(1),
-                    qualifiedOriginClass = method.declaringClass.name,
+                    qualifiedOriginClass = declaringOwner.name,
                 )
 
                 // Also index by simple name for looser matching if needed, or interfaces

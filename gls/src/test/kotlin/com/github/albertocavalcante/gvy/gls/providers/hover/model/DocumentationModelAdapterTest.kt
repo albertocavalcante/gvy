@@ -59,7 +59,7 @@ class DocumentationModelAdapterTest {
     @Test
     fun `does not treat inheritDoc inside code spans or fences as active inheritance and caps expansion`() {
         val codeOnly = Documentation(
-            summary = "Example: `{@inheritDoc}`",
+            summary = "Example: `{@inheritDoc}...",
             description = "Example: `{@inheritDoc}`\n\n```groovy\n// {@inheritDoc}\n```",
         )
         assertFalse(DocumentationInheritance.containsInheritDoc(codeOnly))

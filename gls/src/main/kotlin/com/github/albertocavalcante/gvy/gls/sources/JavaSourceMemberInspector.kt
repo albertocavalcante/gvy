@@ -63,13 +63,15 @@ internal fun inspectMethodInUnit(
         method.nameAsString == methodName
     }
     val selected = selectCallableOverload(candidates, query.parameterCount, query.parameterTypes)
-    if (selected != null) {
-        return buildCallableInspectionResult(selected)
+    return when {
+        selected != null -> selected.name.begin.map { it.line }.orElse(0).takeIf { it > 0 }?.let { lineNumber ->
+            val doc = selected.javadocComment.orElse(null)?.let(::parseJavadocComment) ?: Documentation()
+            buildNamedInspectionResult(selected.range.orElse(null), selected.name.range.orElse(null), lineNumber, doc)
+        }
+        classDecl is AnnotationDeclaration && (query.parameterCount == null || query.parameterCount == 0) ->
+            inspectAnnotationMemberInType(classDecl, methodName, checkCancelled)
+        else -> null
     }
-    if (classDecl is AnnotationDeclaration && (query.parameterCount == null || query.parameterCount == 0)) {
-        return inspectAnnotationMemberInType(classDecl, methodName, checkCancelled)
-    }
-    return null
 }
 
 internal fun inspectConstructorInUnit(
@@ -83,7 +85,10 @@ internal fun inspectConstructorInUnit(
     val candidates = classDecl.members.filterIsInstance<ConstructorDeclaration>()
     checkCancelled()
     val selected = selectCallableOverload(candidates, parameterCount, parameterTypes) ?: return null
-    return buildCallableInspectionResult(selected)
+    return selected.name.begin.map { it.line }.orElse(0).takeIf { it > 0 }?.let { lineNumber ->
+        val doc = selected.javadocComment.orElse(null)?.let(::parseJavadocComment) ?: Documentation()
+        buildNamedInspectionResult(selected.range.orElse(null), selected.name.range.orElse(null), lineNumber, doc)
+    }
 }
 
 @Suppress("ReturnCount")
@@ -138,13 +143,6 @@ private fun inspectAnnotationMemberInType(
     return buildNamedInspectionResult(member.range.orElse(null), member.name.range.orElse(null), lineNumber, doc)
 }
 
-private fun buildCallableInspectionResult(callable: CallableDeclaration<*>): JavaSourceInspector.InspectionResult? {
-    val lineNumber = callable.name.begin.map { it.line }.orElse(0)
-    if (lineNumber <= 0) return null
-    val doc = callable.javadocComment.orElse(null)?.let(::parseJavadocComment) ?: Documentation()
-    return buildNamedInspectionResult(callable.range.orElse(null), callable.name.range.orElse(null), lineNumber, doc)
-}
-
 private fun buildNamedInspectionResult(
     declarationRange: Range?,
     nameRange: Range?,
@@ -181,11 +179,7 @@ internal fun <T : CallableDeclaration<*>> selectCallableOverload(
             val params = callable.parameters
             params.lastOrNull()?.isVarArgs == true && parameterCount >= params.size - 1
         }
-        return when {
-            sameArity.size == 1 && varargs.isEmpty() -> sameArity.single()
-            sameArity.isEmpty() && varargs.size == 1 -> varargs.single()
-            else -> null
-        }
+        return (sameArity + varargs).distinct().singleOrNull()
     }
     return candidates.singleOrNull()
 }
@@ -230,27 +224,34 @@ private fun collectTypeParameterErasures(callable: CallableDeclaration<*>): Map<
         if (parent is NodeWithTypeParameters<*>) scopes.add(parent.typeParameters)
         parent = parent.parentNode.orElse(null)
     }
-    // Resolve enclosing class type-variable scopes before method-level type parameters so method-level
-    // shadowing (e.g. `<T extends CharSequence>` inside `class Box<T extends Number, U extends T>`)
-    // never corrupts class-level bounds (`U` remains `Number`).
     var resolved = emptyMap<String, String>()
     for (scope in scopes.asReversed() + listOf(callable.typeParameters)) {
-        if (scope.isEmpty()) continue
-        val combined = LinkedHashMap<String, String>(resolved)
-        for (tp in scope) {
-            combined[tp.nameAsString] = tp.typeBound.firstOrNull()?.asString()?.let(::normalizeSimpleErasedType)
-                ?: "Object"
-        }
-        resolved = combined.keys.associateWith { name ->
-            val visited = hashSetOf(name)
-            var current = combined[name] ?: "Object"
-            while (current in combined && visited.add(current)) {
-                current = combined[current] ?: "Object"
-            }
-            if (current in combined) "Object" else current
-        }
+        if (scope.isNotEmpty()) resolved = resolveScopeTypeBounds(scope, resolved)
     }
     return resolved
+}
+
+private fun resolveScopeTypeBounds(
+    scope: List<TypeParameter>,
+    outerResolved: Map<String, String>,
+): Map<String, String> {
+    val scopeRaw = scope.associate { tp ->
+        tp.nameAsString to (tp.typeBound.firstOrNull()?.asString()?.let(::normalizeSimpleErasedType) ?: "Object")
+    }
+    val nextResolved = LinkedHashMap<String, String>(outerResolved)
+    for (name in scopeRaw.keys) {
+        val visited = hashSetOf(name)
+        var current = scopeRaw.getValue(name)
+        while (current in scopeRaw && visited.add(current)) {
+            current = scopeRaw.getValue(current)
+        }
+        nextResolved[name] = when {
+            current in scopeRaw -> "Object"
+            current in outerResolved -> outerResolved.getValue(current)
+            else -> current
+        }
+    }
+    return nextResolved
 }
 
 internal fun normalizeSimpleErasedType(rawType: String): String {

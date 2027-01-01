@@ -397,6 +397,7 @@ class HoverProvider(
             inheritedFrom = enrichment.inheritedFrom,
             statusNoticeOverride = HoverSourceDocCache.LOADING_NOTICE.takeIf { enrichment.loading },
             replaceExistingDoc = node is MethodCallExpression,
+            clearExistingDoc = enrichment.clearExistingDoc,
         )
         return HoverRenderer.render(finalModel, request.renderProfile)
     }
@@ -429,9 +430,12 @@ class HoverProvider(
         }
 
         // 3. Direct workspace / open-buffer / disk Groovydoc
-        val directDoc = resolveDirectDocumentation(described, request.documentUri, request.snapshot)
-        if (!directDoc.isEmpty()) {
-            return HoverDocEnrichment(doc = directDoc)
+        val direct = resolveDirectDocumentation(described, request.documentUri, request.snapshot)
+        if (!direct.doc.isEmpty()) {
+            return HoverDocEnrichment(doc = direct.doc)
+        }
+        if (direct.fromAuthoritativeOpenBuffer) {
+            return HoverDocEnrichment(clearExistingDoc = true)
         }
 
         // 4. Bounded source-JAR lookup for binary types, methods, constructors, fields, and annotation members
@@ -448,7 +452,7 @@ class HoverProvider(
         node: ASTNode,
         uri: URI,
         snapshot: CompiledDocumentSnapshot?,
-    ): Documentation {
+    ): DirectDocResolution {
         val declaration = when (node) {
             is ClassNode -> node.redirect()
             is ClassExpression -> node.type.redirect()
@@ -463,17 +467,24 @@ class HoverProvider(
             return resolveCrossFileDocumentation(declaration, attached)
         }
         val liveBuffer = documentProvider.get(uri)
-        if (liveBuffer != null && declaration.lineNumber > 0) {
-            return extractLiveSameFileDoc(liveBuffer, snapshot, declaration, contentGenerator)
+        if (declaration.isWorkspaceDocDeclaration() && liveBuffer != null && declaration.lineNumber > 0) {
+            return DirectDocResolution(
+                doc = extractLiveSameFileDoc(liveBuffer, snapshot, declaration, contentGenerator),
+                fromAuthoritativeOpenBuffer = true,
+            )
         }
-        return when {
+        val resolved = when {
             !attached.isEmpty() -> attached
             snapshot != null -> DocExtractor.extractDocumentation(snapshot.sourceText, declaration)
             else -> documentationProvider.getDocumentation(declaration, uri)
         }
+        return DirectDocResolution(doc = resolved)
     }
 
-    private suspend fun resolveCrossFileDocumentation(declaration: ASTNode, attached: Documentation): Documentation {
+    private suspend fun resolveCrossFileDocumentation(
+        declaration: ASTNode,
+        attached: Documentation,
+    ): DirectDocResolution {
         val allowedRoots = compilationService.workspaceManager.trustedDocRoots()
         val targetSource = CrossFileSourceReader.read(
             declaringModuleOf(declaration)?.context?.name,
@@ -482,14 +493,15 @@ class HoverProvider(
         )
         val descriptor = contentGenerator.declarationLookupDescriptor(declaration)
         if (targetSource != null && targetSource.fromOpenBuffer) {
-            return CrossFileSourceReader.extractAtLineOrShifted(
+            val liveDoc = CrossFileSourceReader.extractAtLineOrShifted(
                 targetSource.text,
                 declaration.lineNumber,
                 declaration.columnNumber,
                 descriptor,
             )
+            return DirectDocResolution(doc = liveDoc, fromAuthoritativeOpenBuffer = true)
         }
-        return if (!attached.isEmpty()) {
+        val resolved = if (!attached.isEmpty()) {
             attached
         } else {
             targetSource?.let {
@@ -501,6 +513,7 @@ class HoverProvider(
                 )
             } ?: Documentation.EMPTY
         }
+        return DirectDocResolution(doc = resolved)
     }
 
     @Suppress("CyclomaticComplexMethod", "ReturnCount")
@@ -509,10 +522,11 @@ class HoverProvider(
         currentModule: ModuleNode?,
         request: HoverRenderRequest,
     ): HoverDocEnrichment {
-        var doc = resolveDirectDocumentation(method, request.documentUri, request.snapshot)
+        val direct = resolveDirectDocumentation(method, request.documentUri, request.snapshot)
+        var doc = direct.doc
         var loading = false
 
-        if (doc.isEmpty()) {
+        if (doc.isEmpty() && !direct.fromAuthoritativeOpenBuffer) {
             val binaryTarget = contentGenerator.resolveSourceDocTarget(method, method, currentModule, null)
             if (binaryTarget != null) {
                 val outcome = lookupSourceDoc(binaryTarget)
@@ -534,7 +548,7 @@ class HoverProvider(
         for (candidate in candidates) {
             val candidateMethod = candidate.method
             val workspaceDoc = candidateMethod?.let {
-                resolveDirectDocumentation(it, request.documentUri, request.snapshot)
+                resolveDirectDocumentation(it, request.documentUri, request.snapshot).doc
             } ?: Documentation.EMPTY
             val parentResult = if (!workspaceDoc.isEmpty()) {
                 HoverDocEnrichment(doc = workspaceDoc)
@@ -542,11 +556,11 @@ class HoverProvider(
                 val paramTypes = (candidateMethod ?: method).parameters.map { it.type.name }
                 lookupSourceDoc(
                     SourceDocTarget(
-                        className = candidate.owner.name,
-                        kind = SourceDocMemberKind.METHOD,
-                        memberName = method.name,
-                        arity = paramTypes.size,
-                        parameterTypes = paramTypes,
+                        candidate.owner.name,
+                        SourceDocMemberKind.METHOD,
+                        method.name,
+                        paramTypes.size,
+                        paramTypes,
                     ),
                 )
             }
@@ -555,18 +569,14 @@ class HoverProvider(
                 val paramNameMap = buildInheritedParamNameMap(method, candidateMethod, parentResult.doc)
                 doc = DocumentationInheritance.merge(doc, parentResult.doc, paramNameMap)
                 if (!hadOwnDoc && inheritedFrom == null) {
-                    inheritedFrom = DocumentationInheritance.inheritedFromNote(
-                        candidate.owner.nameWithoutPackage,
-                        method.name,
-                    )
+                    inheritedFrom =
+                        DocumentationInheritance.inheritedFromNote(candidate.owner.nameWithoutPackage, method.name)
                 }
-                if (!doc.isEmpty() && !DocumentationInheritance.containsInheritDoc(doc)) {
-                    break
-                }
+                if (!doc.isEmpty() && !DocumentationInheritance.containsInheritDoc(doc)) break
             }
         }
 
-        return HoverDocEnrichment(doc = doc, inheritedFrom = inheritedFrom, loading = loading)
+        return HoverDocEnrichment(doc, inheritedFrom, loading, direct.fromAuthoritativeOpenBuffer && doc.isEmpty())
     }
 
     private suspend fun lookupSourceDoc(target: SourceDocTarget): HoverDocEnrichment {
@@ -622,11 +632,17 @@ private data class HoverRenderRequest(
     val renderProfile: HoverRenderProfile,
 )
 
+private data class DirectDocResolution(val doc: Documentation, val fromAuthoritativeOpenBuffer: Boolean = false)
+
 private data class HoverDocEnrichment(
     val doc: Documentation = Documentation.EMPTY,
     val inheritedFrom: SemanticNote? = null,
     val loading: Boolean = false,
+    val clearExistingDoc: Boolean = false,
 )
+
+private fun ASTNode.isWorkspaceDocDeclaration(): Boolean =
+    this is ClassNode || this is MethodNode || this is FieldNode || this is PropertyNode
 
 private fun extractLiveSameFileDoc(
     liveBuffer: String,
@@ -660,10 +676,13 @@ private fun buildInheritedParamNameMap(
             parent.parameters[index].name to childParams[index].name
         }
     }
-    val childNames = childParams.map { it.name }
-    val parentDocNames = parentDoc.params.keys.toList()
-    return if (parentDocNames.size == childNames.size && parentDocNames.none { it in childNames }) {
-        parentDocNames.zip(childNames).toMap()
+    // For binary parents without real parameter names, only remap unambiguously when there is a single parameter
+    // (Javadoc @param tag order is not guaranteed to match formal parameter order for multi-parameter methods).
+    val singleParam = childParams.size == 1 && parentDoc.params.size == 1
+    return if (singleParam) {
+        val parentKey = parentDoc.params.keys.single()
+        val childName = childParams.single().name
+        if (parentKey == childName) emptyMap() else mapOf(parentKey to childName)
     } else {
         emptyMap()
     }

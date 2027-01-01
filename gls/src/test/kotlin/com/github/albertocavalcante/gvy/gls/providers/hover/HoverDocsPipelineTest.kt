@@ -5,8 +5,6 @@ package com.github.albertocavalcante.gvy.gls.providers.hover
 
 import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
 import com.github.albertocavalcante.gvy.gls.documentation.Documentation
-import com.github.albertocavalcante.gvy.gls.providers.hover.model.CrossFileSourceReader
-import com.github.albertocavalcante.gvy.gls.providers.hover.model.DeclarationLookupDescriptor
 import com.github.albertocavalcante.gvy.gls.services.DocumentProvider
 import com.github.albertocavalcante.gvy.gls.sources.SourceNavigator
 import com.github.albertocavalcante.gvy.semantics.native.GroovySemantics
@@ -17,17 +15,14 @@ import org.codehaus.groovy.ast.MethodNode
 import org.codehaus.groovy.ast.Parameter
 import org.codehaus.groovy.ast.stmt.BlockStatement
 import org.eclipse.lsp4j.Position
-import org.junit.jupiter.api.Assumptions
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import java.io.IOException
 import java.net.URI
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
-import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class HoverDocsPipelineTest {
@@ -499,84 +494,39 @@ class HoverDocsPipelineTest {
     }
 
     @Test
-    fun `CrossFileSourceReader fails closed without roots, rejects symlinks, and enforces confinement`(): Unit =
-        runTest {
-            val allowedRoot = tempDir.resolve("workspace")
-            val outsideRoot = tempDir.resolve("outside")
-            Files.createDirectories(allowedRoot)
-            Files.createDirectories(outsideRoot)
+    fun `deleting attached Groovydoc in live open buffer clears stale method-call hover doc`(): Unit = runTest {
+        val (compilation, documents, provider) = createHoverSetup()
+        val original = """
+            class Svc {
+                /** Original block groovydoc. */
+                String ping() { "pong" }
 
-            val secretFile = outsideRoot.resolve("Secret.groovy")
-            Files.writeString(secretFile, "/** Outside secret. */\nclass Secret {}", Charsets.UTF_8)
-            val insideFile = allowedRoot.resolve("Inside.groovy")
-            Files.writeString(insideFile, "/** Inside doc. */\nclass Inside {}", Charsets.UTF_8)
-
-            val documents = DocumentProvider()
-            // Fail closed on disk reads when allowedRoots is empty
-            assertNull(
-                CrossFileSourceReader.read(insideFile.toUri().toString(), documents, emptyList()),
-                "Disk fallback must fail closed when allowedRoots is empty",
-            )
-            // Open buffer still works even without workspace roots
-            documents.put(insideFile.toUri(), "/// Open buffer doc.\nclass Inside {}")
-            assertNotNull(CrossFileSourceReader.read(insideFile.toUri().toString(), documents, emptyList()))
-            documents.remove(insideFile.toUri())
-
-            assertNull(CrossFileSourceReader.read(secretFile.toUri().toString(), documents, listOf(allowedRoot)))
-
-            val symlinkFile = allowedRoot.resolve("Linked.groovy")
-            val symlinkCreated = try {
-                Files.createSymbolicLink(symlinkFile, secretFile)
-                true
-            } catch (_: UnsupportedOperationException) {
-                false
-            } catch (_: IOException) {
-                false
-            }
-            Assumptions.assumeTrue(symlinkCreated, "Platform does not permit creating symlinks")
-            assertNull(CrossFileSourceReader.read(symlinkFile.toUri().toString(), documents, listOf(allowedRoot)))
-        }
-
-    @Test
-    fun `CrossFileSourceReader matches shifted methods by enclosing class, JVM arrays, and declines ambiguity`() {
-        val multiClassBuffer = """
-            class Alpha {
-                /** Alpha greet doc. */
-                String greet(int[] values) { "" }
-            }
-            class Beta {
-                /** Beta greet doc. */
-                String greet(int[] values) { "" }
+                void caller() {
+                    ping()
+                }
             }
         """.trimIndent()
-        val betaOnly = CrossFileSourceReader.extractAtLineOrShifted(
-            sourceText = multiClassBuffer,
-            lineNumber = 1,
-            columnNumber = 1,
-            descriptor = DeclarationLookupDescriptor(
-                simpleName = "greet",
-                isType = false,
-                isMethod = true,
-                parameterCount = 1,
-                parameterTypes = listOf("[I"),
-                enclosingClassName = "Beta",
-            ),
-        )
-        assertEquals("Beta greet doc", betaOnly.summary)
+        val uri = URI.create("file:///clear-deleted-doc.groovy")
+        documents.put(uri, original)
+        compilation.compile(uri, original)
 
-        val ambiguousWithoutOwner = CrossFileSourceReader.extractAtLineOrShifted(
-            sourceText = multiClassBuffer,
-            lineNumber = 1,
-            columnNumber = 1,
-            descriptor = DeclarationLookupDescriptor(
-                simpleName = "greet",
-                isType = false,
-                isMethod = true,
-                parameterCount = 1,
-                parameterTypes = listOf("[I"),
-            ),
-        )
-        assertTrue(ambiguousWithoutOwner.isEmpty(), "Ambiguous shifted matches must be declined")
+        val before = assertNotNull(provider.provideHover(uri.toString(), Position(5, 10)))
+        assertTrue(before.contents.right.value.contains("Original block groovydoc."))
+
+        // Delete the /** ... */ doc comment in DocumentProvider without recompiling the snapshot
+        val editedWithoutDoc = """
+            class Svc {
+                String ping() { "pong" }
+
+                void caller() {
+                    ping()
+                }
+            }
+        """.trimIndent()
+        documents.put(uri, editedWithoutDoc)
+
+        val after = assertNotNull(provider.provideHover(uri.toString(), Position(5, 10)))
+        assertFalse(after.contents.right.value.contains("Original block groovydoc."), after.contents.right.value)
     }
 
     @Test

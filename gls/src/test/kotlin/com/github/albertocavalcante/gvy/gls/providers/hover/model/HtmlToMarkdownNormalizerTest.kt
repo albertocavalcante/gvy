@@ -329,6 +329,14 @@ class HtmlToMarkdownNormalizerTest {
         assertTrue(cleaned.contains("end."), cleaned)
         assertFalse(cleaned.contains("alert"), cleaned)
         assertFalse(cleaned.contains("evil"), cleaned)
+
+        // Directly attached generic stays intact even when an unrelated closing tag appears later
+        val attachedWithLaterClose = "Returns List<Object> and closes </object> safely."
+        assertTrue(HtmlToMarkdownNormalizer.normalize(attachedWithLaterClose).contains("List<Object>"))
+
+        // Leading / space-separated ALL-CAPS HTML tags stay HTML, not generics
+        assertEquals("**bold**", HtmlToMarkdownNormalizer.normalize("<B>bold</B>"))
+        assertEquals("Use **bold**", HtmlToMarkdownNormalizer.normalize("Use <B>bold</B>"))
     }
 
     @Test
