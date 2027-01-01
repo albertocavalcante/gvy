@@ -234,7 +234,7 @@ maven.install(
         "com.fasterxml.jackson.module:jackson-module-kotlin:2.23.1",
 
         # Classpath Scanning
-        "io.github.classgraph:classgraph:4.8.201",
+        "io.github.classgraph:classgraph:6.0.3",
         "net.java.dev.jna:jna:5.19.1",
         "net.java.dev.jna:jna-platform:5.19.1",
         "org.openrewrite.tools:jgit:1.4.1",
