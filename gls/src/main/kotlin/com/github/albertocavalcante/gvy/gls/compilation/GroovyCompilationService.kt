@@ -17,6 +17,7 @@ import com.github.albertocavalcante.gvy.gls.services.ClasspathService
 import com.github.albertocavalcante.gvy.gls.services.DocumentProvider
 import com.github.albertocavalcante.gvy.gls.services.DocumentSnapshot
 import com.github.albertocavalcante.gvy.gls.services.GroovyGdkProvider
+import com.github.albertocavalcante.gvy.gls.sources.HoverSourceDocCache
 import com.github.albertocavalcante.gvy.gls.sources.SourceNavigator
 import com.github.albertocavalcante.gvy.gls.utils.rethrowIfCancellationOrError
 import com.github.albertocavalcante.gvy.gls.version.GroovyVersionInfo
@@ -86,6 +87,7 @@ class GroovyCompilationService internal constructor(
     private val logger = KotlinLogging.logger {}
     private val errorHandler = CompilationErrorHandler()
     internal val documents: DocumentProvider = documentProvider ?: DocumentProvider()
+    internal val hoverSourceDocCache = HoverSourceDocCache()
 
     private val currentConfiguration = SharedValue(ServerConfiguration())
 
@@ -397,7 +399,13 @@ class GroovyCompilationService internal constructor(
             semantics,
         )
         val contentGenerator = HoverContentGenerator(semantics, methodCallMetadataResolver)
-        return HoverProvider(this, documents, contentGenerator, sourceNavigator)
+        return HoverProvider(
+            this,
+            documents,
+            contentGenerator,
+            sourceNavigator,
+            sourceDocCache = hoverSourceDocCache,
+        )
     }
 
     fun getGroovyVersionInfo(): GroovyVersionInfo? = workerSessionManager.selectedVersion
@@ -479,9 +487,12 @@ class GroovyCompilationService internal constructor(
      * pending jobs' waiters are woken and the jobs cancelled once no lock is held (#1429); one that is still
      * running when this returns is only wasted work, because its ticket belongs to the retired epoch.
      */
-    fun clearCaches() = retireAll {
-        symbolIndexer.clear()
-        semanticIndexer.clear()
+    fun clearCaches() {
+        retireAll {
+            symbolIndexer.clear()
+            semanticIndexer.clear()
+        }
+        hoverSourceDocCache.invalidateAll()
     }
 
     /**
@@ -604,9 +615,13 @@ class GroovyCompilationService internal constructor(
             orchestrator.shutdown()
         } finally {
             try {
-                classLoaderManager.invalidateClassLoader()
+                hoverSourceDocCache.close()
             } finally {
-                classpathService.close()
+                try {
+                    classLoaderManager.invalidateClassLoader()
+                } finally {
+                    classpathService.close()
+                }
             }
         }
     }
@@ -665,6 +680,7 @@ class GroovyCompilationService internal constructor(
         classpathService.updateClasspath(workspaceManager.current().classpath)
         // The GDK index reads this classpath's own Groovy when it has one: rebuild here, off the request path.
         gdkProvider.onClasspathChanged()
+        hoverSourceDocCache.invalidateAll()
     }
 
     /**

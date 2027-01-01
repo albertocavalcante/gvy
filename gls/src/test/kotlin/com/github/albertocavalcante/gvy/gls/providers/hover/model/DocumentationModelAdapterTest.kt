@@ -175,4 +175,31 @@ class DocumentationModelAdapterTest {
         assertEquals("https://example.com/api", mergedFooter.externalDocsUrl)
         assertEquals("API Reference", mergedFooter.externalDocsLabel)
     }
+
+    @Test
+    fun `normalizes HTML markup across summary, body, params, returns, throws, deprecated, and seeAlso`() {
+        val doc = Documentation(
+            summary = "<p>Parses <code>JSON</code> input.</p>",
+            description = "<p>Parses <code>JSON</code> input.</p><ul><li>Supports <b>UTF-8</b></li></ul>",
+            params = linkedMapOf("raw" to "the <i>encoded</i> <script>alert(1)</script>payload"),
+            returnDoc = "a <code>Map&lt;String, Object&gt;</code>",
+            throws = linkedMapOf(
+                "IllegalArgumentException" to "if <a href=\"javascript:alert(1)\">input</a> is invalid",
+            ),
+            deprecated = "Use <a href=\"https://example.com/v2\">v2 API</a>.",
+            see = listOf("<a href=\"https://example.com/spec\">JSON Spec</a>"),
+        )
+
+        val adapted = DocumentationModelAdapter.adapt(doc)
+        val structured = assertNotNull(adapted.documentation)
+
+        assertTrue(structured.summary.contains("Parses `JSON` input."), structured.summary)
+        assertTrue(structured.summary.contains("- Supports **UTF-8**"), structured.summary)
+        assertFalse(structured.summary.contains("<p>"), structured.summary)
+        assertEquals("the *encoded* payload", structured.params.single().description)
+        assertEquals("a `Map<String, Object>`", structured.returns)
+        assertEquals("if input is invalid", structured.throws.single().description)
+        assertEquals(DeprecationNotice("Use [v2 API](https://example.com/v2)."), adapted.deprecation)
+        assertEquals(listOf("[JSON Spec](https://example.com/spec)"), structured.seeAlso)
+    }
 }

@@ -16,6 +16,9 @@ import com.github.albertocavalcante.groovyparser.ast.groovydoc.GroovydocInlineTa
  * - {@value ...} → constant value (best effort)
  */
 object InlineTagRenderer {
+    /** Canonical inline token preserved in [Documentation] until inheritance resolution replaces or strips it. */
+    const val INHERIT_DOC_TOKEN = "{@inheritDoc}"
+
     /**
      * Render pre-parsed inline tags from parser/core to markdown.
      * This is the preferred method as it avoids re-parsing.
@@ -37,7 +40,7 @@ object InlineTagRenderer {
         GroovydocInlineTag.Type.LINKPLAIN -> renderLinkPlain(tag.content)
         GroovydocInlineTag.Type.LITERAL -> renderLiteral(tag.content)
         GroovydocInlineTag.Type.VALUE -> renderValue(tag.content)
-        GroovydocInlineTag.Type.INHERIT_DOC -> "`inheritDoc`" // Can't resolve parent doc, show as placeholder
+        GroovydocInlineTag.Type.INHERIT_DOC -> INHERIT_DOC_TOKEN
         GroovydocInlineTag.Type.DOC_ROOT -> "" // Document root path, not meaningful in hover
         GroovydocInlineTag.Type.UNKNOWN -> renderUnknownTag(tag)
     }
@@ -126,6 +129,7 @@ private fun renderByTagName(tagName: String, content: String): String = when (ta
     "linkplain" -> renderLinkPlain(content)
     "literal" -> renderLiteral(content)
     "value" -> renderValue(content)
+    "inheritDoc", "docRoot" -> ""
     else -> if (content.isEmpty()) "{@$tagName}" else "{@$tagName $content}" // Unknown tag, keep as-is
 }
 

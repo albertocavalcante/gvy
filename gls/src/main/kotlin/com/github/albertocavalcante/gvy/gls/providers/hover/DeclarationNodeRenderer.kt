@@ -8,6 +8,7 @@ import com.github.albertocavalcante.gvy.gls.providers.hover.model.BadgeTone
 import com.github.albertocavalcante.gvy.gls.providers.hover.model.FooterMetadata
 import com.github.albertocavalcante.gvy.gls.providers.hover.model.HoverModel
 import com.github.albertocavalcante.gvy.gls.providers.hover.model.HoverSymbolKind
+import com.github.albertocavalcante.gvy.gls.providers.hover.model.MAX_DOC_INHERITANCE_DEPTH
 import com.github.albertocavalcante.gvy.gls.providers.hover.model.ProvenanceHeader
 import com.github.albertocavalcante.gvy.gls.providers.hover.model.ProvenanceTag
 import com.github.albertocavalcante.gvy.gls.providers.hover.model.SignatureBlock
@@ -166,3 +167,113 @@ private fun formatCount(count: Int, singular: String, plural: String): String? =
     1 -> "1 $singular"
     else -> "$count $plural"
 }
+
+internal data class OverriddenMethodCandidate(val owner: ClassNode, val method: MethodNode?)
+
+internal fun isConstructorDeclaration(method: MethodNode): Boolean = method is ConstructorNode
+
+/**
+ * Traverses overridden declarations for [method] in superclass-first, then interfaces/traits order.
+ * Cycle-guarded by qualified type name and bounded to [maxDepth] hops.
+ */
+internal fun overriddenMethodCandidates(
+    method: MethodNode,
+    maxDepth: Int = MAX_DOC_INHERITANCE_DEPTH,
+    classLookup: (String) -> ClassNode? = { null },
+): List<OverriddenMethodCandidate> {
+    if (!isOverridableMethod(method)) return emptyList()
+    val startOwner = method.declaringClass?.redirect() ?: return emptyList()
+    val visited = hashSetOf(startOwner.name)
+    val results = mutableListOf<OverriddenMethodCandidate>()
+    val interfaceQueue = ArrayDeque<Pair<ClassNode, Int>>()
+
+    startOwner.interfaces.orEmpty().forEach { iface -> interfaceQueue.addLast(iface to 1) }
+    collectSuperclassCandidates(startOwner, method, maxDepth, classLookup, visited, interfaceQueue, results)
+    collectInterfaceCandidates(method, maxDepth, classLookup, visited, interfaceQueue, results)
+    return results
+}
+
+private val SYNTHETIC_METHOD_NAMES = setOf("<init>", "<clinit>")
+
+private fun isOverridableMethod(method: MethodNode): Boolean =
+    method !is ConstructorNode && !method.isStatic && method.name !in SYNTHETIC_METHOD_NAMES
+
+@Suppress("LongParameterList")
+private fun collectSuperclassCandidates(
+    startOwner: ClassNode,
+    method: MethodNode,
+    maxDepth: Int,
+    classLookup: (String) -> ClassNode?,
+    visited: MutableSet<String>,
+    interfaceQueue: ArrayDeque<Pair<ClassNode, Int>>,
+    results: MutableList<OverriddenMethodCandidate>,
+) {
+    var current: ClassNode? = startOwner.superClass
+    var superDepth = 1
+    while (current != null && superDepth <= maxDepth) {
+        val resolved = resolveHierarchyClass(current, classLookup)
+        if (!visited.add(resolved.name)) break
+        matchOverriddenOnOwner(resolved, method)?.let(results::add)
+        resolved.interfaces.orEmpty().forEach { iface -> interfaceQueue.addLast(iface to (superDepth + 1)) }
+        current = if (resolved.name == "java.lang.Object") null else resolved.superClass
+        superDepth++
+    }
+}
+
+@Suppress("LongParameterList")
+private fun collectInterfaceCandidates(
+    method: MethodNode,
+    maxDepth: Int,
+    classLookup: (String) -> ClassNode?,
+    visited: MutableSet<String>,
+    interfaceQueue: ArrayDeque<Pair<ClassNode, Int>>,
+    results: MutableList<OverriddenMethodCandidate>,
+) {
+    while (interfaceQueue.isNotEmpty()) {
+        val (iface, depth) = interfaceQueue.removeFirst()
+        val resolved = if (depth <= maxDepth) resolveHierarchyClass(iface, classLookup) else null
+        if (resolved != null && visited.add(resolved.name)) {
+            matchOverriddenOnOwner(resolved, method)?.let(results::add)
+            resolved.interfaces.orEmpty().forEach { parent -> interfaceQueue.addLast(parent to (depth + 1)) }
+        }
+    }
+}
+
+private fun resolveHierarchyClass(node: ClassNode, classLookup: (String) -> ClassNode?): ClassNode {
+    val redirected = node.redirect()
+    return if (!redirected.isPrimaryClassNode && redirected.methods.isEmpty()) {
+        classLookup(redirected.name) ?: redirected
+    } else {
+        redirected
+    }
+}
+
+private fun matchOverriddenOnOwner(owner: ClassNode, method: MethodNode): OverriddenMethodCandidate? {
+    val compatible = owner.getDeclaredMethods(method.name).orEmpty().filter { candidate ->
+        !candidate.isStatic &&
+            !candidate.isPrivate &&
+            candidate.parameters.size == method.parameters.size &&
+            parametersCompatibleForOverride(candidate, method)
+    }
+    if (compatible.isNotEmpty()) {
+        val expectedTypes = method.parameters.map { it.type.nameWithoutPackage }
+        val exact = compatible.firstOrNull { candidate ->
+            candidate.parameters.map { it.type.nameWithoutPackage } == expectedTypes
+        }
+        return OverriddenMethodCandidate(owner, exact ?: compatible.first())
+    }
+    return if (!owner.isPrimaryClassNode && owner.methods.isEmpty()) {
+        OverriddenMethodCandidate(owner, null)
+    } else {
+        null
+    }
+}
+
+private fun parametersCompatibleForOverride(candidate: MethodNode, child: MethodNode): Boolean =
+    candidate.parameters.indices.all { index ->
+        val p = candidate.parameters[index]
+        val c = child.parameters[index]
+        val pDynamic = p.isDynamicTyped || p.type.name == "java.lang.Object" || p.type.isGenericsPlaceHolder
+        val cDynamic = c.isDynamicTyped || c.type.name == "java.lang.Object" || c.type.isGenericsPlaceHolder
+        pDynamic || cDynamic || p.type.nameWithoutPackage == c.type.nameWithoutPackage
+    }

@@ -1,0 +1,342 @@
+// SPDX-FileCopyrightText: 2026 Alberto Cavalcante and the gvy contributors
+// SPDX-License-Identifier: Apache-2.0
+
+package com.github.albertocavalcante.gvy.gls.sources
+
+import com.github.albertocavalcante.gvy.gls.documentation.Documentation
+import com.github.javaparser.Range
+import com.github.javaparser.ast.CompilationUnit
+import com.github.javaparser.ast.body.AnnotationDeclaration
+import com.github.javaparser.ast.body.AnnotationMemberDeclaration
+import com.github.javaparser.ast.body.CallableDeclaration
+import com.github.javaparser.ast.body.ConstructorDeclaration
+import com.github.javaparser.ast.body.EnumDeclaration
+import com.github.javaparser.ast.body.FieldDeclaration
+import com.github.javaparser.ast.body.MethodDeclaration
+import com.github.javaparser.ast.body.Parameter
+import com.github.javaparser.ast.body.TypeDeclaration
+import com.github.javaparser.ast.comments.JavadocComment
+import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.coroutines.CancellationException
+
+private val logger = KotlinLogging.logger {}
+private val WHITESPACE_RUN = Regex("\\s+")
+private const val DOC_FALLBACK_LENGTH = 200
+
+internal fun Range.toJavaSourceSpan(): SourceSpan = SourceSpan(
+    begin.line - 1,
+    begin.column - 1,
+    end.line - 1,
+    end.column,
+)
+
+internal fun findJavaTypeDeclaration(
+    unit: CompilationUnit,
+    qualifiedName: String,
+    checkCancelled: () -> Unit,
+): TypeDeclaration<*>? = unit.findAll(TypeDeclaration::class.java).singleOrNull { declaration ->
+    checkCancelled()
+    val packageName = unit.packageDeclaration.map { it.nameAsString }.orElse("")
+    val packagePrefix = if (packageName.isEmpty()) "" else "$packageName."
+    val typeNames = javaTypeNames(declaration, checkCancelled) ?: return@singleOrNull false
+    packagePrefix + typeNames.binaryName == qualifiedName || packagePrefix + typeNames.sourceName == qualifiedName
+}
+
+internal data class JavaCallableQuery(
+    val className: String,
+    val memberName: String? = null,
+    val parameterCount: Int? = null,
+    val parameterTypes: List<String>? = null,
+)
+
+internal fun inspectMethodInUnit(
+    unit: CompilationUnit,
+    query: JavaCallableQuery,
+    checkCancelled: () -> Unit,
+): JavaSourceInspector.InspectionResult? {
+    val methodName = query.memberName ?: return null
+    val classDecl = findJavaTypeDeclaration(unit, query.className, checkCancelled) ?: return null
+    val candidates = classDecl.members.filterIsInstance<MethodDeclaration>().filter { method ->
+        checkCancelled()
+        method.nameAsString == methodName
+    }
+    val selected = selectCallableOverload(candidates, query.parameterCount, query.parameterTypes)
+    if (selected != null) {
+        return buildCallableInspectionResult(selected)
+    }
+    if (classDecl is AnnotationDeclaration && (query.parameterCount == null || query.parameterCount == 0)) {
+        return inspectAnnotationMemberInType(classDecl, methodName, checkCancelled)
+    }
+    return null
+}
+
+internal fun inspectConstructorInUnit(
+    unit: CompilationUnit,
+    className: String,
+    parameterCount: Int?,
+    parameterTypes: List<String>?,
+    checkCancelled: () -> Unit,
+): JavaSourceInspector.InspectionResult? {
+    val classDecl = findJavaTypeDeclaration(unit, className, checkCancelled) ?: return null
+    val candidates = classDecl.members.filterIsInstance<ConstructorDeclaration>()
+    checkCancelled()
+    val selected = selectCallableOverload(candidates, parameterCount, parameterTypes) ?: return null
+    return buildCallableInspectionResult(selected)
+}
+
+internal fun inspectFieldInUnit(
+    unit: CompilationUnit,
+    className: String,
+    fieldName: String,
+    checkCancelled: () -> Unit,
+): JavaSourceInspector.InspectionResult? {
+    val classDecl = findJavaTypeDeclaration(unit, className, checkCancelled) ?: return null
+    return findFieldInType(classDecl, fieldName, checkCancelled)
+        ?: (classDecl as? EnumDeclaration)?.let { findEnumConstantInType(it, fieldName, checkCancelled) }
+}
+
+private fun findFieldInType(
+    classDecl: TypeDeclaration<*>,
+    fieldName: String,
+    checkCancelled: () -> Unit,
+): JavaSourceInspector.InspectionResult? {
+    for (field in classDecl.members.filterIsInstance<FieldDeclaration>()) {
+        checkCancelled()
+        val variable = field.variables.firstOrNull { it.nameAsString == fieldName } ?: continue
+        val lineNumber = variable.name.begin.map { it.line }.orElse(0)
+        if (lineNumber <= 0) return null
+        val doc = field.javadocComment.orElse(null)?.let(::parseJavadocComment) ?: Documentation()
+        return buildNamedInspectionResult(field.range.orElse(null), variable.name.range.orElse(null), lineNumber, doc)
+    }
+    return null
+}
+
+private fun findEnumConstantInType(
+    enumDecl: EnumDeclaration,
+    constantName: String,
+    checkCancelled: () -> Unit,
+): JavaSourceInspector.InspectionResult? {
+    val entry = enumDecl.entries.firstOrNull {
+        checkCancelled()
+        it.nameAsString == constantName
+    } ?: return null
+    val lineNumber = entry.name.begin.map { it.line }.orElse(0)
+    if (lineNumber <= 0) return null
+    val doc = entry.javadocComment.orElse(null)?.let(::parseJavadocComment) ?: Documentation()
+    return buildNamedInspectionResult(entry.range.orElse(null), entry.name.range.orElse(null), lineNumber, doc)
+}
+
+internal fun inspectAnnotationMemberInUnit(
+    unit: CompilationUnit,
+    className: String,
+    memberName: String,
+    checkCancelled: () -> Unit,
+): JavaSourceInspector.InspectionResult? {
+    val annotationDecl = findJavaTypeDeclaration(unit, className, checkCancelled) as? AnnotationDeclaration
+        ?: return null
+    return inspectAnnotationMemberInType(annotationDecl, memberName, checkCancelled)
+}
+
+private fun inspectAnnotationMemberInType(
+    annotationDecl: AnnotationDeclaration,
+    memberName: String,
+    checkCancelled: () -> Unit,
+): JavaSourceInspector.InspectionResult? {
+    val member = annotationDecl.members.filterIsInstance<AnnotationMemberDeclaration>().firstOrNull {
+        checkCancelled()
+        it.nameAsString == memberName
+    } ?: return null
+    val lineNumber = member.name.begin.map { it.line }.orElse(0)
+    if (lineNumber <= 0) return null
+    val doc = member.javadocComment.orElse(null)?.let(::parseJavadocComment) ?: Documentation()
+    return buildNamedInspectionResult(member.range.orElse(null), member.name.range.orElse(null), lineNumber, doc)
+}
+
+private fun buildCallableInspectionResult(callable: CallableDeclaration<*>): JavaSourceInspector.InspectionResult? {
+    val lineNumber = callable.name.begin.map { it.line }.orElse(0)
+    if (lineNumber <= 0) return null
+    val doc = callable.javadocComment.orElse(null)?.let(::parseJavadocComment) ?: Documentation()
+    return buildNamedInspectionResult(callable.range.orElse(null), callable.name.range.orElse(null), lineNumber, doc)
+}
+
+private fun buildNamedInspectionResult(
+    declarationRange: Range?,
+    nameRange: Range?,
+    lineNumber: Int,
+    doc: Documentation,
+): JavaSourceInspector.InspectionResult {
+    val declSpan = declarationRange?.toJavaSourceSpan()
+    val nameSpan = nameRange?.toJavaSourceSpan()
+    val definition = if (declSpan != null && nameSpan != null) SourceDefinition(declSpan, nameSpan, doc) else null
+    return JavaSourceInspector.InspectionResult(lineNumber, doc, definition)
+}
+
+@Suppress("ReturnCount")
+internal fun <T : CallableDeclaration<*>> selectCallableOverload(
+    candidates: List<T>,
+    parameterCount: Int?,
+    parameterTypes: List<String>?,
+): T? {
+    if (candidates.isEmpty()) return null
+    if (parameterTypes != null) {
+        val expected = parameterTypes.map(::normalizeSimpleErasedType)
+        val exactMatches = candidates.filter { callable ->
+            callable.parameters.map(::normalizeParameterType) == expected
+        }
+        if (exactMatches.size == 1) return exactMatches.single()
+        if (exactMatches.size > 1) return null
+    }
+    val effectiveArity = parameterCount ?: parameterTypes?.size
+    if (effectiveArity != null) {
+        val sameArity = candidates.filter { it.parameters.size == effectiveArity }
+        if (sameArity.size == 1) return sameArity.single()
+        if (sameArity.isEmpty()) {
+            val varargsMatches = candidates.filter { callable ->
+                val params = callable.parameters
+                params.lastOrNull()?.isVarArgs == true && effectiveArity >= params.size - 1
+            }
+            return varargsMatches.singleOrNull()
+        }
+        return null
+    }
+    return candidates.singleOrNull()
+}
+
+internal fun normalizeParameterType(param: Parameter): String {
+    val base = normalizeSimpleErasedType(param.typeAsString)
+    return if (param.isVarArgs) "$base[]" else base
+}
+
+internal fun normalizeSimpleErasedType(rawType: String): String {
+    var text = rawType.trim()
+    if (text.startsWith('[')) {
+        return decodeJvmArrayDescriptor(text)
+    }
+    var arrayDims = 0
+    if (text.endsWith("...")) {
+        text = text.removeSuffix("...").trimEnd()
+        arrayDims++
+    }
+    while (text.endsWith("[]")) {
+        text = text.removeSuffix("[]").trimEnd()
+        arrayDims++
+    }
+    val withoutGenerics = text.substringBefore('<').trim()
+    val simple = withoutGenerics.substringAfterLast('.').substringAfterLast('$')
+    return simple + "[]".repeat(arrayDims)
+}
+
+internal fun extractTypeJavadoc(classDecl: TypeDeclaration<*>): Documentation {
+    val javadocComment = classDecl.comment.orElse(null) as? JavadocComment
+        ?: return Documentation()
+    return parseJavadocComment(javadocComment)
+}
+
+internal fun parseJavadocComment(javadocComment: JavadocComment): Documentation = try {
+    val javadoc = javadocComment.parse()
+    val description = javadoc.description.toText().trim()
+    val summary = extractFirstSentence(description)
+
+    val params = javadoc.blockTags
+        .filter { it.tagName == "param" && it.name.isPresent }
+        .associate { tag -> tag.name.get() to tag.content.toText().trim() }
+
+    val returnDoc = javadoc.blockTags
+        .firstOrNull { it.tagName == "return" }
+        ?.content?.toText()?.trim().orEmpty()
+
+    val throwsDocs = javadoc.blockTags
+        .filter { (it.tagName == "throws" || it.tagName == "exception") && it.name.isPresent }
+        .associate { tag -> tag.name.get() to tag.content.toText().trim() }
+
+    val since = javadoc.blockTags
+        .firstOrNull { it.tagName == "since" }
+        ?.content?.toText()?.trim().orEmpty()
+
+    val seeAlso = javadoc.blockTags
+        .filter { it.tagName == "see" }
+        .map { it.content.toText().trim() }
+
+    val author = javadoc.blockTags
+        .filter { it.tagName == "author" }
+        .joinToString(", ") { it.content.toText().trim() }
+
+    val deprecated = javadoc.blockTags
+        .firstOrNull { it.tagName == "deprecated" }
+        ?.content?.toText()?.trim().orEmpty()
+
+    Documentation(
+        summary = summary,
+        description = description,
+        params = params,
+        returnDoc = returnDoc,
+        throws = throwsDocs,
+        since = since,
+        author = author,
+        deprecated = deprecated,
+        see = seeAlso,
+    )
+} catch (cancelled: CancellationException) {
+    throw cancelled
+} catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
+    // JavaParser Javadoc parser boundary: fall back to raw comment text on malformed Javadoc
+    logger.debug { "Failed to parse Javadoc: ${e.message}" }
+    val rawText = javadocComment.content.trim()
+    Documentation(
+        summary = extractFirstSentence(rawText),
+        description = rawText,
+    )
+}
+
+private data class JavaTypeNames(val binaryName: String, val sourceName: String)
+
+private fun javaTypeNames(declaration: TypeDeclaration<*>, checkCancelled: () -> Unit): JavaTypeNames? {
+    val owners = mutableListOf<String>()
+    var current = declaration
+    while (true) {
+        checkCancelled()
+        owners.add(current.nameAsString)
+        when (val parent = current.parentNode.orElse(null)) {
+            is TypeDeclaration<*> -> current = parent
+            is CompilationUnit -> break
+            else -> return null
+        }
+    }
+    val outerToInner = owners.asReversed()
+    return JavaTypeNames(outerToInner.joinToString("$"), outerToInner.joinToString("."))
+}
+
+private fun stripDocumentationMarkup(text: String): String = buildString(text.length) {
+    var offset = 0
+    var htmlCanClose = true
+    var inlineCanClose = true
+    while (offset < text.length) {
+        val isHtmlOpening = htmlCanClose && text[offset] == '<'
+        val htmlEnd = if (isHtmlOpening) text.indexOf('>', offset + 1) else -1
+        if (isHtmlOpening && htmlEnd < 0) htmlCanClose = false
+        val isInlineOpening = inlineCanClose && text.startsWith("{@", offset)
+        val inlineEnd = if (isInlineOpening) text.indexOf('}', offset + 2) else -1
+        if (isInlineOpening && inlineEnd < 0) inlineCanClose = false
+        when {
+            htmlEnd > offset + 1 -> {
+                append(' ')
+                offset = htmlEnd + 1
+            }
+            inlineEnd > offset + 2 -> offset = inlineEnd + 1
+            else -> append(text[offset++])
+        }
+    }
+}
+
+private fun extractFirstSentence(text: String): String {
+    if (text.isBlank()) return ""
+    val cleanText = stripDocumentationMarkup(text)
+        .replace(WHITESPACE_RUN, " ")
+        .trim()
+    val sentenceEnd = cleanText.indexOfFirst { it == '.' || it == '!' || it == '?' }
+    return if (sentenceEnd > 0 && sentenceEnd < cleanText.length - 1) {
+        cleanText.substring(0, sentenceEnd + 1).trim()
+    } else {
+        cleanText.take(DOC_FALLBACK_LENGTH).trim()
+    }
+}

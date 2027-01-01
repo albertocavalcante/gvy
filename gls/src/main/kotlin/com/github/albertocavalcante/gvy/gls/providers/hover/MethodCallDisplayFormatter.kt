@@ -117,6 +117,20 @@ internal object MethodCallDisplayFormatter {
     }
 
     /**
+     * Resolves the constructed class and argument count for a constructor call expression.
+     */
+    fun constructorCallTarget(node: ConstructorCallExpression, model: GroovyAstModel?): Pair<ClassNode, Int?> {
+        val constructed = node.constructedClass(model).redirect()
+        val arity = when (val args = node.arguments) {
+            is ArgumentListExpression -> args.expressions.size
+            is TupleExpression -> args.expressions.size
+            is MapExpression -> 0
+            else -> null
+        }
+        return constructed to arity
+    }
+
+    /**
      * The class whose constructor runs. `super(...)` and `this(...)` carry a marker type that reads as `Object`;
      * they construct the enclosing class's superclass and the enclosing class.
      */

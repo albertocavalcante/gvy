@@ -27,6 +27,7 @@ import com.github.albertocavalcante.gvy.gls.providers.hover.model.HoverSymbolKin
 import com.github.albertocavalcante.gvy.gls.providers.hover.model.ProvenanceHeader
 import com.github.albertocavalcante.gvy.gls.providers.hover.model.ProvenanceTag
 import com.github.albertocavalcante.gvy.gls.providers.hover.model.SignatureBlock
+import com.github.albertocavalcante.gvy.gls.sources.SourceDocMemberKind
 import com.github.albertocavalcante.gvy.semantics.native.GroovySemantics
 import org.codehaus.groovy.ast.ASTNode
 import org.codehaus.groovy.ast.AnnotationNode
@@ -145,6 +146,150 @@ class HoverContentGenerator(
         )
     }
 
+    /**
+     * Resolves method metadata (including source [MethodNode] or binary member info) for a method call expression.
+     */
+    internal fun resolveMethodCallTarget(
+        node: ASTNode,
+        moduleNode: ModuleNode?,
+        model: GroovyAstModel?,
+    ): MethodCallMetadataResolver.MethodMetadata? {
+        val call = when (node) {
+            is MethodCallExpression -> node
+            is StaticMethodCallExpression -> node.asClassCall()
+            else -> return null
+        }
+        val directTarget = call.methodTarget ?: call.getNodeMetaData<Any>("targetMethod") as? MethodNode
+        return directTarget?.toHoverMetadata() ?: methodCallMetadataResolver?.resolveMethodCall(call, moduleNode, model)
+    }
+
+    /**
+     * Resolves a parameter declaration or parameter usage back to `(parameterName, enclosingMethod)`.
+     */
+    internal fun resolveParameterOwner(
+        node: ASTNode,
+        moduleNode: ModuleNode?,
+        model: GroovyAstModel?,
+    ): Pair<String, MethodNode>? {
+        val parameter = when (node) {
+            is Parameter -> node
+            is VariableExpression -> node.accessedVariable as? Parameter
+            else -> null
+        } ?: return null
+        val enclosing = findEnclosingMethodForParameter(parameter, moduleNode, model) ?: return null
+        return parameter.name to enclosing
+    }
+
+    /**
+     * Extracts a compiler-free source-JAR lookup target for binary types, methods, constructors, fields,
+     * enum constants, or annotation members.
+     */
+    @Suppress("CyclomaticComplexMethod")
+    internal fun resolveSourceDocTarget(
+        node: ASTNode,
+        described: ASTNode,
+        moduleNode: ModuleNode?,
+        model: GroovyAstModel?,
+    ): SourceDocTarget? = when {
+        described is ClassNode -> SourceDocTarget(described.redirect().name, SourceDocMemberKind.TYPE)
+        described is ClassExpression -> SourceDocTarget(described.type.redirect().name, SourceDocMemberKind.TYPE)
+        described is AnnotationNode -> SourceDocTarget(described.classNode.redirect().name, SourceDocMemberKind.TYPE)
+        described is ImportNode -> importSourceDocTarget(described)
+        described is MethodNode -> methodNodeSourceDocTarget(described)
+        described is FieldNode -> {
+            val owner = (described.declaringClass ?: described.owner)?.redirect()?.name
+            owner?.let { SourceDocTarget(it, SourceDocMemberKind.FIELD, memberName = described.name) }
+        }
+        described is PropertyNode -> described.declaringClass?.redirect()?.name?.let {
+            SourceDocTarget(it, SourceDocMemberKind.FIELD, memberName = described.name)
+        }
+        node is ConstructorCallExpression -> {
+            val (constructed, arity) = MethodCallDisplayFormatter.constructorCallTarget(node, model)
+            SourceDocTarget(constructed.name, SourceDocMemberKind.CONSTRUCTOR, arity = arity)
+        }
+        node is MethodCallExpression || node is StaticMethodCallExpression -> {
+            val metadata = resolveMethodCallTarget(node, moduleNode, model)
+            val methodName = metadata?.methodName
+            val owner = metadata?.declaringClass?.takeUnless { it.isBlank() || it == "unknown" }
+            if (owner != null && methodName != null) {
+                SourceDocTarget(
+                    className = owner,
+                    kind = SourceDocMemberKind.METHOD,
+                    memberName = methodName,
+                    arity = metadata.parameterTypes?.size,
+                    parameterTypes = metadata.parameterTypes,
+                )
+            } else {
+                null
+            }
+        }
+        else -> null
+    }
+
+    /**
+     * Returns `(simpleName, isType, isMethod)` for locating a declaration whose line shifted in an open buffer.
+     */
+    internal fun declarationLookupDescriptor(declaration: ASTNode): Triple<String, Boolean, Boolean>? =
+        when (declaration) {
+            is ClassNode -> Triple(declaration.nameWithoutPackage, true, false)
+            is MethodNode -> Triple(declaration.name, false, true)
+            is FieldNode -> Triple(declaration.name, false, false)
+            is PropertyNode -> Triple(declaration.name, false, false)
+            else -> null
+        }
+
+    private fun findEnclosingMethodForParameter(
+        parameter: Parameter,
+        moduleNode: ModuleNode?,
+        model: GroovyAstModel?,
+    ): MethodNode? {
+        generateSequence(model?.getParent(parameter)) { model?.getParent(it) }
+            .filterIsInstance<MethodNode>()
+            .firstOrNull { method -> method.parameters.any { it === parameter } }
+            ?.let { return it }
+
+        moduleNode?.methods?.firstOrNull { method -> method.parameters.any { it === parameter } }?.let { return it }
+        return moduleNode?.classes?.asSequence()
+            ?.flatMap { cls -> cls.methods.asSequence() + cls.declaredConstructors.asSequence() }
+            ?.firstOrNull { method -> method.parameters.any { it === parameter } }
+    }
+
+    private fun importSourceDocTarget(node: ImportNode): SourceDocTarget? {
+        val className = node.type?.redirect()?.name ?: node.className ?: return null
+        if (node.isStatic && !node.isStar && !node.fieldName.isNullOrBlank()) {
+            val member = node.fieldName
+            val hasField = node.type?.redirect()?.getDeclaredField(member) != null
+            val kind = if (hasField) SourceDocMemberKind.FIELD else SourceDocMemberKind.METHOD
+            return SourceDocTarget(className, kind, memberName = member)
+        }
+        return SourceDocTarget(className, SourceDocMemberKind.TYPE)
+    }
+
+    private fun methodNodeSourceDocTarget(node: MethodNode): SourceDocTarget? {
+        val owner = node.declaringClass?.redirect() ?: return null
+        val paramTypes = node.parameters.map { it.type.name }
+        return when {
+            isConstructorDeclaration(node) -> SourceDocTarget(
+                className = owner.name,
+                kind = SourceDocMemberKind.CONSTRUCTOR,
+                arity = paramTypes.size,
+                parameterTypes = paramTypes,
+            )
+            owner.isAnnotationDefinition -> SourceDocTarget(
+                className = owner.name,
+                kind = SourceDocMemberKind.ANNOTATION_MEMBER,
+                memberName = node.name,
+            )
+            else -> SourceDocTarget(
+                className = owner.name,
+                kind = SourceDocMemberKind.METHOD,
+                memberName = node.name,
+                arity = paramTypes.size,
+                parameterTypes = paramTypes,
+            )
+        }
+    }
+
     // Node Classification Helpers
     private fun ASTNode.isDeclarationNode(): Boolean = this is MethodNode || this is ClassNode ||
         this is FieldNode || this is PropertyNode || this is Parameter
@@ -172,3 +317,11 @@ class HoverContentGenerator(
         const val MAX_EXPRESSION_PREVIEW_LENGTH = 240
     }
 }
+
+internal data class SourceDocTarget(
+    val className: String,
+    val kind: SourceDocMemberKind,
+    val memberName: String? = null,
+    val arity: Int? = null,
+    val parameterTypes: List<String>? = null,
+)

@@ -80,4 +80,52 @@ interface SourceNavigator {
      * @return SourceResult indicating the method location or why it wasn't found
      */
     suspend fun navigateToMethodSource(classpathUri: URI, className: String, methodName: String): SourceResult
+
+    /**
+     * Navigate to source code for a specific overloaded method within a class.
+     */
+    suspend fun navigateToMethodSource(
+        classpathUri: URI,
+        className: String,
+        methodName: String,
+        parameterCount: Int?,
+        parameterTypes: List<String>? = null,
+    ): SourceResult = navigateToMethodSource(classpathUri, className, methodName)
+
+    /**
+     * Navigate to source code for a constructor within a class.
+     */
+    suspend fun navigateToConstructorSource(
+        classpathUri: URI,
+        className: String,
+        parameterCount: Int? = null,
+        parameterTypes: List<String>? = null,
+    ): SourceResult = SourceResult.BinaryOnly(
+        uri = classpathUri,
+        className = className,
+        reason = "Constructor source navigation not supported by this navigator",
+    )
+
+    /**
+     * Navigate to source code for a field or enum constant within a class or enum.
+     */
+    suspend fun navigateToFieldSource(classpathUri: URI, className: String, fieldName: String): SourceResult =
+        SourceResult.BinaryOnly(
+            uri = classpathUri,
+            className = className,
+            reason = "Field source navigation not supported by this navigator",
+        )
+
+    /**
+     * Navigate to source code for an annotation member within an annotation type.
+     */
+    suspend fun navigateToAnnotationMemberSource(
+        classpathUri: URI,
+        className: String,
+        memberName: String,
+    ): SourceResult = SourceResult.BinaryOnly(
+        uri = classpathUri,
+        className = className,
+        reason = "Annotation member source navigation not supported by this navigator",
+    )
 }

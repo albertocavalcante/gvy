@@ -1,0 +1,268 @@
+// SPDX-FileCopyrightText: 2026 Alberto Cavalcante and the gvy contributors
+// SPDX-License-Identifier: Apache-2.0
+
+package com.github.albertocavalcante.gvy.gls.sources
+
+import com.github.albertocavalcante.gvy.gls.documentation.Documentation
+import com.github.albertocavalcante.gvy.gls.utils.rethrowIfCancellationOrError
+import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withTimeoutOrNull
+import java.net.URI
+
+/**
+ * Classification of a binary symbol whose source-JAR Javadoc is cached by [HoverSourceDocCache].
+ */
+enum class SourceDocMemberKind {
+    TYPE,
+    METHOD,
+    CONSTRUCTOR,
+    FIELD,
+    ANNOTATION_MEMBER,
+}
+
+/**
+ * Generation-scoped cache key for source-JAR documentation lookups.
+ */
+data class SourceDocCacheKey(
+    val generation: Long,
+    val className: String,
+    val kind: SourceDocMemberKind,
+    val memberName: String? = null,
+    val arity: Int? = null,
+    val paramSignature: String? = null,
+)
+
+/**
+ * Outcome of a bounded source-JAR documentation lookup.
+ */
+sealed interface DocLookupOutcome {
+    /** Lookup completed (either from cache or within the latency budget); [doc] is null if undocumented. */
+    data class Hit(val doc: Documentation?) : DocLookupOutcome
+
+    /** Lookup exceeded the latency budget; a coalesced background warm is populating the cache. */
+    data object Loading : DocLookupOutcome
+}
+
+/**
+ * Bounded, generation-invalidated LRU cache for source-JAR Javadoc lookups on the LSP hover path.
+ *
+ * - Cache hits return immediately without I/O.
+ * - Cache misses execute [fetcher] on [ioDispatcher] with a bounded [timeoutMs] (default 150ms).
+ * - If the lookup exceeds [timeoutMs], at most one coalesced background warm continues on a managed
+ *   supervisor scope so subsequent hover requests get an instant hit, while the current request
+ *   returns [DocLookupOutcome.Loading] immediately.
+ * - Completed empty/null lookups are negatively cached to avoid repeated disk misses.
+ */
+class HoverSourceDocCache(
+    private val maxEntries: Int = DEFAULT_MAX_ENTRIES,
+    private val timeoutMs: Long = DEFAULT_TIMEOUT_MS,
+    private val backgroundTimeoutMs: Long = DEFAULT_BACKGROUND_TIMEOUT_MS,
+    ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    parentJob: Job? = null,
+) : AutoCloseable {
+
+    init {
+        require(maxEntries > 0) { "maxEntries must be positive, got $maxEntries" }
+        require(timeoutMs > 0) { "timeoutMs must be positive, got $timeoutMs" }
+        require(backgroundTimeoutMs > 0) { "backgroundTimeoutMs must be positive, got $backgroundTimeoutMs" }
+    }
+
+    private val logger = KotlinLogging.logger {}
+    private val lock = Any()
+    private val warmScope = CoroutineScope(SupervisorJob(parentJob) + ioDispatcher)
+    private var currentGeneration: Long = 0L
+    private var closed: Boolean = false
+
+    private val cache = object : LinkedHashMap<SourceDocCacheKey, CachedDoc>(
+        INITIAL_CAPACITY,
+        LOAD_FACTOR,
+        true,
+    ) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<SourceDocCacheKey, CachedDoc>): Boolean =
+            size > maxEntries
+    }
+
+    private val inFlight = mutableMapOf<SourceDocCacheKey, InFlightEntry>()
+
+    /** Returns the current cache generation used when constructing [SourceDocCacheKey] instances. */
+    fun generation(): Long = synchronized(lock) { currentGeneration }
+
+    /** Returns the current number of cached entries (primarily for diagnostics and tests). */
+    fun size(): Int = synchronized(lock) { cache.size }
+
+    /** Invalidates all cached entries and bumps the generation so stale in-flight fetches cannot commit. */
+    fun invalidateAll() {
+        val staleEntries = synchronized(lock) {
+            currentGeneration++
+            cache.clear()
+            inFlight.values.toList().also { inFlight.clear() }
+        }
+        staleEntries.forEach { it.deferred.cancel() }
+    }
+
+    /**
+     * Resolves documentation for [key] from cache or executes [fetcher] within [timeoutMs].
+     */
+    suspend fun lookup(key: SourceDocCacheKey, fetcher: suspend () -> Documentation?): DocLookupOutcome {
+        val deferred = when (val decision = acquireOrHit(key, fetcher)) {
+            is LookupDecision.Immediate -> return decision.outcome
+            is LookupDecision.Await -> decision.deferred
+        }
+        deferred.start()
+        return try {
+            withTimeoutOrNull(timeoutMs) {
+                DocLookupOutcome.Hit(deferred.await())
+            } ?: DocLookupOutcome.Loading
+        } catch (cancelled: CancellationException) {
+            // Propagate genuine caller cancellation; swallow cache-driven invalidation/close cancellations.
+            currentCoroutineContext().ensureActive()
+            logger.debug(cancelled) { "Shared source doc fetch was invalidated during lookup for $key" }
+            DocLookupOutcome.Hit(null)
+        }
+    }
+
+    override fun close() {
+        val active = synchronized(lock) {
+            closed = true
+            cache.clear()
+            inFlight.values.toList().also { inFlight.clear() }
+        }
+        active.forEach { it.deferred.cancel() }
+        warmScope.cancel()
+    }
+
+    @Suppress("ReturnCount")
+    private fun acquireOrHit(key: SourceDocCacheKey, fetcher: suspend () -> Documentation?): LookupDecision =
+        synchronized(lock) {
+            if (closed || key.generation != currentGeneration) {
+                return LookupDecision.Immediate(DocLookupOutcome.Hit(null))
+            }
+            cache[key]?.let { return LookupDecision.Immediate(DocLookupOutcome.Hit(it.doc)) }
+
+            inFlight[key]?.takeUnless { it.deferred.isCancelled }?.let {
+                return LookupDecision.Await(it.deferred)
+            }
+            if (inFlight.size >= MAX_IN_FLIGHT) {
+                return LookupDecision.Immediate(DocLookupOutcome.Loading)
+            }
+
+            val token = Any()
+            val deferred = warmScope.async(start = CoroutineStart.LAZY) {
+                executeFetch(key, token, fetcher)
+            }
+            inFlight[key] = InFlightEntry(token, deferred)
+            LookupDecision.Await(deferred)
+        }
+
+    private suspend fun executeFetch(
+        key: SourceDocCacheKey,
+        token: Any,
+        fetcher: suspend () -> Documentation?,
+    ): Documentation? = try {
+        val completed = withTimeoutOrNull(backgroundTimeoutMs) {
+            CachedDoc(fetcher()?.takeUnless { it.isEmpty() })
+        }
+        if (completed != null) {
+            storeResult(key, completed)
+        }
+        completed?.doc
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
+        // Best-effort source-JAR documentation fetch; never crash hover or negative-cache transient failures
+        rethrowIfCancellationOrError(e)
+        logger.debug(e) { "Source doc lookup failed for $key" }
+        null
+    } finally {
+        synchronized(lock) {
+            if (inFlight[key]?.token === token) {
+                inFlight.remove(key)
+            }
+        }
+    }
+
+    private fun storeResult(key: SourceDocCacheKey, value: CachedDoc) {
+        synchronized(lock) {
+            if (!closed && key.generation == currentGeneration) {
+                cache[key] = value
+            }
+        }
+    }
+
+    private data class CachedDoc(val doc: Documentation?)
+
+    private class InFlightEntry(val token: Any, val deferred: Deferred<Documentation?>)
+
+    private sealed interface LookupDecision {
+        data class Immediate(val outcome: DocLookupOutcome) : LookupDecision
+        data class Await(val deferred: Deferred<Documentation?>) : LookupDecision
+    }
+
+    companion object {
+        const val DEFAULT_MAX_ENTRIES = 2048
+        const val DEFAULT_TIMEOUT_MS = 150L
+        const val DEFAULT_BACKGROUND_TIMEOUT_MS = 10_000L
+        const val LOADING_NOTICE = "Loading documentation\u2026 (hover again)"
+
+        private const val MAX_IN_FLIGHT = 64
+        private const val INITIAL_CAPACITY = 64
+        private const val LOAD_FACTOR = 0.75f
+
+        /**
+         * Dispatches a typed source-JAR lookup to [navigator] for the symbol described by [key].
+         */
+        suspend fun fetchFromNavigator(
+            navigator: SourceNavigator,
+            classpathUri: URI,
+            key: SourceDocCacheKey,
+            parameterTypes: List<String>? = null,
+        ): Documentation? {
+            val result = when (key.kind) {
+                SourceDocMemberKind.TYPE -> navigator.navigateToSource(classpathUri, key.className)
+                SourceDocMemberKind.METHOD -> {
+                    val memberName = key.memberName ?: return null
+                    if (key.arity == null && parameterTypes == null) {
+                        navigator.navigateToMethodSource(classpathUri, key.className, memberName)
+                    } else {
+                        navigator.navigateToMethodSource(
+                            classpathUri,
+                            key.className,
+                            memberName,
+                            key.arity,
+                            parameterTypes,
+                        )
+                    }
+                }
+                SourceDocMemberKind.CONSTRUCTOR -> navigator.navigateToConstructorSource(
+                    classpathUri,
+                    key.className,
+                    key.arity,
+                    parameterTypes,
+                )
+                SourceDocMemberKind.FIELD -> {
+                    val fieldName = key.memberName ?: return null
+                    navigator.navigateToFieldSource(classpathUri, key.className, fieldName)
+                }
+                SourceDocMemberKind.ANNOTATION_MEMBER -> {
+                    val memberName = key.memberName ?: return null
+                    navigator.navigateToAnnotationMemberSource(classpathUri, key.className, memberName)
+                }
+            }
+            return (result as? SourceNavigator.SourceResult.SourceLocation)
+                ?.documentation
+                ?.takeUnless { it.isEmpty() }
+        }
+    }
+}

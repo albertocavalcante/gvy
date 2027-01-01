@@ -58,7 +58,7 @@ object DocumentationModelAdapter {
             .map { (name, desc) ->
                 DocumentedParam(
                     name = name.trim(),
-                    description = InlineTagRenderer.render(desc).trim(),
+                    description = formatDocText(desc),
                 )
             }
         val returns = renderNonBlank(doc.returnDoc)
@@ -67,7 +67,7 @@ object DocumentationModelAdapter {
             .map { (exception, desc) ->
                 DocumentedThrows(
                     exception = exception.trim(),
-                    description = InlineTagRenderer.render(desc).trim(),
+                    description = formatDocText(desc),
                 )
             }
         val seeAlso = doc.see.mapNotNull(::renderNonBlank)
@@ -94,8 +94,8 @@ object DocumentationModelAdapter {
     }
 
     private fun extractSummaryAndBody(doc: Documentation): Pair<String, String?> {
-        val rawSummary = InlineTagRenderer.render(doc.summary).trim()
-        val rawDescription = InlineTagRenderer.render(doc.description).trim()
+        val rawSummary = formatDocText(doc.summary)
+        val rawDescription = formatDocText(doc.description)
         // Extracted summaries are the first sentence (or >100-char truncated prefix) of the description.
         val summaryInDescription = isSummaryCoveredByDescription(rawSummary, rawDescription)
 
@@ -136,7 +136,13 @@ object DocumentationModelAdapter {
     }
 
     private fun renderNonBlank(raw: String): String? =
-        raw.takeIf { it.isNotBlank() }?.let { InlineTagRenderer.render(it).trim() }?.takeIf { it.isNotEmpty() }
+        raw.takeIf { it.isNotBlank() }?.let(::formatDocText)?.takeIf { it.isNotEmpty() }
+
+    private fun formatDocText(raw: String): String {
+        val hadInheritDoc = "{@inheritDoc" in raw
+        val rendered = InlineTagRenderer.render(HtmlToMarkdownNormalizer.normalize(raw)).trim()
+        return if (hadInheritDoc) DocumentationInheritance.cleanupResidualSpacing(rendered) else rendered
+    }
 }
 
 /**
@@ -187,6 +193,34 @@ internal fun mergeFooterMetadata(existing: FooterMetadata?, incoming: FooterMeta
             externalDocsLabel = if (takeIncomingDocs) incoming.externalDocsLabel else existing.externalDocsLabel,
         )
     }
+}
+
+internal fun HoverModel.applyHoverDocumentationEnrichment(
+    doc: Documentation,
+    inheritedFrom: SemanticNote? = null,
+    statusNoticeOverride: String? = null,
+    replaceExistingDoc: Boolean = false,
+): HoverModel {
+    var model = this
+    if (!doc.isEmpty()) {
+        model = if (replaceExistingDoc) {
+            val adapted = DocumentationModelAdapter.adapt(doc)
+            model.copy(
+                deprecation = adapted.deprecation ?: model.deprecation,
+                documentation = adapted.documentation ?: model.documentation,
+                footer = mergeFooterMetadata(model.footer, adapted.footer),
+            )
+        } else {
+            model.withDocumentation(doc)
+        }
+    }
+    if (inheritedFrom != null) {
+        model = model.copy(semanticNotes = listOf(inheritedFrom) + model.semanticNotes)
+    }
+    if (statusNoticeOverride != null && model.statusNotice == null) {
+        model = model.copy(statusNotice = statusNoticeOverride)
+    }
+    return model
 }
 
 private fun String?.nonBlankOr(fallback: String?): String? =
