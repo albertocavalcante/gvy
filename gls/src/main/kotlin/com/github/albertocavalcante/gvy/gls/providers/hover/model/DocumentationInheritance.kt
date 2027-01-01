@@ -4,32 +4,39 @@
 package com.github.albertocavalcante.gvy.gls.providers.hover.model
 
 import com.github.albertocavalcante.gvy.gls.documentation.Documentation
+import com.github.albertocavalcante.gvy.gls.documentation.InlineTagRenderer
 
 internal const val MAX_DOC_INHERITANCE_DEPTH = 8
+internal const val MAX_INHERIT_DOC_REPLACEMENTS = 4
+internal const val MAX_INHERITED_DOC_CHARS = 32_768
 
 private val INHERIT_DOC_REGEX = Regex("""\{@inheritDoc\s*}""")
 
 /**
  * Compiler-free `@Override` and `{@inheritDoc}` documentation inheritance helpers.
+ *
+ * Restricts `{@inheritDoc}` detection and replacement strictly to prose outside Markdown fenced code
+ * blocks and inline code spans, and bounds replacements and cumulative expansion size to prevent
+ * exponential amplification across inheritance chains.
  */
 internal object DocumentationInheritance {
 
     /**
-     * Returns true when any section of [doc] contains an unresolved `{@inheritDoc}` inline tag.
+     * Returns true when any section of [doc] contains an unresolved `{@inheritDoc}` tag outside code regions.
      */
-    fun containsInheritDoc(doc: Documentation): Boolean = INHERIT_DOC_REGEX.containsMatchIn(doc.summary) ||
-        INHERIT_DOC_REGEX.containsMatchIn(doc.description) ||
-        INHERIT_DOC_REGEX.containsMatchIn(doc.returnDoc) ||
-        doc.params.values.any(INHERIT_DOC_REGEX::containsMatchIn) ||
-        doc.throws.values.any(INHERIT_DOC_REGEX::containsMatchIn)
+    fun containsInheritDoc(doc: Documentation): Boolean = hasInheritDocOutsideCode(doc.summary) ||
+        hasInheritDocOutsideCode(doc.description) ||
+        hasInheritDocOutsideCode(doc.returnDoc) ||
+        doc.params.values.any(::hasInheritDocOutsideCode) ||
+        doc.throws.values.any(::hasInheritDocOutsideCode)
 
     /**
      * Merges [parent] documentation into [child], optionally remapping parent `@param` keys via
      * [paramNameMap] (mapping parent parameter names to child parameter names by position):
      * - When [child] is empty, returns [parent] (with remapped `@param` keys).
-     * - When [child] contains `{@inheritDoc}`, splices the corresponding section from [parent] wherever
-     *   [parent] supplies non-blank text, clears stale duplicated summaries when description is spliced,
-     *   and inherits missing `@param`/`@return`/`@throws` entries when prose uses `{@inheritDoc}`.
+     * - When [child] contains `{@inheritDoc}` outside code regions, splices the corresponding section
+     *   from [parent] (bounded by [MAX_INHERIT_DOC_REPLACEMENTS] and [MAX_INHERITED_DOC_CHARS]), clears
+     *   stale duplicated summaries when description is spliced, and inherits missing `@param`/`@return`/`@throws`.
      */
     fun merge(
         child: Documentation,
@@ -42,8 +49,8 @@ internal object DocumentationInheritance {
 
         val parentDescription = remappedParent.description.ifBlank { remappedParent.summary }
         val parentSummary = remappedParent.summary.ifBlank { remappedParent.description }
-        val descHadInheritDoc = INHERIT_DOC_REGEX.containsMatchIn(child.description)
-        val summaryHadInheritDoc = INHERIT_DOC_REGEX.containsMatchIn(child.summary)
+        val descHadInheritDoc = hasInheritDocOutsideCode(child.description)
+        val summaryHadInheritDoc = hasInheritDocOutsideCode(child.summary)
         val inheritsMissingSections = descHadInheritDoc || summaryHadInheritDoc
 
         val mergedDescription = spliceIfPresent(child.description, parentDescription)
@@ -56,7 +63,7 @@ internal object DocumentationInheritance {
 
         val mergedParams = mergeMapSection(child.params, remappedParent.params, inheritsMissingSections)
         val mergedReturn = when {
-            INHERIT_DOC_REGEX.containsMatchIn(child.returnDoc) ->
+            hasInheritDocOutsideCode(child.returnDoc) ->
                 spliceIfPresent(child.returnDoc, remappedParent.returnDoc)
             inheritsMissingSections && child.returnDoc.isBlank() -> remappedParent.returnDoc
             else -> child.returnDoc
@@ -77,6 +84,9 @@ internal object DocumentationInheritance {
      */
     fun inheritedFromNote(ownerSimpleName: String, methodName: String): SemanticNote =
         SemanticNote("Inherited from", CodeFence.inlineCode("$ownerSimpleName.$methodName()"))
+
+    private fun hasInheritDocOutsideCode(text: String): Boolean =
+        "{@inheritDoc" in text && InlineTagRenderer.containsOutsideMarkdownCode(text, INHERIT_DOC_REGEX)
 
     private fun remapParams(parent: Documentation, paramNameMap: Map<String, String>): Documentation {
         if (paramNameMap.isEmpty() || parent.params.isEmpty()) return parent
@@ -107,7 +117,24 @@ internal object DocumentationInheritance {
     }
 
     private fun spliceIfPresent(target: String, inherited: String): String {
-        if (!INHERIT_DOC_REGEX.containsMatchIn(target) || inherited.isBlank()) return target
-        return INHERIT_DOC_REGEX.replace(target) { inherited.trim() }.trim()
+        if (!hasInheritDocOutsideCode(target) || inherited.isBlank()) return target
+        val replacement = inherited.trim()
+        var replacementsUsed = 0
+        var totalChars = target.length
+        val spliced = InlineTagRenderer.transformOutsideMarkdownCode(target) { prose ->
+            INHERIT_DOC_REGEX.replace(prose) { match ->
+                val growth = (replacement.length - match.value.length).coerceAtLeast(0)
+                if (replacementsUsed >= MAX_INHERIT_DOC_REPLACEMENTS ||
+                    totalChars + growth > MAX_INHERITED_DOC_CHARS
+                ) {
+                    ""
+                } else {
+                    replacementsUsed++
+                    totalChars += growth
+                    replacement
+                }
+            }
+        }
+        return spliced.trim()
     }
 }

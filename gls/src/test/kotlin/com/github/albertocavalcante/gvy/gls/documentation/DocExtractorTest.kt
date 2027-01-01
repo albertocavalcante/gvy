@@ -379,20 +379,28 @@ class DocExtractorTest {
     }
 
     @Test
-    fun `ignores quadruple-slash decorative divider comments`() {
-        val source = """
+    fun `ignores quadruple-slash decorative divider comments even when followed by real triple-slash docs`() {
+        val sourceOnlyDivider = """
             //// ====================================
             //// Section Header
             //// ====================================
             class DividerIgnored {}
         """.trimIndent()
+        val onlyNode = ClassNode("DividerIgnored", 0, null)
+        onlyNode.lineNumber = lineOf(sourceOnlyDivider, "class DividerIgnored")
+        assertTrue(DocExtractor.extractDocumentation(sourceOnlyDivider, onlyNode).isEmpty())
 
-        val node = ClassNode("DividerIgnored", 0, null)
-        node.lineNumber = lineOf(source, "class DividerIgnored")
-
-        val doc = DocExtractor.extractDocumentation(source, node)
-
-        assertTrue(doc.isEmpty(), "Expected empty doc for //// divider, got: $doc")
+        val sourceWithDocBelowDivider = """
+            //// ====================================
+            //// Decorative Divider
+            /// Real doc immediately below divider.
+            class BelowDivider {}
+        """.trimIndent()
+        val belowNode = ClassNode("BelowDivider", 0, null)
+        belowNode.lineNumber = lineOf(sourceWithDocBelowDivider, "class BelowDivider")
+        val doc = DocExtractor.extractDocumentation(sourceWithDocBelowDivider, belowNode)
+        assertEquals("Real doc immediately below divider", doc.summary)
+        assertEquals("Real doc immediately below divider.", doc.description)
     }
 
     @Test
@@ -455,5 +463,50 @@ class DocExtractorTest {
         assertTrue(specDoc.contains("- first item\n  - nested item"), specDoc)
         assertTrue(specDoc.contains("@return not a separate tag"), specDoc)
         assertEquals("formatted output", doc.returnDoc)
+    }
+
+    @Test
+    fun `triple-slash doc tracks fence opened on block-tag line and ignores tags inside HTML comments`() {
+        val source = """
+            /// <!--
+            /// @param ghost must not be parsed as a param
+            /// -->
+            /// Real description.
+            ///
+            /// @param payload ```groovy
+            /// @return fake return inside fence opened on param line
+            /// ```
+            /// @return real return doc
+            String send(String payload) { payload }
+        """.trimIndent()
+
+        val params = arrayOf(Parameter(ClassHelper.STRING_TYPE, "payload"))
+        val node = MethodNode("send", 0, ClassHelper.STRING_TYPE, params, null, BlockStatement())
+        node.lineNumber = lineOf(source, "String send")
+
+        val doc = DocExtractor.extractDocumentation(source, node)
+
+        assertTrue("ghost" !in doc.params, "Commented @param must not be parsed: ${doc.params}")
+        val payloadDoc = doc.params["payload"].orEmpty()
+        assertTrue(payloadDoc.contains("@return fake return inside fence"), payloadDoc)
+        assertEquals("real return doc", doc.returnDoc)
+    }
+
+    @Test
+    fun `block groovydoc preserves inline tags inside backtick code spans`() {
+        val source = """
+            /**
+             * Uses `{@code raw}` literally and {@code active} rendered.
+             */
+            class BlockCodePreserve {}
+        """.trimIndent()
+
+        val node = ClassNode("BlockCodePreserve", 0, null)
+        node.lineNumber = lineOf(source, "class BlockCodePreserve")
+
+        val doc = DocExtractor.extractDocumentation(source, node)
+
+        assertTrue(doc.description.contains("`{@code raw}`"), doc.description)
+        assertTrue(doc.description.contains("`active`"), doc.description)
     }
 }

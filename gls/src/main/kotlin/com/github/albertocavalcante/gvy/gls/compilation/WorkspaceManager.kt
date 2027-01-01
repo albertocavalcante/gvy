@@ -672,6 +672,15 @@ class WorkspaceManager internal constructor(
     fun getWorkspaceSources(): List<Path> = current().sources
 
     /**
+     * Returns validated workspace/source roots accepted by the workspace trust boundary for confined disk reads.
+     */
+    internal fun trustedDocRoots(): List<Path> {
+        val workspace = current()
+        val candidates = listOfNotNull(workspace.root) + workspace.sourceRoots
+        return scannedRoots(candidates, workspace.root).scanned.map { (_, start) -> start }
+    }
+
+    /**
      * Computes a fingerprint of the current workspace configuration.
      * Used for cache coherency - when this changes, cached compilations may be stale.
      * Issue #743: Normalize parse modes and cache authority for cross-file resolution

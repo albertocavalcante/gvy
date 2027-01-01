@@ -9,6 +9,9 @@ private const val MAX_TAG_SCAN_LENGTH = 512
 private const val MAX_ENTITY_LENGTH = 12
 private const val HEX_RADIX = 16
 private const val DECIMAL_RADIX = 10
+private const val COMMENT_OPEN_MARKER_LEN = 4
+private const val COMMENT_CLOSE_MARKER_LEN = 3
+private val GENERIC_PRECEDING_CHARS = setOf('\n', '_', '$', ']', '(', ',', '<')
 
 private val NAMED_ENTITIES = mapOf(
     "amp" to "&",
@@ -150,25 +153,50 @@ internal fun stripKnownHtmlTags(text: String): String {
 }
 
 /**
- * Finds the matching closing tag `</tagName>` respecting nested tags of the same name.
+ * Finds the matching closing tag `</tagName>` respecting nested tags of the same name,
+ * while skipping HTML comments (`<!-- ... -->`) and Markdown-escaped angle brackets (`\<...`).
  * Returns a pair of `(innerEndExclusive, afterClosingTag)` or null if unclosed.
  */
+@Suppress("LoopWithTooManyJumpStatements")
 internal fun findMatchingCloseTag(text: String, contentStart: Int, tagName: String): Pair<Int, Int>? {
     var depth = 1
     var pos = contentStart
     while (pos < text.length) {
         val nextLt = text.indexOf('<', pos)
         if (nextLt < 0) return null
+        if (isEscaped(text, nextLt)) {
+            pos = nextLt + 1
+            continue
+        }
+        val afterComment = skipHtmlCommentAt(text, nextLt)
+        if (afterComment != null) {
+            pos = afterComment
+            continue
+        }
         val tag = parseHtmlTagAt(text, nextLt)
         if (tag == null || tag.name != tagName) {
             pos = nextLt + 1
             continue
         }
-        depth = nextNestingDepth(depth, tag)
+        depth = when {
+            tag.isClosing -> depth - 1
+            tag.isSelfClosing -> depth
+            else -> depth + 1
+        }
         if (depth == 0) return nextLt to tag.endExclusive
         pos = tag.endExclusive
     }
     return null
+}
+
+/**
+ * If an unescaped HTML comment starts at [pos], returns the index immediately after `-->` (or [text.length]
+ * if unclosed); otherwise returns null.
+ */
+internal fun skipHtmlCommentAt(text: String, pos: Int): Int? {
+    if (!text.startsWith("<!--", pos) || isEscaped(text, pos)) return null
+    val close = text.indexOf("-->", pos + COMMENT_OPEN_MARKER_LEN)
+    return if (close >= 0) close + COMMENT_CLOSE_MARKER_LEN else text.length
 }
 
 /**
@@ -310,12 +338,6 @@ private fun readHtmlTagNameEnd(text: String, nameStart: Int): Int {
     return pos
 }
 
-private fun nextNestingDepth(currentDepth: Int, tag: ParsedHtmlTag): Int = when {
-    tag.isClosing -> currentDepth - 1
-    tag.isSelfClosing -> currentDepth
-    else -> currentDepth + 1
-}
-
 private fun decodeNumericEntity(raw: String): String? {
     val codePoint = when {
         raw.startsWith("x", ignoreCase = true) -> raw.substring(1).toIntOrNull(HEX_RADIX)
@@ -406,9 +428,31 @@ private fun skipAttributeValue(text: String, start: Int): Int? {
 }
 
 private fun looksLikeGroovyGeneric(text: String, tagStart: Int, rawName: String, attributes: String): Boolean {
-    if (attributes.isNotEmpty() || !rawName[0].isUpperCase()) return false
-    val isSingleOrPascalCase = rawName.length == 1 || rawName.any { it.isLowerCase() }
-    if (!isSingleOrPascalCase) return false
-    val prev = text.getOrNull(tagStart - 1) ?: return false
-    return prev.isLetterOrDigit() || prev == '_' || prev == '$' || prev == ']'
+    val isPascal = attributes.isEmpty() && rawName[0].isUpperCase() &&
+        (rawName.length == 1 || rawName.any { it.isLowerCase() })
+    if (!isPascal) return false
+    val lowerName = rawName.lowercase()
+    if (lowerName in DANGEROUS_HTML_TAGS && hasClosingRawTag(text, tagStart + rawName.length + 1, lowerName)) {
+        return false
+    }
+    var prevIdx = tagStart - 1
+    while (prevIdx >= 0 && text[prevIdx] in " \t") prevIdx--
+    val prev = text.getOrNull(prevIdx)
+    return prev == null || prev.isLetterOrDigit() || prev in GENERIC_PRECEDING_CHARS
+}
+
+private fun hasClosingRawTag(text: String, fromIndex: Int, lowerTagName: String): Boolean {
+    if (fromIndex >= text.length) return false
+    val needle = "</$lowerTagName"
+    var pos = fromIndex
+    while (pos < text.length) {
+        val idx = text.indexOf(needle, pos, ignoreCase = true)
+        if (idx < 0) return false
+        val afterName = idx + needle.length
+        if (afterName < text.length && (text[afterName] == '>' || text[afterName].isWhitespace())) {
+            return text.indexOf('>', afterName) >= 0
+        }
+        pos = idx + 1
+    }
+    return false
 }

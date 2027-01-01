@@ -94,9 +94,15 @@ object DocumentationModelAdapter {
     }
 
     private fun extractSummaryAndBody(doc: Documentation): Pair<String, String?> {
-        val rawSummary = formatDocText(doc.summary)
+        // Check coverage on raw inputs first so independently normalizing a truncated HTML summary
+        // (e.g. `<b>foo...`) never diverges from normalized description and duplicates the first sentence.
+        val rawSummaryCovered = isSummaryCoveredByDescription(doc.summary.trim(), doc.description.trim())
         val rawDescription = formatDocText(doc.description)
-        // Extracted summaries are the first sentence (or >100-char truncated prefix) of the description.
+        if (rawSummaryCovered && rawDescription.isNotBlank()) {
+            return rawDescription to null
+        }
+
+        val rawSummary = formatDocText(doc.summary)
         val summaryInDescription = isSummaryCoveredByDescription(rawSummary, rawDescription)
 
         val effectiveSummary = when {

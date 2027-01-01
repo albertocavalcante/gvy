@@ -138,7 +138,7 @@ class MethodCallMetadataResolver(
         }
         val extension = HoverMethodSelection.select(receiver, extensionNodes, arguments).singleOrNull() ?: return null
         val chosen = extensions[extensionNodes.indexOf(extension)]
-        return chosen.display.toMethodMetadata(listOf(receiver.name) + chosen.qualifiedParameters)
+        return chosen.display.toMethodMetadata(listOf(chosen.selfType) + chosen.qualifiedParameters)
     }
 
     internal fun receiverFor(call: MethodCallExpression, module: ModuleNode?, model: GroovyAstModel?): Receiver =

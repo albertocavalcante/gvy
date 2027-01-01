@@ -172,21 +172,38 @@ internal fun <T : CallableDeclaration<*>> selectCallableOverload(
         }
         if (exactMatches.size == 1) return exactMatches.single()
         if (exactMatches.size > 1) return null
+        val varargsMatches = candidates.filter { callable -> matchesJavaVarargs(callable, expected) }
+        return varargsMatches.singleOrNull()
     }
-    val effectiveArity = parameterCount ?: parameterTypes?.size
-    if (effectiveArity != null) {
-        val sameArity = candidates.filter { it.parameters.size == effectiveArity }
-        if (sameArity.size == 1) return sameArity.single()
-        if (sameArity.isEmpty()) {
-            val varargsMatches = candidates.filter { callable ->
-                val params = callable.parameters
-                params.lastOrNull()?.isVarArgs == true && effectiveArity >= params.size - 1
-            }
-            return varargsMatches.singleOrNull()
+    if (parameterCount != null) {
+        val sameArity = candidates.filter { it.parameters.size == parameterCount }
+        val varargs = candidates.filter { callable ->
+            val params = callable.parameters
+            params.lastOrNull()?.isVarArgs == true && parameterCount >= params.size - 1
         }
-        return null
+        return when {
+            sameArity.size == 1 && varargs.isEmpty() -> sameArity.single()
+            sameArity.isEmpty() && varargs.size == 1 -> varargs.single()
+            else -> null
+        }
     }
     return candidates.singleOrNull()
+}
+
+private fun matchesJavaVarargs(callable: CallableDeclaration<*>, expected: List<String>): Boolean {
+    val params = callable.parameters
+    val last = params.lastOrNull()?.takeIf { it.isVarArgs && expected.size >= params.size - 1 } ?: return false
+    val erasures = collectTypeParameterErasures(callable)
+    val fixedCount = params.size - 1
+    val prefixMatches = (0 until fixedCount).all { idx ->
+        normalizeParameterType(params[idx], erasures) == expected[idx]
+    }
+    if (!prefixMatches) return false
+    val varargArrayType = normalizeParameterType(last, erasures)
+    val varargElementType = varargArrayType.removeSuffix("[]")
+    return (fixedCount until expected.size).all { idx ->
+        expected[idx] == varargElementType || (expected.size == params.size && expected[idx] == varargArrayType)
+    }
 }
 
 internal fun normalizeParameterType(param: Parameter, typeParamErasures: Map<String, String> = emptyMap()): String {
@@ -213,22 +230,27 @@ private fun collectTypeParameterErasures(callable: CallableDeclaration<*>): Map<
         if (parent is NodeWithTypeParameters<*>) scopes.add(parent.typeParameters)
         parent = parent.parentNode.orElse(null)
     }
-    val rawBounds = LinkedHashMap<String, String>()
-    for (typeParams in scopes.asReversed() + listOf(callable.typeParameters)) {
-        for (tp in typeParams) {
-            rawBounds[tp.nameAsString] = tp.typeBound.firstOrNull()?.asString()?.let(::normalizeSimpleErasedType)
+    // Resolve enclosing class type-variable scopes before method-level type parameters so method-level
+    // shadowing (e.g. `<T extends CharSequence>` inside `class Box<T extends Number, U extends T>`)
+    // never corrupts class-level bounds (`U` remains `Number`).
+    var resolved = emptyMap<String, String>()
+    for (scope in scopes.asReversed() + listOf(callable.typeParameters)) {
+        if (scope.isEmpty()) continue
+        val combined = LinkedHashMap<String, String>(resolved)
+        for (tp in scope) {
+            combined[tp.nameAsString] = tp.typeBound.firstOrNull()?.asString()?.let(::normalizeSimpleErasedType)
                 ?: "Object"
         }
-    }
-    if (rawBounds.isEmpty()) return emptyMap()
-    return rawBounds.keys.associateWith { name ->
-        val visited = hashSetOf(name)
-        var current = rawBounds[name] ?: "Object"
-        while (current in rawBounds && visited.add(current)) {
-            current = rawBounds[current] ?: "Object"
+        resolved = combined.keys.associateWith { name ->
+            val visited = hashSetOf(name)
+            var current = combined[name] ?: "Object"
+            while (current in combined && visited.add(current)) {
+                current = combined[current] ?: "Object"
+            }
+            if (current in combined) "Object" else current
         }
-        if (current in rawBounds) "Object" else current
     }
+    return resolved
 }
 
 internal fun normalizeSimpleErasedType(rawType: String): String {

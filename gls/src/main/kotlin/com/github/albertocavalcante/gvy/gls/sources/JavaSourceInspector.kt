@@ -40,6 +40,7 @@ class JavaSourceInspector internal constructor(private val parserFactory: () -> 
     /**
      * Inspect a Java source file to find the definition of the given class.
      */
+    @JvmOverloads
     fun inspectClass(sourcePath: Path, className: String, checkCancelled: () -> Unit = {}): InspectionResult? =
         inspectFromFile(sourcePath, "class $className", checkCancelled) { content ->
             val definition = inspectDefinitionFromContent(content, className, sourcePath.toString(), checkCancelled)
@@ -53,6 +54,7 @@ class JavaSourceInspector internal constructor(private val parserFactory: () -> 
      * When [parameterTypes] is supplied, matches by erased simple parameter types first and falls back to
      * unique [parameterCount] matching; when both are null, retains unique-name matching.
      */
+    @JvmOverloads
     fun inspectMethod(
         sourcePath: Path,
         className: String,
@@ -86,6 +88,7 @@ class JavaSourceInspector internal constructor(private val parserFactory: () -> 
     /**
      * Inspect a Java source file to find a constructor declaration within a class.
      */
+    @JvmOverloads
     fun inspectConstructor(
         sourcePath: Path,
         className: String,
@@ -101,6 +104,7 @@ class JavaSourceInspector internal constructor(private val parserFactory: () -> 
     /**
      * Inspect a Java source file to find a field or enum constant declaration within a class or enum.
      */
+    @JvmOverloads
     fun inspectField(
         sourcePath: Path,
         className: String,
@@ -115,6 +119,7 @@ class JavaSourceInspector internal constructor(private val parserFactory: () -> 
     /**
      * Inspect a Java source file to find an annotation member declaration within an `@interface`.
      */
+    @JvmOverloads
     fun inspectAnnotationMember(
         sourcePath: Path,
         className: String,

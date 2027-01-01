@@ -107,8 +107,11 @@ class SourceNavigationService(
                     checkCancelled,
                 )
                 path.extension.equals("groovy", ignoreCase = true) ->
-                    findGroovyMethodMatch(path, className, methodName, parameterCount, parameterTypes)
-                        ?.let { buildGroovyInspectionResult(path, it) }
+                    findGroovyMethodMatch(
+                        path,
+                        JavaCallableQuery(className, methodName, parameterCount, parameterTypes),
+                        checkCancelled,
+                    )?.let { buildGroovyInspectionResult(path, it) }
                 else -> null
             }
         }
@@ -137,7 +140,7 @@ class SourceNavigationService(
                 path.extension.equals("java", ignoreCase = true) ->
                     javaSourceInspector.inspectField(path, className, fieldName, checkCancelled)
                 path.extension.equals("groovy", ignoreCase = true) ->
-                    findGroovyFieldMatch(path, className, fieldName)
+                    findGroovyFieldMatch(path, className, fieldName, checkCancelled)
                         ?.let { buildGroovyInspectionResult(path, it) }
                 else -> null
             }
@@ -299,7 +302,7 @@ class SourceNavigationService(
         sourcePath.extension.equals("java", ignoreCase = true) ->
             javaSourceInspector.inspectClass(sourcePath, className, checkCancelled)
         sourcePath.extension.equals("groovy", ignoreCase = true) ->
-            findGroovyClassMatch(sourcePath, className)?.let { match ->
+            findGroovyClassMatch(sourcePath, className, checkCancelled)?.let { match ->
                 logger.info { "Resolved Groovy class $className at $sourcePath:${match.lineNumber}" }
                 buildGroovyInspectionResult(sourcePath, match)
             }

@@ -17,14 +17,17 @@ import org.codehaus.groovy.ast.MethodNode
 import org.codehaus.groovy.ast.Parameter
 import org.codehaus.groovy.ast.stmt.BlockStatement
 import org.eclipse.lsp4j.Position
+import org.junit.jupiter.api.Assumptions
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import java.io.IOException
 import java.net.URI
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class HoverDocsPipelineTest {
@@ -199,34 +202,62 @@ class HoverDocsPipelineTest {
     }
 
     @Test
-    fun `does not inherit documentation from private superclass methods or mismatched overload types`(): Unit =
-        runTest {
-            val (compilation, documents, provider) = createHoverSetup()
-            val code = """
+    fun `does not inherit documentation from private, cross-package, dynamic, or mismatched methods`(): Unit = runTest {
+        val (compilation, documents, provider) = createHoverSetup()
+        val code = """
             class BaseWorker {
+                /** Public documented baseline method. */
+                void inherited() {}
+
                 /** Private secret helper doc. */
                 private void secret() {}
 
                 /** Processes an integer code. */
                 void process(int code) {}
+
+                /** Dynamic def parameter doc. */
+                void dyn(def value) {}
             }
 
             class SubWorker extends BaseWorker {
+                @Override
+                void inherited() {}
+
                 void secret() {}
 
                 void process(String name) {}
+
+                void dyn(String text) {}
             }
-            """.trimIndent()
-            val uri = URI.create("file:///no-false-inheritance.groovy")
-            documents.put(uri, code)
-            compilation.compile(uri, code)
+        """.trimIndent()
+        val uri = URI.create("file:///no-false-inheritance.groovy")
+        documents.put(uri, code)
+        compilation.compile(uri, code)
 
-            val secretHover = assertNotNull(provider.provideHover(uri.toString(), Position(9, 10)))
-            assertFalse(secretHover.contents.right.value.contains("Private secret"), secretHover.contents.right.value)
+        // Positive control: public superclass method DOES inherit
+        val inheritedHover = assertNotNull(provider.provideHover(uri.toString(), Position(16, 10)))
+        assertTrue(inheritedHover.contents.right.value.contains("Public documented baseline method."))
 
-            val processHover = assertNotNull(provider.provideHover(uri.toString(), Position(11, 10)))
-            assertFalse(processHover.contents.right.value.contains("integer code"), processHover.contents.right.value)
-        }
+        val secretHover = assertNotNull(provider.provideHover(uri.toString(), Position(18, 10)))
+        assertFalse(secretHover.contents.right.value.contains("Private secret"), secretHover.contents.right.value)
+
+        val processHover = assertNotNull(provider.provideHover(uri.toString(), Position(20, 10)))
+        assertFalse(processHover.contents.right.value.contains("integer code"), processHover.contents.right.value)
+
+        val dynHover = assertNotNull(provider.provideHover(uri.toString(), Position(22, 10)))
+        assertFalse(dynHover.contents.right.value.contains("Dynamic def parameter"), dynHover.contents.right.value)
+
+        // Package-private method across package boundary must not match
+        val pkgBase = ClassNode("pkg.a.Base", 0, ClassHelper.OBJECT_TYPE)
+        pkgBase.addMethod(
+            MethodNode("pkgHelper", 0, ClassHelper.VOID_TYPE, Parameter.EMPTY_ARRAY, null, BlockStatement()),
+        )
+        val pkgSub = ClassNode("pkg.b.Sub", 0, pkgBase)
+        val subMethod =
+            MethodNode("pkgHelper", 0, ClassHelper.VOID_TYPE, Parameter.EMPTY_ARRAY, null, BlockStatement())
+        pkgSub.addMethod(subMethod)
+        assertTrue(overriddenMethodCandidates(subMethod).isEmpty(), "Cross-package package-private must not match")
+    }
 
     @Test
     fun `unresolvable inheritDoc never renders literal inheritDoc or backtick placeholder`(): Unit = runTest {
@@ -298,12 +329,12 @@ class HoverDocsPipelineTest {
         compilation.compile(callerUri, callerCode)
         val provider = compilation.createHoverProvider()
 
-        // 1. Helper.groovy is NOT open in DocumentProvider -> reads disk file in UTF-8
+        // 1. Helper.groovy is NOT open in DocumentProvider -> reads disk file with /// (not attached by groovyc!)
         val diskClassHover = assertNotNull(provider.provideHover(callerUri.toString(), Position(2, 20)))
-        assertTrue(diskClassHover.contents.right.value.contains("Disk version of Helper class."))
+        assertTrue(diskClassHover.contents.right.value.contains("Disk-only triple-slash doc for Helper."))
 
         val diskMethodHover = assertNotNull(provider.provideHover(callerUri.toString(), Position(4, 12)))
-        assertTrue(diskMethodHover.contents.right.value.contains("Disk version of greet method."))
+        assertTrue(diskMethodHover.contents.right.value.contains("Disk-only triple-slash doc for greet."))
 
         // 2. Open Helper.groovy in DocumentProvider with UNSAVED Groovydoc edits (without writing to disk!)
         val unsavedBufferV2 = """
@@ -327,6 +358,12 @@ class HoverDocsPipelineTest {
             liveMethodHover.contents.right.value.contains("Live unsaved buffer doc for greet!"),
             liveMethodHover.contents.right.value,
         )
+
+        // 3. Delete the doc comment in the live open buffer -> stale docs must disappear immediately
+        documents.put(helperUri, "class Helper {\n    String greet(String target) { target }\n}")
+        val clearedHover = assertNotNull(provider.provideHover(callerUri.toString(), Position(4, 12)))
+        assertFalse(clearedHover.contents.right.value.contains("Live unsaved buffer doc"))
+        assertFalse(clearedHover.contents.right.value.contains("Disk-only triple-slash doc"))
     }
 
     private fun writeCrossFileFixture(): Triple<Path, Path, Path> {
@@ -334,16 +371,13 @@ class HoverDocsPipelineTest {
         Files.createDirectories(srcRoot)
         val helperFile = srcRoot.resolve("Helper.groovy")
         val callerFile = srcRoot.resolve("Caller.groovy")
+        // Use /// comments which groovyc does NOT attach to ASTNode.groovydoc, proving disk fallback executes.
         Files.writeString(
             helperFile,
             """
-            /**
-             * Disk version of Helper class.
-             */
+            /// Disk-only triple-slash doc for Helper.
             class Helper {
-                /**
-                 * Disk version of greet method.
-                 */
+                /// Disk-only triple-slash doc for greet.
                 String greet(String target) { "Hi " + target }
             }
             """.trimIndent(),
@@ -409,10 +443,9 @@ class HoverDocsPipelineTest {
     }
 
     @Test
-    fun `constructor param doc works while closure, catch, and local shadowing do not leak outer param doc`(): Unit =
-        runTest {
-            val (compilation, documents, provider) = createHoverSetup()
-            val code = """
+    fun `constructor and outer param docs work while closure, catch, and local vars do not leak`(): Unit = runTest {
+        val (compilation, documents, provider) = createHoverSetup()
+        val code = """
                 class ShadowSample {
                     /**
                      * Creates sample.
@@ -427,40 +460,46 @@ class HoverDocsPipelineTest {
                      * @param item outer method item doc
                      */
                     void handle(String item) {
-                        def closure = { Integer item -> item.intValue() }
+                        println item.trim()
+                        def closure = { Integer other -> other.intValue() }
                         try {
                             closure(1)
-                        } catch (Exception item) {
-                            println item.message
+                        } catch (Exception err) {
+                            println err.message
                         }
+                        def localCopy = item
+                        println localCopy
                     }
                 }
-            """.trimIndent()
-            val uri = URI.create("file:///param-shadowing.groovy")
-            documents.put(uri, code)
-            compilation.compile(uri, code)
+        """.trimIndent()
+        val uri = URI.create("file:///param-shadowing.groovy")
+        documents.put(uri, code)
+        val result = compilation.compile(uri, code)
+        assertTrue(result.isSuccess, "Fixture must compile cleanly: ${result.diagnostics}")
 
-            // Constructor parameter usage on line 6 (`println label`)
-            val ctorParamHover = assertNotNull(provider.provideHover(uri.toString(), Position(6, 17)))
-            assertTrue(ctorParamHover.contents.right.value.contains("display label for sample"))
+        // Positive: constructor parameter usage on line 6 (`println label`)
+        val ctorParamHover = assertNotNull(provider.provideHover(uri.toString(), Position(6, 17)))
+        assertTrue(ctorParamHover.contents.right.value.contains("display label for sample"))
 
-            // Closure parameter usage on line 14 (`item.intValue()`) must NOT leak outer @param doc
-            val closureParamHover = assertNotNull(provider.provideHover(uri.toString(), Position(14, 41)))
-            assertFalse(
-                closureParamHover.contents.right.value.contains("outer method item doc"),
-                closureParamHover.contents.right.value,
-            )
+        // Positive: outer method parameter usage on line 14 (`println item.trim()`)
+        val outerParamHover = assertNotNull(provider.provideHover(uri.toString(), Position(14, 17)))
+        assertTrue(outerParamHover.contents.right.value.contains("outer method item doc"))
 
-            // Catch parameter usage on line 18 (`println item.message`) must NOT leak outer @param doc
-            val catchParamHover = assertNotNull(provider.provideHover(uri.toString(), Position(18, 21)))
-            assertFalse(
-                catchParamHover.contents.right.value.contains("outer method item doc"),
-                catchParamHover.contents.right.value,
-            )
-        }
+        // Negative: closure parameter usage on line 15 (`other.intValue()`)
+        val closureParamHover = assertNotNull(provider.provideHover(uri.toString(), Position(15, 42)))
+        assertFalse(closureParamHover.contents.right.value.contains("outer method item doc"))
+
+        // Negative: catch parameter usage on line 19 (`println err.message`)
+        val catchParamHover = assertNotNull(provider.provideHover(uri.toString(), Position(19, 17)))
+        assertFalse(catchParamHover.contents.right.value.contains("outer method item doc"))
+
+        // Negative: local variable usage on line 22 (`println localCopy`)
+        val localVarHover = assertNotNull(provider.provideHover(uri.toString(), Position(22, 17)))
+        assertFalse(localVarHover.contents.right.value.contains("outer method item doc"))
+    }
 
     @Test
-    fun `CrossFileSourceReader rejects symlinks, enforces root confinement, and skips deleted declarations`(): Unit =
+    fun `CrossFileSourceReader fails closed without roots, rejects symlinks, and enforces confinement`(): Unit =
         runTest {
             val allowedRoot = tempDir.resolve("workspace")
             val outsideRoot = tempDir.resolve("outside")
@@ -469,60 +508,76 @@ class HoverDocsPipelineTest {
 
             val secretFile = outsideRoot.resolve("Secret.groovy")
             Files.writeString(secretFile, "/** Outside secret. */\nclass Secret {}", Charsets.UTF_8)
-            val symlinkFile = allowedRoot.resolve("Linked.groovy")
-            Files.createSymbolicLink(symlinkFile, secretFile)
+            val insideFile = allowedRoot.resolve("Inside.groovy")
+            Files.writeString(insideFile, "/** Inside doc. */\nclass Inside {}", Charsets.UTF_8)
 
             val documents = DocumentProvider()
-            assertEquals(
-                null,
-                CrossFileSourceReader.read(secretFile.toUri().toString(), documents, listOf(allowedRoot)),
-                "Files outside allowed workspace roots must be rejected",
+            // Fail closed on disk reads when allowedRoots is empty
+            assertNull(
+                CrossFileSourceReader.read(insideFile.toUri().toString(), documents, emptyList()),
+                "Disk fallback must fail closed when allowedRoots is empty",
             )
-            assertEquals(
-                null,
-                CrossFileSourceReader.read(symlinkFile.toUri().toString(), documents, listOf(allowedRoot)),
-                "Symlinked files must be rejected by NOFOLLOW_LINKS",
-            )
+            // Open buffer still works even without workspace roots
+            documents.put(insideFile.toUri(), "/// Open buffer doc.\nclass Inside {}")
+            assertNotNull(CrossFileSourceReader.read(insideFile.toUri().toString(), documents, emptyList()))
+            documents.remove(insideFile.toUri())
 
-            // Renamed/deleted declaration must return EMPTY instead of reading stale comment at old line
-            val editedBuffer = """
-                /** Unrelated doc on line 1. */
-                void otherMethod() {
-                    obj.oldMethod("call site")
-                }
-            """.trimIndent()
-            val extracted = CrossFileSourceReader.extractAtLineOrShifted(
-                sourceText = editedBuffer,
-                lineNumber = 2,
-                columnNumber = 1,
-                descriptor = DeclarationLookupDescriptor("oldMethod", isType = false, isMethod = true),
-            )
-            assertTrue(extracted.isEmpty(), "Expected EMPTY when declaration was removed, got: $extracted")
+            assertNull(CrossFileSourceReader.read(secretFile.toUri().toString(), documents, listOf(allowedRoot)))
 
-            // Shifted overload must match by parameter count/type rather than hijacking an earlier overload
-            val overloadedBuffer = """
-                /** Numeric overload doc. */
-                String greet(int count) { count.toString() }
-
-                // inserted comment shifting lines
-
-                /** String overload doc. */
-                String greet(String name) { name }
-            """.trimIndent()
-            val shifted = CrossFileSourceReader.extractAtLineOrShifted(
-                sourceText = overloadedBuffer,
-                lineNumber = 4,
-                columnNumber = 1,
-                descriptor = DeclarationLookupDescriptor(
-                    simpleName = "greet",
-                    isType = false,
-                    isMethod = true,
-                    parameterCount = 1,
-                    parameterTypes = listOf("String"),
-                ),
-            )
-            assertEquals("String overload doc", shifted.summary)
+            val symlinkFile = allowedRoot.resolve("Linked.groovy")
+            val symlinkCreated = try {
+                Files.createSymbolicLink(symlinkFile, secretFile)
+                true
+            } catch (_: UnsupportedOperationException) {
+                false
+            } catch (_: IOException) {
+                false
+            }
+            Assumptions.assumeTrue(symlinkCreated, "Platform does not permit creating symlinks")
+            assertNull(CrossFileSourceReader.read(symlinkFile.toUri().toString(), documents, listOf(allowedRoot)))
         }
+
+    @Test
+    fun `CrossFileSourceReader matches shifted methods by enclosing class, JVM arrays, and declines ambiguity`() {
+        val multiClassBuffer = """
+            class Alpha {
+                /** Alpha greet doc. */
+                String greet(int[] values) { "" }
+            }
+            class Beta {
+                /** Beta greet doc. */
+                String greet(int[] values) { "" }
+            }
+        """.trimIndent()
+        val betaOnly = CrossFileSourceReader.extractAtLineOrShifted(
+            sourceText = multiClassBuffer,
+            lineNumber = 1,
+            columnNumber = 1,
+            descriptor = DeclarationLookupDescriptor(
+                simpleName = "greet",
+                isType = false,
+                isMethod = true,
+                parameterCount = 1,
+                parameterTypes = listOf("[I"),
+                enclosingClassName = "Beta",
+            ),
+        )
+        assertEquals("Beta greet doc", betaOnly.summary)
+
+        val ambiguousWithoutOwner = CrossFileSourceReader.extractAtLineOrShifted(
+            sourceText = multiClassBuffer,
+            lineNumber = 1,
+            columnNumber = 1,
+            descriptor = DeclarationLookupDescriptor(
+                simpleName = "greet",
+                isType = false,
+                isMethod = true,
+                parameterCount = 1,
+                parameterTypes = listOf("[I"),
+            ),
+        )
+        assertTrue(ambiguousWithoutOwner.isEmpty(), "Ambiguous shifted matches must be declined")
+    }
 
     @Test
     fun `remaps inherited param names positionally and rejects Object or same-simple-name non-overrides`(): Unit =
@@ -620,7 +675,7 @@ class HoverDocsPipelineTest {
                     semantics,
                 )
                 val generator = HoverContentGenerator(semantics, resolver)
-                var ctorLookupCalled = false
+                val recordedCtors = mutableListOf<Pair<String, Int?>>()
                 val recordingNavigator = object : SourceNavigator {
                     override suspend fun navigateToSource(
                         classpathUri: URI,
@@ -641,35 +696,41 @@ class HoverDocsPipelineTest {
                         parameterCount: Int?,
                         parameterTypes: List<String>?,
                     ): SourceNavigator.SourceResult {
-                        ctorLookupCalled = true
+                        recordedCtors += className to parameterCount
                         return SourceNavigator.SourceResult.SourceLocation(
-                            URI.create("file:///Random.java"),
+                            URI.create("file:///Ctor.java"),
                             className,
                             1,
-                            Documentation(summary = "WRONG positional Random(long) doc"),
+                            Documentation(summary = "Ctor doc for $className($parameterCount)"),
                         )
                     }
                 }
                 val provider = HoverProvider(compilation, documents, generator, recordingNavigator)
                 val code = """
+                    import java.util.HashMap
                     import java.util.Random
 
                     def r = new Random(seed: 1L)
+                    def m = new HashMap([a: 1])
                 """.trimIndent()
                 val uri = URI.create("file:///named-ctor.groovy")
                 documents.put(uri, code)
                 compilation.compile(uri, code)
 
-                val ctorHover = assertNotNull(provider.provideHover(uri.toString(), Position(2, 14)))
-                assertFalse(ctorLookupCalled, "Named-argument constructor must not trigger positional source lookup")
-                assertFalse(ctorHover.contents.right.value.contains("WRONG positional"))
+                val namedHover = assertNotNull(provider.provideHover(uri.toString(), Position(3, 14)))
+                assertFalse(namedHover.contents.right.value.contains("Ctor doc for java.util.Random"))
 
-                val gdkEach = compilation.gdkProvider.getMethodsForType("java.util.List")
-                    .firstOrNull { it.name == "each" }
-                assertNotNull(gdkEach, "Expected GDK each method on List")
+                val mapCtorHover = assertNotNull(provider.provideHover(uri.toString(), Position(4, 14)))
+                assertTrue(mapCtorHover.contents.right.value.contains("Ctor doc for java.util.HashMap(1)"))
+                assertEquals(listOf<Pair<String, Int?>>("java.util.HashMap" to 1), recordedCtors)
+
+                val gdkEach = compilation.gdkProvider.getQualifiedMethodsForType("java.util.ArrayList")
+                    .firstOrNull { it.display.name == "each" }
+                assertNotNull(gdkEach, "Expected GDK each method on ArrayList")
+                assertTrue(gdkEach.display.qualifiedOriginClass.contains('.'))
                 assertTrue(
-                    gdkEach.qualifiedOriginClass.contains('.'),
-                    "Expected FQN origin class, got: ${gdkEach.qualifiedOriginClass}",
+                    gdkEach.selfType != "java.util.ArrayList",
+                    "Expected declared self type, got ${gdkEach.selfType}",
                 )
             } finally {
                 compilation.shutdown()

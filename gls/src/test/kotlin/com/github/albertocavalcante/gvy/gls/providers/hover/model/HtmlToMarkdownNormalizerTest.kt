@@ -316,4 +316,39 @@ class HtmlToMarkdownNormalizerTest {
         val decoded = HtmlToMarkdownNormalizer.normalize(manyAmpersands)
         assertEquals("&".repeat(4_001), decoded)
     }
+
+    @Test
+    fun `preserves spaced and leading PascalCase generics while stripping mixed-case closed dangerous tags`() {
+        val spaced = "Returns List <Object> or <Object> foo() and public <Style> void render(Style s)."
+        assertEquals(spaced, HtmlToMarkdownNormalizer.normalize(spaced))
+
+        val hostileMixed = "Before <Script>alert(1)</Script> after <SCRIPT>evil()</SCRIPT> end."
+        val cleaned = HtmlToMarkdownNormalizer.normalize(hostileMixed)
+        assertTrue(cleaned.contains("Before"), cleaned)
+        assertTrue(cleaned.contains("after"), cleaned)
+        assertTrue(cleaned.contains("end."), cleaned)
+        assertFalse(cleaned.contains("alert"), cleaned)
+        assertFalse(cleaned.contains("evil"), cleaned)
+    }
+
+    @Test
+    fun `ignores escaped or inline-code pre and comment delimiters, comments in tags, and indents ordered lists`() {
+        val codePre = "Use `<pre>` here\n```groovy\n<b>keep</b>\n```"
+        assertEquals(codePre, HtmlToMarkdownNormalizer.normalize(codePre))
+
+        val escapedPre = "Use \\<pre> here\n```groovy\n<b>keep</b>\n```"
+        assertEquals(escapedPre, HtmlToMarkdownNormalizer.normalize(escapedPre))
+
+        val commentInBold = "<b><!-- </b> -->keep</b>"
+        assertEquals("**keep**", HtmlToMarkdownNormalizer.normalize(commentInBold))
+
+        val commentInList = "<ul><li>first <!-- </li> -->still first</li><li>second</li></ul>"
+        val listMd = HtmlToMarkdownNormalizer.normalize(commentInList)
+        assertTrue(listMd.contains("- first still first"), listMd)
+        assertTrue(listMd.contains("- second"), listMd)
+
+        val orderedNested = "<ol><li>Item<ul><li>Nested</li></ul></li></ol>"
+        val orderedMd = HtmlToMarkdownNormalizer.normalize(orderedNested)
+        assertEquals("1. Item\n   - Nested", orderedMd)
+    }
 }

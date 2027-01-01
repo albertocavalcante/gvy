@@ -53,19 +53,44 @@ object InlineTagRenderer {
      * @param text The text containing inline tags
      * @return Text with inline tags converted to markdown
      */
-    fun render(text: String): String = renderOutsideCode(text, preserveInheritDoc = false)
+    fun render(text: String): String =
+        if ("{@" !in text) text else transformOutsideCodeFences(text) { renderInlineProse(it, false) }
 
     /**
      * Render inline tags while preserving Markdown fenced code blocks, inline code spans, and
      * `{@inheritDoc}` tokens for later inheritance resolution.
      */
-    internal fun renderPreservingInheritDoc(text: String): String = renderOutsideCode(text, preserveInheritDoc = true)
+    internal fun renderPreservingInheritDoc(text: String): String =
+        if ("{@" !in text) text else transformOutsideCodeFences(text) { renderInlineProse(it, true) }
+
+    /**
+     * Transforms prose segments outside Markdown fenced code blocks and block-bounded inline code spans.
+     */
+    internal fun transformOutsideMarkdownCode(text: String, transform: (String) -> String): String =
+        transformOutsideCodeFences(text) { prose -> transformOutsideInlineCodeSpans(prose, transform) }
+
+    /**
+     * Returns true when [regex] matches any prose segment outside Markdown fenced code blocks and inline code spans.
+     */
+    internal fun containsOutsideMarkdownCode(text: String, regex: Regex): Boolean {
+        var found = false
+        transformOutsideCodeFences(text) { prose ->
+            if (!found) {
+                transformOutsideInlineCodeSpans(prose) { segment ->
+                    if (!found && regex.containsMatchIn(segment)) found = true
+                    segment
+                }
+            }
+            prose
+        }
+        return found
+    }
 }
 
 private val INLINE_FENCE_LINE_REGEX = Regex("""^[ ]{0,3}(`{3,}|~{3,})([^\n]*)$""")
+private val BLANK_LINE_REGEX = Regex("""\n[ \t\r]*\n""")
 
-private fun renderOutsideCode(text: String, preserveInheritDoc: Boolean): String {
-    if ("{@" !in text) return text
+private fun transformOutsideCodeFences(text: String, transformProse: (String) -> String): String {
     val out = mutableListOf<String>()
     val prose = mutableListOf<String>()
     var openFenceChar: Char? = null
@@ -73,7 +98,7 @@ private fun renderOutsideCode(text: String, preserveInheritDoc: Boolean): String
 
     fun flushProse() {
         if (prose.isEmpty()) return
-        out += renderInlineProse(prose.joinToString("\n"), preserveInheritDoc)
+        out += transformProse(prose.joinToString("\n"))
         prose.clear()
     }
 
@@ -92,6 +117,26 @@ private fun renderOutsideCode(text: String, preserveInheritDoc: Boolean): String
     }
     flushProse()
     return out.joinToString("\n")
+}
+
+private fun transformOutsideInlineCodeSpans(text: String, transform: (String) -> String): String {
+    if ('`' !in text) return transform(text)
+    val out = StringBuilder(text.length)
+    var proseStart = 0
+    var pos = 0
+    while (pos < text.length) {
+        if (text[pos] == '`') {
+            val spanEnd = findInlineCodeSpanEnd(text, pos)
+            if (proseStart < pos) out.append(transform(text.substring(proseStart, pos)))
+            out.append(text, pos, spanEnd)
+            pos = spanEnd
+            proseStart = pos
+        } else {
+            pos++
+        }
+    }
+    if (proseStart < text.length) out.append(transform(text.substring(proseStart)))
+    return out.toString()
 }
 
 private fun advanceInlineFence(line: String, openChar: Char?, openLen: Int): Triple<Char?, Int, Boolean> {
@@ -150,11 +195,12 @@ private fun findInlineCodeSpanEnd(text: String, start: Int): Int {
     }
     if (backslashes % 2 == 1) return start + ticks
 
+    val limit = BLANK_LINE_REGEX.find(text, start + ticks)?.range?.first ?: text.length
     var pos = start + ticks
-    while (pos < text.length) {
+    while (pos < limit) {
         if (text[pos] == '`') {
             var run = 0
-            while (pos + run < text.length && text[pos + run] == '`') run++
+            while (pos + run < limit && text[pos + run] == '`') run++
             if (run == ticks) return pos + run
             pos += run
         } else {
@@ -164,22 +210,20 @@ private fun findInlineCodeSpanEnd(text: String, start: Int): Int {
     return start + ticks
 }
 
-private fun isHorizontalSpace(ch: Char?): Boolean = ch == ' ' || ch == '\t'
-
 private fun skipRemovedTagGap(out: StringBuilder, text: String, nextPos: Int): Int {
     val prevChar = if (out.isNotEmpty()) out[out.length - 1] else null
     val afterChar = text.getOrNull(nextPos)
-    val shouldTrimLeft = isHorizontalSpace(prevChar) &&
-        (isHorizontalSpace(afterChar) || afterChar == null || afterChar == '\n' || afterChar in ".,;:!?")
+    val shouldTrimLeft = (prevChar == ' ' || prevChar == '\t') &&
+        (afterChar == null || afterChar in " \t\n.,;:!?")
     if (shouldTrimLeft) {
-        while (out.isNotEmpty() && isHorizontalSpace(out[out.length - 1])) {
+        while (out.isNotEmpty() && (out[out.length - 1] == ' ' || out[out.length - 1] == '\t')) {
             out.deleteCharAt(out.length - 1)
         }
     }
     var after = nextPos
     val atLineStart = prevChar == null || prevChar == '\n'
     if (atLineStart) {
-        while (after < text.length && isHorizontalSpace(text[after])) after++
+        while (after < text.length && (text[after] == ' ' || text[after] == '\t')) after++
     }
     return after
 }

@@ -119,21 +119,24 @@ internal object MethodCallDisplayFormatter {
     /**
      * Resolves the constructed class and positional argument count for a constructor call expression.
      *
-     * Returns null for Groovy named-argument constructor calls (e.g. `new Random(seed: 1L)`), where
-     * map entries represent bean properties rather than positional formal constructor parameters.
+     * Returns null for Groovy named-argument constructor calls (`new Random(seed: 1L)` backed by
+     * `NamedArgumentListExpression`), while preserving explicit positional `Map` arguments (`new HashMap([a: 1])`).
      */
     fun constructorCallTarget(node: ConstructorCallExpression, model: GroovyAstModel?): Pair<ClassNode, Int?>? {
         val constructed = node.constructedClass(model).redirect()
         val arity = when (val args = node.arguments) {
-            is MapExpression -> return null
+            is MapExpression -> if (isNamedArgumentList(args)) return null else 1
             is TupleExpression -> {
-                if (args.expressions.size == 1 && args.expressions.first() is MapExpression) return null
+                if (args.expressions.size == 1 && isNamedArgumentList(args.expressions.first())) return null
                 args.expressions.size
             }
             else -> null
         }
         return constructed to arity
     }
+
+    private fun isNamedArgumentList(expr: Any?): Boolean =
+        expr is MapExpression && expr.javaClass.simpleName == "NamedArgumentListExpression"
 
     /**
      * The class whose constructor runs. `super(...)` and `this(...)` carry a marker type that reads as `Object`;

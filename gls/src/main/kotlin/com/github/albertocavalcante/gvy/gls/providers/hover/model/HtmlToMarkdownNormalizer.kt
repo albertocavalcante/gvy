@@ -7,8 +7,6 @@ private const val HTML_COMMENT_OPEN_LEN = 4
 private const val HTML_COMMENT_CLOSE_LEN = 3
 private const val MAX_HTML_NESTING_DEPTH = 32
 
-private val HTML_PRE_OPEN_REGEX = Regex("""<pre(?:\s[^>]*)?>""", RegexOption.IGNORE_CASE)
-private val HTML_PRE_CLOSE_REGEX = Regex("""</pre\s*>""", RegexOption.IGNORE_CASE)
 private val COLLAPSE_SPACES_REGEX = Regex("""[ \t]+""")
 private val MULTI_BLANK_LINES_REGEX = Regex("""\n{3,}""")
 private val HTML_CODE_WRAPPER_REGEX = Regex(
@@ -92,29 +90,47 @@ object HtmlToMarkdownNormalizer {
         val outside = StringBuilder(line.length)
         var pos = 0
         while (pos < line.length) {
-            if (inComment) {
-                val close = line.indexOf("-->", pos)
-                if (close < 0) return true to outside.toString()
-                inComment = false
-                pos = close + HTML_COMMENT_CLOSE_LEN
-            } else {
-                val open = line.indexOf("<!--", pos)
-                if (open < 0) {
-                    outside.append(line, pos, line.length)
-                    return false to outside.toString()
+            when {
+                inComment -> {
+                    val close = line.indexOf("-->", pos)
+                    if (close < 0) return true to outside.toString()
+                    inComment = false
+                    pos = close + HTML_COMMENT_CLOSE_LEN
                 }
-                outside.append(line, pos, open)
-                inComment = true
-                pos = open + HTML_COMMENT_OPEN_LEN
+                line[pos] == '`' -> {
+                    val span = matchInlineCodeSpan(line, pos)
+                    pos = span?.endExclusive ?: (pos + countRun(line, pos, '`'))
+                }
+                line.startsWith("<!--", pos) && !isEscaped(line, pos) -> {
+                    inComment = true
+                    pos += HTML_COMMENT_OPEN_LEN
+                }
+                else -> {
+                    outside.append(line[pos])
+                    pos++
+                }
             }
         }
         return inComment to outside.toString()
     }
 
-    private fun updateHtmlPreDepth(currentDepth: Int, line: String): Int {
-        val opens = HTML_PRE_OPEN_REGEX.findAll(line).count()
-        val closes = HTML_PRE_CLOSE_REGEX.findAll(line).count()
-        return (currentDepth + opens - closes).coerceAtLeast(0)
+    private fun updateHtmlPreDepth(currentDepth: Int, lineOutsideComments: String): Int {
+        var depth = currentDepth
+        var pos = 0
+        while (pos < lineOutsideComments.length) {
+            val tag = if (lineOutsideComments[pos] == '<' && !isEscaped(lineOutsideComments, pos)) {
+                parseHtmlTagAt(lineOutsideComments, pos)?.takeIf { it.name == "pre" }
+            } else {
+                null
+            }
+            if (tag != null) {
+                depth = if (tag.isClosing) (depth - 1).coerceAtLeast(0) else depth + 1
+                pos = tag.endExclusive
+            } else {
+                pos++
+            }
+        }
+        return depth
     }
 }
 
@@ -324,17 +340,18 @@ private class HtmlBlockConverter(
         } else {
             "- "
         }
-        // Start nested lists inside this <li> at depth 0; outer continuation indentation supplies the 2-space nesting.
+        // Start nested lists inside this <li> at depth 0; outer continuation indentation matches marker width.
         val child = HtmlBlockConverter(nestingDepth = nestingDepth + 1, insideListItem = true)
         val itemContent = cleanupProseSpacing(child.convert(text.substring(tag.endExclusive, innerEnd)))
         if (itemContent.isNotEmpty()) {
             appendLineBreak(out)
             val lines = itemContent.lines()
+            val indent = " ".repeat(marker.length)
             out.append(marker).append(lines.first())
             for (continuation in lines.drop(1)) {
                 out.append('\n')
                 if (continuation.isNotBlank()) {
-                    out.append("  ").append(continuation)
+                    out.append(indent).append(continuation)
                 }
             }
             appendLineBreak(out)
@@ -437,12 +454,22 @@ private fun trimOuterBlankNewlines(text: String): String {
     return text.substring(start).trimEnd('\n', ' ', '\t')
 }
 
+@Suppress("LoopWithTooManyJumpStatements")
 private fun findListItemEnd(text: String, contentStart: Int): Pair<Int, Int> {
     var nestedListDepth = 0
     var pos = contentStart
     while (pos < text.length) {
         val nextLt = text.indexOf('<', pos)
         if (nextLt < 0) return text.length to text.length
+        if (isEscaped(text, nextLt)) {
+            pos = nextLt + 1
+            continue
+        }
+        val afterComment = skipHtmlCommentAt(text, nextLt)
+        if (afterComment != null) {
+            pos = afterComment
+            continue
+        }
         val tag = parseHtmlTagAt(text, nextLt)
         if (tag == null) {
             pos = nextLt + 1

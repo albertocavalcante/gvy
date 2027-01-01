@@ -459,9 +459,14 @@ class HoverProvider(
             ?: Documentation.EMPTY
         val currentModule = module(uri, snapshot)
 
+        if (declaration.isDeclaredInAnotherModule(currentModule)) {
+            return resolveCrossFileDocumentation(declaration, attached)
+        }
+        val liveBuffer = documentProvider.get(uri)
+        if (liveBuffer != null && declaration.lineNumber > 0) {
+            return extractLiveSameFileDoc(liveBuffer, snapshot, declaration, contentGenerator)
+        }
         return when {
-            declaration.isDeclaredInAnotherModule(currentModule) ->
-                resolveCrossFileDocumentation(declaration, attached)
             !attached.isEmpty() -> attached
             snapshot != null -> DocExtractor.extractDocumentation(snapshot.sourceText, declaration)
             else -> documentationProvider.getDocumentation(declaration, uri)
@@ -469,8 +474,7 @@ class HoverProvider(
     }
 
     private suspend fun resolveCrossFileDocumentation(declaration: ASTNode, attached: Documentation): Documentation {
-        val workspace = compilationService.workspaceManager.current()
-        val allowedRoots = listOfNotNull(workspace.root) + workspace.sourceRoots
+        val allowedRoots = compilationService.workspaceManager.trustedDocRoots()
         val targetSource = CrossFileSourceReader.read(
             declaringModuleOf(declaration)?.context?.name,
             documentProvider,
@@ -478,13 +482,12 @@ class HoverProvider(
         )
         val descriptor = contentGenerator.declarationLookupDescriptor(declaration)
         if (targetSource != null && targetSource.fromOpenBuffer) {
-            val liveDoc = CrossFileSourceReader.extractAtLineOrShifted(
+            return CrossFileSourceReader.extractAtLineOrShifted(
                 targetSource.text,
                 declaration.lineNumber,
                 declaration.columnNumber,
                 descriptor,
             )
-            return if (!liveDoc.isEmpty() || declaration.lineNumber > 0) liveDoc else attached
         }
         return if (!attached.isEmpty()) {
             attached
@@ -568,14 +571,16 @@ class HoverProvider(
 
     private suspend fun lookupSourceDoc(target: SourceDocTarget): HoverDocEnrichment {
         val navigator = sourceNavigator ?: return HoverDocEnrichment()
+        val generation = sourceDocCache.generation()
         val classpathUri = compilationService.findClasspathClass(target.className) ?: return HoverDocEnrichment()
         val key = SourceDocCacheKey(
-            generation = sourceDocCache.generation(),
+            generation = generation,
             className = target.className,
             kind = target.kind,
             memberName = target.memberName,
             arity = target.arity,
             paramSignature = target.parameterTypes?.joinToString(","),
+            artifactUri = classpathUri.toString(),
         )
         return when (
             val outcome = sourceDocCache.lookupResult(key) {
@@ -623,6 +628,22 @@ private data class HoverDocEnrichment(
     val loading: Boolean = false,
 )
 
+private fun extractLiveSameFileDoc(
+    liveBuffer: String,
+    snapshot: CompiledDocumentSnapshot?,
+    declaration: ASTNode,
+    contentGenerator: HoverContentGenerator,
+): Documentation = if (snapshot != null && liveBuffer == snapshot.sourceText) {
+    DocExtractor.extractDocumentation(liveBuffer, declaration)
+} else {
+    CrossFileSourceReader.extractAtLineOrShifted(
+        liveBuffer,
+        declaration.lineNumber,
+        declaration.columnNumber,
+        contentGenerator.declarationLookupDescriptor(declaration),
+    )
+}
+
 private fun buildInheritedParamNameMap(
     childMethod: MethodNode,
     parentMethod: MethodNode?,
@@ -630,9 +651,13 @@ private fun buildInheritedParamNameMap(
 ): Map<String, String> {
     val childParams = childMethod.parameters
     if (childParams.isEmpty() || parentDoc.params.isEmpty()) return emptyMap()
-    if (parentMethod != null && parentMethod.parameters.size == childParams.size) {
-        return parentMethod.parameters.indices.associate { index ->
-            parentMethod.parameters[index].name to childParams[index].name
+    val hasRealParentNames = parentMethod != null &&
+        parentMethod.parameters.size == childParams.size &&
+        parentMethod.parameters.any { it.name in parentDoc.params }
+    if (hasRealParentNames) {
+        val parent = requireNotNull(parentMethod)
+        return parent.parameters.indices.associate { index ->
+            parent.parameters[index].name to childParams[index].name
         }
     }
     val childNames = childParams.map { it.name }

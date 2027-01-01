@@ -33,7 +33,7 @@ enum class SourceDocMemberKind {
 }
 
 /**
- * Generation-scoped cache key for source-JAR documentation lookups.
+ * Generation- and artifact-scoped cache key for source-JAR documentation lookups.
  */
 data class SourceDocCacheKey(
     val generation: Long,
@@ -42,6 +42,7 @@ data class SourceDocCacheKey(
     val memberName: String? = null,
     val arity: Int? = null,
     val paramSignature: String? = null,
+    val artifactUri: String = "",
 )
 
 /**
@@ -109,6 +110,7 @@ class HoverSourceDocCache(
     }
 
     private val inFlight = mutableMapOf<SourceDocCacheKey, InFlightEntry>()
+    private var activeWorkers: Int = 0
 
     /** Returns the current cache generation used when constructing [SourceDocCacheKey] instances. */
     fun generation(): Long = synchronized(lock) { currentGeneration }
@@ -145,7 +147,9 @@ class HoverSourceDocCache(
         deferred.start()
         return try {
             withTimeoutOrNull(timeoutMs) {
-                DocLookupOutcome.Hit(deferred.await())
+                val doc = deferred.await()
+                val stillValid = synchronized(lock) { !closed && key.generation == currentGeneration }
+                DocLookupOutcome.Hit(if (stillValid) doc else null)
             } ?: DocLookupOutcome.Loading
         } catch (cancelled: CancellationException) {
             // Propagate genuine caller cancellation; swallow cache-driven invalidation/close cancellations.
@@ -176,13 +180,22 @@ class HoverSourceDocCache(
             inFlight[key]?.takeUnless { it.deferred.isCancelled }?.let {
                 return LookupDecision.Await(it.deferred)
             }
-            if (inFlight.size >= MAX_IN_FLIGHT) {
+            if (activeWorkers >= MAX_IN_FLIGHT) {
                 return LookupDecision.Immediate(DocLookupOutcome.Loading)
             }
 
             val token = Any()
+            activeWorkers++
             val deferred = warmScope.async(start = CoroutineStart.LAZY) {
-                executeFetch(key, token, fetcher)
+                executeFetch(key, fetcher)
+            }
+            deferred.invokeOnCompletion {
+                synchronized(lock) {
+                    activeWorkers = (activeWorkers - 1).coerceAtLeast(0)
+                    if (inFlight[key]?.token === token) {
+                        inFlight.remove(key)
+                    }
+                }
             }
             inFlight[key] = InFlightEntry(token, deferred)
             LookupDecision.Await(deferred)
@@ -190,7 +203,6 @@ class HoverSourceDocCache(
 
     private suspend fun executeFetch(
         key: SourceDocCacheKey,
-        token: Any,
         fetcher: suspend () -> SourceDocFetchResult,
     ): Documentation? = try {
         val fetchResult = withTimeoutOrNull(backgroundTimeoutMs) { fetcher() }
@@ -209,12 +221,6 @@ class HoverSourceDocCache(
         rethrowIfCancellationOrError(e)
         logger.debug(e) { "Source doc lookup failed for $key" }
         null
-    } finally {
-        synchronized(lock) {
-            if (inFlight[key]?.token === token) {
-                inFlight.remove(key)
-            }
-        }
     }
 
     private fun storeResult(key: SourceDocCacheKey, value: CachedDoc) {

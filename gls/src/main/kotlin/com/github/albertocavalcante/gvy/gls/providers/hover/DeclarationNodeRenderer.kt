@@ -255,9 +255,12 @@ private fun resolveHierarchyClass(node: ClassNode, classLookup: (String) -> Clas
 }
 
 private fun matchOverriddenOnOwner(owner: ClassNode, method: MethodNode): OverriddenMethodCandidate? {
+    val childPackage = method.declaringClass?.redirect()?.packageName.orEmpty()
+    val samePackage = owner.packageName.orEmpty() == childPackage
     val compatible = owner.getDeclaredMethods(method.name).orEmpty().filter { candidate ->
+        val visible = !candidate.isPrivate && (candidate.isPublic || candidate.isProtected || samePackage)
         !candidate.isStatic &&
-            !candidate.isPrivate &&
+            visible &&
             candidate.parameters.size == method.parameters.size &&
             parametersCompatibleForOverride(candidate, method)
     }
@@ -279,7 +282,7 @@ private fun parametersCompatibleForOverride(candidate: MethodNode, child: Method
     candidate.parameters.indices.all { index ->
         val p = candidate.parameters[index]
         val c = child.parameters[index]
-        val pWildcard = p.isDynamicTyped || p.type.isGenericsPlaceHolder
-        val cWildcard = c.isDynamicTyped || c.type.isGenericsPlaceHolder
-        pWildcard || cWildcard || p.type.redirect().name == c.type.redirect().name
+        // Dynamic `def` parameters erase to java.lang.Object and do not match unrelated concrete overloads.
+        val genericMatch = p.type.isGenericsPlaceHolder || c.type.isGenericsPlaceHolder
+        genericMatch || p.type.redirect().name == c.type.redirect().name
     }

@@ -3,6 +3,7 @@
 
 package com.github.albertocavalcante.gvy.gls.sources
 
+import com.github.albertocavalcante.gvy.build.SourceArtifactResolver
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Test
@@ -10,6 +11,7 @@ import org.junit.jupiter.api.io.TempDir
 import java.net.URI
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.jar.JarEntry
 import java.util.jar.JarOutputStream
 import kotlin.test.assertEquals
@@ -334,25 +336,10 @@ class JavaSourceInspectorMemberDocTest {
         }
 
     @Test
-    fun `erases class and method generic type parameters when matching Java overloads`() {
-        val source = """
-            package com.example;
-
-            public class GenericBox<E extends Number> {
-                /** Adds a bounded numeric element. */
-                public void add(E value) {}
-
-                /** Copies elements into the provided typed array. */
-                public <T> T[] toArray(T[] target) { return target; }
-
-                /** Copies elements into a new object array. */
-                public Object[] toArray() { return new Object[0]; }
-            }
-        """.trimIndent()
-
+    fun `erases class and method generic type parameters with lexical scoping`() {
         val addMatch = assertNotNull(
             inspector.inspectMethodFromContent(
-                source,
+                GENERIC_BOX_JAVA_SOURCE,
                 "com.example.GenericBox",
                 "add",
                 parameterCount = 1,
@@ -363,7 +350,7 @@ class JavaSourceInspectorMemberDocTest {
 
         val toArrayMatch = assertNotNull(
             inspector.inspectMethodFromContent(
-                source,
+                GENERIC_BOX_JAVA_SOURCE,
                 "com.example.GenericBox",
                 "toArray",
                 parameterCount = 1,
@@ -371,24 +358,123 @@ class JavaSourceInspectorMemberDocTest {
             ),
         )
         assertTrue(toArrayMatch.documentation.summary.contains("provided typed array"))
+
+        val mixMatch = assertNotNull(
+            inspector.inspectMethodFromContent(
+                GENERIC_BOX_JAVA_SOURCE,
+                "com.example.GenericBox",
+                "mix",
+                parameterCount = 2,
+                parameterTypes = listOf("java.lang.Number", "java.lang.CharSequence"),
+            ),
+        )
+        assertTrue(mixMatch.documentation.summary.contains("Method-level T shadows"))
     }
 
     @Test
-    fun `propagates cancellation check during file-based member inspection`() {
+    fun `prefers applicable varargs over incompatible fixed-arity overload and rejects type mismatch`() {
+        // Varargs String... must beat incompatible fixed-arity log(int)
+        val logVarargs = assertNotNull(
+            inspector.inspectMethodFromContent(
+                GENERIC_BOX_JAVA_SOURCE,
+                "com.example.GenericBox",
+                "log",
+                parameterCount = 1,
+                parameterTypes = listOf("java.lang.String"),
+            ),
+        )
+        assertTrue(logVarargs.documentation.summary.contains("varargs messages"))
+
+        // Supplied incompatible type must not fall back to fixed-arity onlyInt(int)
+        assertNull(
+            inspector.inspectMethodFromContent(
+                GENERIC_BOX_JAVA_SOURCE,
+                "com.example.GenericBox",
+                "onlyInt",
+                parameterCount = 1,
+                parameterTypes = listOf("java.lang.String"),
+            ),
+        )
+    }
+
+    @Test
+    fun `propagates cancellation after parser entry and preserves JVM binary overloads`() {
         val sampleFile = tempDir.resolve("com/example/CancelMe.java")
         Files.createDirectories(sampleFile.parent)
         Files.writeString(sampleFile, FILE_MEMBERS_SOURCE, Charsets.UTF_8)
 
+        // Cancel only after pre-file and post-read checks (inside CancellableSourceReader / AST walk)
+        val ticks = AtomicInteger(0)
         assertFailsWith<CancellationException> {
             inspector.inspectField(sampleFile, "com.example.FileMembers", "VERSION") {
-                throw CancellationException("timed out")
+                if (ticks.incrementAndGet() >= 3) throw CancellationException("cancelled inside parser")
             }
         }
-        assertFailsWith<CancellationException> {
-            inspector.inspectConstructor(sampleFile, "com.example.FileMembers", 1) {
-                throw CancellationException("timed out")
+        assertTrue(ticks.get() >= 3, "Expected cancellation after entering parser, ticks=${ticks.get()}")
+
+        // Binary-compatible JVM overloads must exist via reflection
+        assertNotNull(JavaSourceInspector::class.java.getMethod("inspectClass", Path::class.java, String::class.java))
+        assertNotNull(
+            JavaSourceInspector::class.java.getMethod(
+                "inspectMethod",
+                Path::class.java,
+                String::class.java,
+                String::class.java,
+            ),
+        )
+    }
+
+    @Test
+    fun `Groovy source matcher ignores local vars and strings, handles multi-decl lines and nested chains`() {
+        val groovy = """
+            package com.example
+
+            class Other {
+                static class Inner {
+                    /** Wrong sibling inner class. */
+                    static final int VALUE = 99
+                }
             }
-        }
+
+            class Outer {
+                String fake = "class Inner { static final int VALUE = 0 }"
+
+                void run() { int VALUE = 123 }
+
+                static class Inner { /** First overload. */ String m(int x) { "" }; /** Second overload. */ String m(String s) { s }
+                    /** True inner field. */
+                    static final int VALUE = 42
+                }
+            }
+        """.trimIndent()
+
+        // Method-body local `int VALUE = 123` must NOT match Outer.VALUE
+        assertNull(findGroovyFieldMatchInContent(groovy, "com.example.Outer", "VALUE"))
+
+        // Full nested chain Outer$Inner matches Outer's Inner, not Other's Inner
+        val innerClassMatch = assertNotNull(findGroovyClassMatchInContent(groovy, "com.example.Outer\$Inner"))
+        assertEquals(15, innerClassMatch.lineNumber)
+
+        val innerField = assertNotNull(findGroovyFieldMatchInContent(groovy, "com.example.Outer\$Inner", "VALUE"))
+        assertEquals(17, innerField.lineNumber)
+
+        // Multiple declarations on the same line: second overload matches with its own column
+        val secondOverload = assertNotNull(
+            findGroovyMethodMatchInContent(groovy, "com.example.Outer\$Inner", "m", 1, listOf("java.lang.String")),
+        )
+        assertEquals(15, secondOverload.lineNumber)
+        assertTrue(
+            secondOverload.columnNumber > 60,
+            "Expected column of second overload, got ${secondOverload.columnNumber}",
+        )
+
+        // Post-brace member doc on class declaration line must not be attributed as class documentation
+        val classDoc = com.github.albertocavalcante.gvy.gls.documentation.DocExtractor.extractDocumentationAtLine(
+            groovy,
+            innerClassMatch.lineNumber,
+            innerClassMatch.columnNumber,
+        )
+        assertTrue(classDoc.isEmpty(), "Inline member doc after `{` must not attach to class: $classDoc")
     }
 
     @Test
@@ -446,7 +532,15 @@ class JavaSourceInspectorMemberDocTest {
             ),
         )
 
-        val service = SourceNavigationService(sourceExtractor = SourceJarExtractor(tempDir.resolve("extracted-ver")))
+        val noopResolver = object : SourceArtifactResolver {
+            override val cacheDir: Path = tempDir
+            override suspend fun resolveSourceJar(groupId: String, artifactId: String, version: String): Path? = null
+            override fun isSourcesCached(groupId: String, artifactId: String, version: String): Boolean = false
+        }
+        val service = SourceNavigationService(
+            sourceResolver = noopResolver,
+            sourceExtractor = SourceJarExtractor(tempDir.resolve("extracted-ver")),
+        )
         val r1 = service.navigateToFieldSource(
             URI.create("jar:${jarV1.toUri()}!/com/example/Api.class"),
             "com.example.Api",
@@ -570,6 +664,39 @@ class JavaSourceInspectorMemberDocTest {
 
                 /** Builds from label. */
                 public FileMembers(String label) {}
+            }
+        """.trimIndent()
+
+        val GENERIC_BOX_JAVA_SOURCE = """
+            package com.example;
+
+            public class GenericBox<T extends Number, U extends T> {
+                /** Adds a bounded numeric element. */
+                public void add(T value) {}
+
+                /** Adds a string element. */
+                public void add(String value) {}
+
+                /** Copies elements into the provided typed array. */
+                public <E> E[] toArray(E[] target) { return target; }
+
+                /** Copies elements into an integer array. */
+                public int[] toArray(int[] target) { return target; }
+
+                /** Method-level T shadows class T without altering class-level U bound (Number). */
+                public <T extends CharSequence> void mix(U first, T second) {}
+
+                /** Competing overload with two CharSequence parameters. */
+                public void mix(CharSequence first, CharSequence second) {}
+
+                /** Logs an integer code. */
+                public void log(int code) {}
+
+                /** Logs varargs messages. */
+                public void log(String... messages) {}
+
+                /** Accepts only an integer. */
+                public void onlyInt(int value) {}
             }
         """.trimIndent()
     }

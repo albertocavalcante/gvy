@@ -43,6 +43,42 @@ class DocumentationModelAdapterTest {
     }
 
     @Test
+    fun `deduplicates truncated HTML summary before normalizing so bold markup does not duplicate summary`() {
+        val doc = Documentation(
+            summary = "Returns <b>formatted...",
+            description = "Returns <b>formatted</b> output for callers.",
+        )
+
+        val adapted = DocumentationModelAdapter.adapt(doc)
+        val structured = assertNotNull(adapted.documentation)
+
+        assertEquals("Returns **formatted** output for callers.", structured.summary)
+        assertNull(structured.body)
+    }
+
+    @Test
+    fun `does not treat inheritDoc inside code spans or fences as active inheritance and caps expansion`() {
+        val codeOnly = Documentation(
+            summary = "Example: `{@inheritDoc}`",
+            description = "Example: `{@inheritDoc}`\n\n```groovy\n// {@inheritDoc}\n```",
+        )
+        assertFalse(DocumentationInheritance.containsInheritDoc(codeOnly))
+        val unchanged = DocumentationInheritance.merge(
+            codeOnly,
+            Documentation(summary = "Parent text", description = "Parent text"),
+        )
+        assertEquals(codeOnly.description, unchanged.description)
+
+        val bigParent = Documentation(description = "X".repeat(12_000))
+        val amplifyingChild = Documentation(
+            description = List(6) { "{@inheritDoc}" }.joinToString(" "),
+        )
+        val bounded = DocumentationInheritance.merge(amplifyingChild, bigParent)
+        assertTrue(bounded.description.length <= MAX_INHERITED_DOC_CHARS, "Length=${bounded.description.length}")
+        assertFalse(DocumentationInheritance.containsInheritDoc(bounded))
+    }
+
+    @Test
     fun `keeps summary and body separate when description does not repeat summary`() {
         val doc = Documentation(
             summary = "Computes the hash using {@code SHA-256}.",

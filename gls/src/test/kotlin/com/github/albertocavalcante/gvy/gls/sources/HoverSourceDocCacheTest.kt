@@ -422,26 +422,75 @@ class HoverSourceDocCacheTest {
                 val next = cache.lookup(key) { error("Background warm should have populated cache") }
                 assertEquals("Warmed despite caller cancel", (next as DocLookupOutcome.Hit).doc?.summary)
 
-                // Saturate MAX_IN_FLIGHT (64) with distinct gated keys; the 65th must immediately return Loading
-                val blocker = CompletableDeferred<Unit>()
+                // Deterministically admit exactly 64 workers and wait until all 64 have entered their fetcher
+                val allAdmitted = CompletableDeferred<Unit>()
+                val admitted = AtomicInteger(0)
+                val slotRelease = CompletableDeferred<Unit>()
                 val gen = cache.generation()
-                val burst = (1..70).map { idx ->
+                val burst = (1..64).map { idx ->
                     async(Dispatchers.Default) {
                         cache.lookup(SourceDocCacheKey(gen, "com.example.Sat$idx", SourceDocMemberKind.TYPE)) {
-                            blocker.await()
+                            if (admitted.incrementAndGet() == 64) allAdmitted.complete(Unit)
+                            slotRelease.await()
                             Documentation(summary = "Doc $idx")
                         }
                     }
                 }
-                delay(100)
+                allAdmitted.await()
+                assertEquals(64, admitted.get(), "Exactly 64 workers must be admitted")
+
                 val overflow = cache.lookup(SourceDocCacheKey(gen, "com.example.Overflow", SourceDocMemberKind.TYPE)) {
-                    error("Must not launch past MAX_IN_FLIGHT cap")
+                    error("65th worker must not launch while 64 slots are occupied")
                 }
                 assertEquals(DocLookupOutcome.Loading, overflow)
-                blocker.complete(Unit)
+
+                slotRelease.complete(Unit)
                 burst.awaitAll()
+
+                val afterRelease = cache.lookup(
+                    SourceDocCacheKey(gen, "com.example.AfterRelease", SourceDocMemberKind.TYPE),
+                ) { Documentation(summary = "Admitted after release") }
+                assertEquals("Admitted after release", (afterRelease as DocLookupOutcome.Hit).doc?.summary)
             }
         }
+
+    @Test
+    fun `artifactUri isolates cache keys and competing constructors resolve by parameter type`(): Unit = runBlocking {
+        HoverSourceDocCache(maxEntries = 16, timeoutMs = 200L, ioDispatcher = Dispatchers.IO).use { cache ->
+            val gen0 = cache.generation()
+            val keyV1 = SourceDocCacheKey(gen0, "com.example.Api", SourceDocMemberKind.TYPE, artifactUri = "jar:v1")
+            val keyV2 = SourceDocCacheKey(gen0, "com.example.Api", SourceDocMemberKind.TYPE, artifactUri = "jar:v2")
+
+            cache.lookup(keyV1) { Documentation(summary = "V1 doc") }
+            val resV2 = cache.lookup(keyV2) { Documentation(summary = "V2 doc") }
+            assertEquals("V2 doc", (resV2 as DocLookupOutcome.Hit).doc?.summary)
+
+            // Competing 1-arg constructors in real Java source select the matching overload by type
+            val ctorSource = """
+                    package com.example;
+                    public class Box {
+                        /** Builds a text box. */
+                        public Box(String label) {}
+                        /** Builds a sized box. */
+                        public Box(int size) {}
+                    }
+            """.trimIndent()
+            val inspector = JavaSourceInspector()
+            val stringCtor = assertNotNull(
+                inspector.inspectConstructorFromContent(
+                    ctorSource,
+                    "com.example.Box",
+                    1,
+                    listOf("java.lang.String"),
+                ),
+            )
+            assertTrue(stringCtor.documentation.summary.contains("text box"))
+            val intCtor = assertNotNull(
+                inspector.inspectConstructorFromContent(ctorSource, "com.example.Box", 1, listOf("int")),
+            )
+            assertTrue(intCtor.documentation.summary.contains("sized box"))
+        }
+    }
 
     @Test
     fun `transient BinaryOnly failures are not negative-cached and recover on subsequent hover`(): Unit = runBlocking {

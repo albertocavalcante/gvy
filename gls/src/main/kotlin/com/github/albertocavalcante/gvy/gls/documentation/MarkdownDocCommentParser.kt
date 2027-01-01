@@ -5,6 +5,8 @@ package com.github.albertocavalcante.gvy.gls.documentation
 
 private const val TRIPLE_SLASH = "///"
 private const val QUADRUPLE_SLASH = "////"
+private const val COMMENT_OPEN_LEN = 4
+private const val COMMENT_CLOSE_LEN = 3
 
 private val BLOCK_TAG_LINE_REGEX = Regex(
     """^\s*@(param|return|throws|exception|deprecated|since|author|see)(?:\s+(.*))?$""",
@@ -18,7 +20,8 @@ private val LEADING_TOKEN_REGEX = Regex("""^(\S+)(?:\s+(.*))?$""")
  * Strips `///` plus at most one optional leading space per line so nested Markdown lists and fenced
  * code blocks preserve their exact indentation in both prose and block-tag bodies, while parsing
  * standard Javadoc/Groovydoc block tags (`@param`, `@return`, `@throws`, `@exception`, `@deprecated`,
- * `@since`, `@author`, `@see`) only outside fenced code blocks and preserving inline code spans.
+ * `@since`, `@author`, `@see`) only outside fenced code blocks and HTML comments, and preserving
+ * inline code spans.
  */
 internal object MarkdownDocCommentParser {
 
@@ -59,19 +62,24 @@ internal object MarkdownDocCommentParser {
         val descriptionLines = mutableListOf<String>()
         val tags = mutableListOf<RawBlockTag>()
         var currentTag: RawBlockTag? = null
-        var openFenceChar: Char? = null
-        var openFenceLen = 0
+        var state = MarkdownScanState()
 
         for (line in lines) {
-            val fence = FENCE_LINE_REGEX.matchEntire(line)
-            val tagMatch = if (openFenceChar == null) BLOCK_TAG_LINE_REGEX.matchEntire(line) else null
+            val canStartTag = state.openFenceChar == null && !state.inHtmlComment
+            val tagMatch = if (canStartTag) BLOCK_TAG_LINE_REGEX.matchEntire(line) else null
             if (tagMatch != null) {
-                currentTag = RawBlockTag(tagMatch.groupValues[1], mutableListOf(tagMatch.groupValues[2]))
+                val tagName = tagMatch.groupValues[1]
+                val tagRest = tagMatch.groupValues[2]
+                currentTag = RawBlockTag(tagName, mutableListOf(tagRest))
                 tags += currentTag
+                val bodyStart = if (tagName == "param" || tagName == "throws" || tagName == "exception") {
+                    LEADING_TOKEN_REGEX.matchEntire(tagRest.trim())?.groupValues?.get(2).orEmpty()
+                } else {
+                    tagRest
+                }
+                state = advanceScanState(state, bodyStart)
             } else {
-                val (nextChar, nextLen) = updateFenceState(fence, openFenceChar, openFenceLen)
-                openFenceChar = nextChar
-                openFenceLen = nextLen
+                state = advanceScanState(state, line)
                 if (currentTag != null) currentTag.lines += line else descriptionLines += line
             }
         }
@@ -132,15 +140,80 @@ internal object MarkdownDocCommentParser {
         return InlineTagRenderer.renderPreservingInheritDoc(joined)
     }
 
-    private fun updateFenceState(fence: MatchResult?, openChar: Char?, openLen: Int): Pair<Char?, Int> {
-        val run = fence?.groupValues?.get(1) ?: return openChar to openLen
-        val info = fence.groupValues[2]
-        return when {
-            openChar != null && run[0] == openChar && run.length >= openLen && info.trim().isEmpty() -> null to 0
-            openChar == null && (run[0] != '`' || '`' !in info) -> run[0] to run.length
-            else -> openChar to openLen
+    private fun advanceScanState(state: MarkdownScanState, line: String): MarkdownScanState {
+        if (state.openFenceChar != null) {
+            val fence = FENCE_LINE_REGEX.matchEntire(line)
+            val run = fence?.groupValues?.get(1)
+            val closes = run != null &&
+                run[0] == state.openFenceChar &&
+                run.length >= state.openFenceLen &&
+                fence.groupValues[2].trim().isEmpty()
+            return if (closes) state.copy(openFenceChar = null, openFenceLen = 0) else state
         }
+        if (!state.inHtmlComment) {
+            val fence = FENCE_LINE_REGEX.matchEntire(line)
+            val run = fence?.groupValues?.get(1)
+            val opens = run != null && (run[0] != '`' || '`' !in fence.groupValues[2])
+            if (opens) return state.copy(openFenceChar = run[0], openFenceLen = run.length)
+        }
+        return state.copy(inHtmlComment = advanceCommentState(state.inHtmlComment, line))
     }
 
+    private fun advanceCommentState(startsInComment: Boolean, line: String): Boolean {
+        var inComment = startsInComment
+        var pos = 0
+        while (pos < line.length) {
+            when {
+                inComment -> {
+                    val close = line.indexOf("-->", pos)
+                    if (close < 0) return true
+                    inComment = false
+                    pos = close + COMMENT_CLOSE_LEN
+                }
+                line[pos] == '`' -> pos = skipInlineBackticks(line, pos)
+                line.startsWith("<!--", pos) && !isBackslashEscaped(line, pos) -> {
+                    inComment = true
+                    pos += COMMENT_OPEN_LEN
+                }
+                else -> pos++
+            }
+        }
+        return inComment
+    }
+
+    private data class MarkdownScanState(
+        val openFenceChar: Char? = null,
+        val openFenceLen: Int = 0,
+        val inHtmlComment: Boolean = false,
+    )
+
     private class RawBlockTag(val name: String, val lines: MutableList<String>)
+}
+
+private fun skipInlineBackticks(line: String, start: Int): Int {
+    var ticks = 0
+    while (start + ticks < line.length && line[start + ticks] == '`') ticks++
+    if (isBackslashEscaped(line, start)) return start + ticks
+    var pos = start + ticks
+    while (pos < line.length) {
+        if (line[pos] == '`') {
+            var run = 0
+            while (pos + run < line.length && line[pos + run] == '`') run++
+            if (run == ticks) return pos + run
+            pos += run
+        } else {
+            pos++
+        }
+    }
+    return start + ticks
+}
+
+private fun isBackslashEscaped(text: String, index: Int): Boolean {
+    var count = 0
+    var i = index - 1
+    while (i >= 0 && text[i] == '\\') {
+        count++
+        i--
+    }
+    return count % 2 == 1
 }

@@ -233,18 +233,35 @@ class HoverContentGenerator(
      * Returns declaration identity metadata for locating a declaration whose line shifted in an open buffer.
      */
     internal fun declarationLookupDescriptor(declaration: ASTNode): DeclarationLookupDescriptor? = when (declaration) {
-        is ClassNode -> DeclarationLookupDescriptor(declaration.nameWithoutPackage, isType = true, isMethod = false)
+        is ClassNode -> DeclarationLookupDescriptor(
+            simpleName = declaration.nameWithoutPackage.substringAfterLast('$'),
+            isType = true,
+            isMethod = false,
+            enclosingClassName = declaration.outerClass?.redirect()?.name,
+        )
         is MethodNode -> DeclarationLookupDescriptor(
             simpleName = declaration.name,
             isType = false,
             isMethod = true,
             parameterCount = declaration.parameters.size,
             parameterTypes = declaration.parameters.map { param ->
-                if (param.isDynamicTyped) "" else param.type.nameWithoutPackage
+                if (param.isDynamicTyped) "" else param.type.redirect().name
             },
+            enclosingClassName = declaration.declaringClass?.redirect()?.takeUnless { it.isScript }?.name,
         )
-        is FieldNode -> DeclarationLookupDescriptor(declaration.name, isType = false, isMethod = false)
-        is PropertyNode -> DeclarationLookupDescriptor(declaration.name, isType = false, isMethod = false)
+        is FieldNode -> DeclarationLookupDescriptor(
+            simpleName = declaration.name,
+            isType = false,
+            isMethod = false,
+            enclosingClassName = (declaration.declaringClass ?: declaration.owner)
+                ?.redirect()?.takeUnless { it.isScript }?.name,
+        )
+        is PropertyNode -> DeclarationLookupDescriptor(
+            simpleName = declaration.name,
+            isType = false,
+            isMethod = false,
+            enclosingClassName = declaration.declaringClass?.redirect()?.takeUnless { it.isScript }?.name,
+        )
         else -> null
     }
 

@@ -354,4 +354,11 @@ class InlineTagRendererTest {
             InlineTagRenderer.render("{@inheritDoc} Trailing text."),
         )
     }
+
+    @Test
+    fun `unclosed backtick does not swallow inline tags across paragraph blank-line boundary`() {
+        val input = "Paragraph with unclosed `tick\n\nSecond paragraph has {@code active}."
+        val expected = "Paragraph with unclosed `tick\n\nSecond paragraph has `active`."
+        assertEquals(expected, InlineTagRenderer.render(input))
+    }
 }

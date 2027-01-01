@@ -164,7 +164,7 @@ class GroovyGdkProvider internal constructor(
                     originClass = clazz.simpleName,
                     doc = "Groovy GDK method from ${clazz.simpleName}",
                     displayParameterTypes = method.displayParameterTypes().drop(1),
-                    qualifiedOriginClass = clazz.name,
+                    qualifiedOriginClass = method.declaringClass.name,
                 )
 
                 // Also index by simple name for looser matching if needed, or interfaces
@@ -172,7 +172,11 @@ class GroovyGdkProvider internal constructor(
                 // For now, we just index the exact type.
                 // Enhancing this to walk the hierarchy (e.g. if I have an ArrayList, show Collection extensions)
                 // will be done in the lookup phase.
-                selfType to QualifiedGdkMethod(methodInfo, method.parameterTypes.drop(1).map { it.typeName })
+                selfType to QualifiedGdkMethod(
+                    display = methodInfo,
+                    qualifiedParameters = method.parameterTypes.drop(1).map { it.typeName },
+                    selfType = method.parameterTypes[0].typeName,
+                )
             }
             // Added only once the whole class has been read, so a class that fails partway adds nothing
             found.forEach { (selfType, method) -> into.getOrPut(selfType) { mutableListOf() }.add(method) }
@@ -325,8 +329,12 @@ class GroovyGdkProvider internal constructor(
     }
 }
 
-/** A GDK method with simple-name display types and its qualified erased parameter identity. */
-internal data class QualifiedGdkMethod(val display: GdkExtensionMethod, val qualifiedParameters: List<String>)
+/** A GDK method with simple-name display types, its declared self parameter type, and qualified parameter identity. */
+internal data class QualifiedGdkMethod(
+    val display: GdkExtensionMethod,
+    val qualifiedParameters: List<String>,
+    val selfType: String = "java.lang.Object",
+)
 
 /** Erased simple parameter identities stay separate from source display (`Object[]` versus `Object...`). */
 data class GdkExtensionMethod(

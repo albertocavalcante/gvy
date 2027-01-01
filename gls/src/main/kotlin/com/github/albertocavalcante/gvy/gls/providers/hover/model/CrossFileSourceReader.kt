@@ -7,6 +7,8 @@ import com.github.albertocavalcante.gvy.common.io.ConfinedFiles
 import com.github.albertocavalcante.gvy.gls.documentation.DocExtractor
 import com.github.albertocavalcante.gvy.gls.documentation.Documentation
 import com.github.albertocavalcante.gvy.gls.services.DocumentProvider
+import com.github.albertocavalcante.gvy.gls.sources.collectScopedGroovyBodyLines
+import com.github.albertocavalcante.gvy.gls.sources.maskGroovyCommentsAndStringsPreservingColumns
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.IOException
@@ -25,9 +27,20 @@ import java.nio.file.StandardOpenOption
 import java.nio.file.attribute.BasicFileAttributeView
 
 private const val MAX_CROSS_FILE_DOC_BYTES = 1024 * 1024
+private const val MAX_PARAM_SCAN_LINES = 24
+private const val MAX_PARAM_SCAN_CHARS = 2048
 private val CONTROL_STATEMENT_PREFIX = Regex("""^\s*(?:return|throw|assert|if|while|for|switch|catch|else|new)\b""")
-private val COMMENT_LINE_PREFIXES = listOf("//", "*", "/*")
 private val PARAMETER_MODIFIERS = setOf("final", "def")
+private val JVM_PRIMITIVES = mapOf(
+    "Z" to "boolean",
+    "B" to "byte",
+    "C" to "char",
+    "S" to "short",
+    "I" to "int",
+    "J" to "long",
+    "F" to "float",
+    "D" to "double",
+)
 
 internal data class CrossFileSourceContent(val text: String, val fromOpenBuffer: Boolean)
 
@@ -37,14 +50,15 @@ internal data class DeclarationLookupDescriptor(
     val isMethod: Boolean,
     val parameterCount: Int? = null,
     val parameterTypes: List<String> = emptyList(),
+    val enclosingClassName: String? = null,
 )
 
 /**
  * Compiler-free open-buffer-first source reader for cross-file workspace Groovydoc extraction.
  *
  * Reads live unsaved edits from [DocumentProvider] first and only falls back to a bounded UTF-8 disk read
- * (at most 1 MiB, refusing symlinks and paths outside [allowedRoots], using [SecureDirectoryStream] when
- * supported by the filesystem) on [Dispatchers.IO].
+ * (at most 1 MiB, failing closed when [allowedRoots] is empty, refusing symlinks and paths outside
+ * [allowedRoots], using [SecureDirectoryStream] when supported by the filesystem) on [Dispatchers.IO].
  */
 internal object CrossFileSourceReader {
 
@@ -70,8 +84,8 @@ internal object CrossFileSourceReader {
 
     /**
      * Extracts documentation from [sourceText] for a declaration at [lineNumber]/[columnNumber], validating
-     * the declaration pattern and falling back to a declaration scan when unsaved edits shifted the line.
-     * Returns [Documentation.EMPTY] if the declaration no longer exists in [sourceText].
+     * the declaration pattern and falling back to a scoped unambiguous declaration scan when unsaved edits
+     * shifted the line. Returns [Documentation.EMPTY] if the declaration no longer exists or is ambiguous.
      */
     fun extractAtLineOrShifted(
         sourceText: String,
@@ -84,13 +98,17 @@ internal object CrossFileSourceReader {
         }
         val pattern = buildDeclarationPattern(descriptor.simpleName, descriptor.isType, descriptor.isMethod)
             ?: return Documentation.EMPTY
-        val lines = sourceText.lines()
+        val maskedLines = maskGroovyCommentsAndStringsPreservingColumns(sourceText.lines())
+        val scopedCandidates = collectScopedCandidateLines(maskedLines, descriptor)
         val lineIndex = lineNumber - 1
+        val exactMatch = scopedCandidates.firstOrNull { candidate ->
+            candidate.lineIndex == lineIndex &&
+                findMatchingColumnOnLine(maskedLines, candidate.lineIndex, candidate.text, pattern, descriptor) != null
+        }
         return when {
-            lineIndex in lines.indices && isMatchingDeclaration(lines, lineIndex, pattern, descriptor) ->
-                DocExtractor.extractDocumentationAtLine(sourceText, lineNumber, columnNumber)
-            else -> findShiftedDeclarationLine(lines, pattern, descriptor)
-                ?.let { shiftedLine -> DocExtractor.extractDocumentationAtLine(sourceText, shiftedLine, 1) }
+            exactMatch != null -> DocExtractor.extractDocumentationAtLine(sourceText, lineNumber, columnNumber)
+            else -> findUniqueShiftedMatch(maskedLines, scopedCandidates, pattern, descriptor)
+                ?.let { (line, col) -> DocExtractor.extractDocumentationAtLine(sourceText, line, col) }
                 ?: Documentation.EMPTY
         }
     }
@@ -112,29 +130,39 @@ internal object CrossFileSourceReader {
         }
     }
 
-    private fun findShiftedDeclarationLine(
-        lines: List<String>,
+    private fun collectScopedCandidateLines(
+        maskedLines: List<String>,
+        descriptor: DeclarationLookupDescriptor,
+    ): List<IndexedLine> {
+        val owner = descriptor.enclosingClassName?.takeIf { it.isNotBlank() }
+        return if (owner != null) {
+            collectScopedGroovyBodyLines(maskedLines, owner).map { IndexedLine(it.lineIndex, it.text) }
+        } else {
+            maskedLines.mapIndexed { idx, line -> IndexedLine(idx, line) }
+        }
+    }
+
+    private fun findUniqueShiftedMatch(
+        maskedLines: List<String>,
+        candidates: List<IndexedLine>,
         pattern: Regex,
         descriptor: DeclarationLookupDescriptor,
-    ): Int? {
-        var inBlockComment = false
-        for ((index, line) in lines.withIndex()) {
-            val trimmed = line.trimStart()
-            if (inBlockComment) {
-                if ("*/" in trimmed) inBlockComment = false
-            } else if (trimmed.startsWith("/*")) {
-                if ("*/" !in trimmed.substring(2)) inBlockComment = true
-            } else if (isMatchingDeclaration(lines, index, pattern, descriptor)) {
-                return index + 1
+    ): Pair<Int, Int>? {
+        val matches = mutableListOf<Pair<Int, Int>>()
+        for (candidate in candidates) {
+            val col = findMatchingColumnOnLine(maskedLines, candidate.lineIndex, candidate.text, pattern, descriptor)
+            if (col != null) {
+                matches += (candidate.lineIndex + 1) to col
+                if (matches.size > 1) return null
             }
         }
-        return null
+        return matches.singleOrNull()
     }
 
     private fun buildDeclarationPattern(simpleName: String, isType: Boolean, isMethod: Boolean): Regex? {
         if (simpleName.isBlank()) return null
         val escaped = Regex.escape(simpleName)
-        val annoPrefix = """^\s*(?:@[\w.]+(?:\([^)]*\))?\s+)*"""
+        val annoPrefix = """(?:@[\w.]+(?:\([^)]*\))?\s+)*"""
         val methodMods = "(?:public|protected|private|static|final|synchronized|abstract|native|strictfp|def|void)"
         val fieldMods = "(?:public|protected|private|static|final|volatile|transient|def)"
         val typeLead = """[A-Za-z_][\w.<>\[\]?,\s]*"""
@@ -145,22 +173,6 @@ internal object CrossFileSourceReader {
         }
     }
 
-    private fun isMatchingDeclaration(
-        lines: List<String>,
-        lineIndex: Int,
-        pattern: Regex,
-        descriptor: DeclarationLookupDescriptor,
-    ): Boolean {
-        val line = lines[lineIndex]
-        val trimmed = line.trimStart()
-        val skipped = trimmed.isEmpty() ||
-            COMMENT_LINE_PREFIXES.any(trimmed::startsWith) ||
-            (descriptor.isMethod && CONTROL_STATEMENT_PREFIX.containsMatchIn(trimmed))
-        if (skipped) return false
-        val match = pattern.find(line) ?: return false
-        return !descriptor.isMethod || matchesMethodParameters(lines, lineIndex, match.range.last, descriptor)
-    }
-
     private fun findOpenBufferByNormalizedPath(targetUri: URI, documentProvider: DocumentProvider): String? {
         val targetPath = toRealOrNormalizedPath(targetUri) ?: return null
         return documentProvider.getAllUris().firstNotNullOfOrNull { openUri ->
@@ -169,9 +181,12 @@ internal object CrossFileSourceReader {
     }
 
     private fun readBoundedDiskFile(targetUri: URI, allowedRoots: List<Path>): String? {
+        // Fail closed when no trusted workspace roots exist; open buffers are still served above.
+        if (allowedRoots.isEmpty()) return null
         val rawPath = toRawNormalizedPath(targetUri) ?: return null
         return try {
-            val bytes = readBoundedRawOrConfinedBytes(rawPath, allowedRoots) ?: return null
+            val bytes = allowedRoots.firstNotNullOfOrNull { root -> readBoundedUnderRoot(rawPath, root) }
+                ?: return null
             StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString()
         } catch (_: CharacterCodingException) {
             null
@@ -207,6 +222,29 @@ internal object CrossFileSourceReader {
     }
 }
 
+private data class IndexedLine(val lineIndex: Int, val text: String)
+
+private fun findMatchingColumnOnLine(
+    maskedLines: List<String>,
+    lineIndex: Int,
+    lineText: String,
+    pattern: Regex,
+    descriptor: DeclarationLookupDescriptor,
+): Int? {
+    var matchedCol: Int? = null
+    for (match in pattern.findAll(lineText)) {
+        val stmtPrefix = lineText.substring(0, match.range.first).substringAfterLast(';')
+        val isControl = descriptor.isMethod && CONTROL_STATEMENT_PREFIX.containsMatchIn(stmtPrefix)
+        val paramsOk = !descriptor.isMethod ||
+            matchesMethodParameters(maskedLines, lineIndex, match.range.last, descriptor)
+        if (!isControl && paramsOk) {
+            if (matchedCol != null) return null // Ambiguous multiple matches on same line
+            matchedCol = match.range.first + 1
+        }
+    }
+    return matchedCol
+}
+
 private fun matchesMethodParameters(
     lines: List<String>,
     lineIndex: Int,
@@ -214,30 +252,94 @@ private fun matchesMethodParameters(
     descriptor: DeclarationLookupDescriptor,
 ): Boolean {
     val expectedCount = descriptor.parameterCount ?: return true
-    val paramListText = extractParameterListText(lines, lineIndex, openParenIndex) ?: return false
+    val paramListText = extractBoundedParameterListText(lines, lineIndex, openParenIndex) ?: return false
     val params = splitOutsideBrackets(paramListText) { it == ',' }
     if (params.size != expectedCount) return false
     return descriptor.parameterTypes.isEmpty() || params.indices.all { idx ->
-        val expected = descriptor.parameterTypes.getOrNull(idx).orEmpty()
-        val declared = extractDeclaredParameterSimpleType(params[idx])
-        expected.isEmpty() || declared.isEmpty() || declared == expected
+        val expected = normalizeQualifiedErasedType(descriptor.parameterTypes.getOrNull(idx).orEmpty())
+        val declared = extractDeclaredParameterType(params[idx])
+        typesCompatible(expected, declared)
     }
 }
 
-private fun extractParameterListText(lines: List<String>, startLine: Int, openParenIndex: Int): String? {
-    val joined = lines.subList(startLine, lines.size).joinToString(" ")
-    if (openParenIndex !in joined.indices || joined[openParenIndex] != '(') return null
-    var depth = 0
-    for (idx in openParenIndex until joined.length) {
-        when (joined[idx]) {
-            '(' -> depth++
-            ')' -> {
-                depth--
-                if (depth == 0) return joined.substring(openParenIndex + 1, idx)
-            }
+private fun typesCompatible(expected: String, declared: String): Boolean {
+    if (expected.isEmpty() || declared.isEmpty()) return true
+    if ('.' in declared) return declared == expected
+    return declared == simpleErasedOf(expected)
+}
+
+private fun simpleErasedOf(qualifiedErased: String): String {
+    var dims = 0
+    var base = qualifiedErased
+    while (base.endsWith("[]")) {
+        base = base.removeSuffix("[]")
+        dims++
+    }
+    return base.substringAfterLast('.').substringAfterLast('$') + "[]".repeat(dims)
+}
+
+private fun normalizeQualifiedErasedType(raw: String): String {
+    var text = raw.trim()
+    if (text.isEmpty()) return ""
+    if (text.startsWith('[')) {
+        var dims = 0
+        while (dims < text.length && text[dims] == '[') dims++
+        val comp = text.substring(dims)
+        val base = when {
+            comp.startsWith("L") && comp.endsWith(";") -> comp.substring(1, comp.length - 1).replace('/', '.')
+            else -> JVM_PRIMITIVES[comp] ?: comp
         }
+        return base + "[]".repeat(dims)
+    }
+    var dims = 0
+    if (text.endsWith("...")) {
+        text = text.removeSuffix("...").trimEnd()
+        dims++
+    }
+    while (text.endsWith("[]")) {
+        text = text.removeSuffix("[]").trimEnd()
+        dims++
+    }
+    val withoutGenerics = text.substringBefore('<').trim()
+    return withoutGenerics + "[]".repeat(dims)
+}
+
+private fun extractBoundedParameterListText(lines: List<String>, startLine: Int, openParenIndex: Int): String? {
+    val sb = StringBuilder()
+    var depth = 0
+    val maxLine = (startLine + MAX_PARAM_SCAN_LINES).coerceAtMost(lines.size)
+    for (lineIdx in startLine until maxLine) {
+        val line = lines[lineIdx]
+        val startCol = if (lineIdx == startLine) openParenIndex else 0
+        for (col in startCol until line.length) {
+            if (sb.length >= MAX_PARAM_SCAN_CHARS) return null
+            val (nextDepth, closed) = appendBoundedParamChar(line[col], depth, sb)
+            depth = nextDepth
+            if (closed) return sb.toString()
+        }
+        if (depth > 0 && sb.length < MAX_PARAM_SCAN_CHARS) sb.append(' ')
     }
     return null
+}
+
+private fun appendBoundedParamChar(ch: Char, currentDepth: Int, sb: StringBuilder): Pair<Int, Boolean> = when (ch) {
+    '(' -> {
+        if (currentDepth > 0) sb.append(ch)
+        (currentDepth + 1) to false
+    }
+    ')' -> {
+        val next = currentDepth - 1
+        if (next == 0) {
+            0 to true
+        } else {
+            if (next > 0) sb.append(ch)
+            next to false
+        }
+    }
+    else -> {
+        if (currentDepth > 0) sb.append(ch)
+        currentDepth to false
+    }
 }
 
 private fun splitOutsideBrackets(text: String, isSeparator: (Char) -> Boolean): List<String> {
@@ -247,8 +349,16 @@ private fun splitOutsideBrackets(text: String, isSeparator: (Char) -> Boolean): 
     var angleDepth = 0
     var parenDepth = 0
     for (ch in text) {
-        angleDepth = updateDepth(ch, '<', '>', angleDepth)
-        parenDepth = updateDepth(ch, '(', ')', parenDepth)
+        angleDepth = when (ch) {
+            '<' -> angleDepth + 1
+            '>' -> (angleDepth - 1).coerceAtLeast(0)
+            else -> angleDepth
+        }
+        parenDepth = when (ch) {
+            '(' -> parenDepth + 1
+            ')' -> (parenDepth - 1).coerceAtLeast(0)
+            else -> parenDepth
+        }
         if (angleDepth == 0 && parenDepth == 0 && isSeparator(ch)) {
             val part = current.toString().trim()
             if (part.isNotEmpty()) parts += part
@@ -262,38 +372,18 @@ private fun splitOutsideBrackets(text: String, isSeparator: (Char) -> Boolean): 
     return parts
 }
 
-private fun updateDepth(ch: Char, open: Char, close: Char, depth: Int): Int = when (ch) {
-    open -> depth + 1
-    close -> (depth - 1).coerceAtLeast(0)
-    else -> depth
-}
-
-private fun extractDeclaredParameterSimpleType(rawParam: String): String {
+private fun extractDeclaredParameterType(rawParam: String): String {
     val withoutDefault = rawParam.substringBefore('=').trim()
     val tokens = splitOutsideBrackets(withoutDefault) { it.isWhitespace() }
         .dropWhile { it.startsWith("@") || it in PARAMETER_MODIFIERS }
     if (tokens.size < 2) return ""
-    val typeText = tokens.dropLast(1).joinToString(" ").trim()
-    val varargs = typeText.endsWith("...")
-    val normalized = typeText.removeSuffix("...").substringBefore('<').trim()
-    val base = normalized.substringAfterLast('.').substringAfterLast('$')
-    return if (varargs) "$base[]" else base
+    return normalizeQualifiedErasedType(tokens.dropLast(1).joinToString(" "))
 }
 
 private sealed interface SecureReadOutcome {
     data class Read(val bytes: ByteArray) : SecureReadOutcome
     data object Rejected : SecureReadOutcome
     data object Unsupported : SecureReadOutcome
-}
-
-private fun readBoundedRawOrConfinedBytes(rawPath: Path, allowedRoots: List<Path>): ByteArray? {
-    if (allowedRoots.isEmpty()) {
-        if (!Files.isRegularFile(rawPath, LinkOption.NOFOLLOW_LINKS)) return null
-        return Files.newInputStream(rawPath, LinkOption.NOFOLLOW_LINKS).use { input ->
-            input.readNBytes(MAX_CROSS_FILE_DOC_BYTES + 1).takeIf { it.size <= MAX_CROSS_FILE_DOC_BYTES }
-        }
-    }
-    return allowedRoots.firstNotNullOfOrNull { root -> readBoundedUnderRoot(rawPath, root) }
 }
 
 @Suppress("ReturnCount")
