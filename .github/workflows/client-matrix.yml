@@ -41,7 +41,7 @@ jobs:
           shellcheck tools/client-matrix/prepare.sh tools/client-matrix/download-ci.sh
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 24
+          node-version: 26
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           version: 12.30.1
@@ -107,7 +107,7 @@ jobs:
           nvim --headless -u NONE -i NONE -l tools/client-matrix/neovim/run.lua 2>&1 | tee "$RUNNER_TEMP/matrix-results/neovim.log"
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 24
+          node-version: 26
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           version: 12.30.1

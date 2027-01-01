@@ -134,7 +134,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 24
+          node-version: 26
       - name: Self-test CI policy
         run: node --test tools/ci/*.test.mts
       - name: Enforce temporary dependency accountability
@@ -308,7 +308,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 24
+          node-version: 26
 
       - name: Setup licensing tools
         uses: ./.github/actions/setup-licensing
@@ -418,7 +418,7 @@ jobs:
       - name: Set up Node.js for profiling tools
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 24
+          node-version: 26
 
       - name: Test profiling tools
         run: node --test tools/perf/*.test.mts
@@ -1157,7 +1157,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 24
+          node-version: 26
 
       # E2E Tests (automatically builds shadowJar via task dependency)
       # Now runs with intelligent parallel forks (2-3 based on runner OS)
@@ -1438,7 +1438,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 24
+          node-version: 26
       - name: Provision pinned Rust toolchain and WASM target
         working-directory: editors/zed
         shell: bash
@@ -1501,7 +1501,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 24
+          node-version: 26
       - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
         with:
           # Never cache Gradle artifact transforms: the entry is ~4.5 GB, restored by every job and
@@ -1578,7 +1578,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 24
+          node-version: 26
       - name: Require accounted Actions diagnostics
         if: ${{ !cancelled() }}
         env:
