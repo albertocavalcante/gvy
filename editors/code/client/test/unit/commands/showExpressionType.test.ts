@@ -41,12 +41,18 @@ describe("commands/showExpressionType", () => {
       assert.strictEqual(summary, "BigDecimal");
     });
 
-    it("decodes HTML entities without double-unescaping &amp;quot; and decodes &#39;", () => {
+    it("decodes HTML entities without double-unescaping &amp;quot; and strips nested <<script>script> tags", () => {
       const summary = extractExpressionTypeSummary({
         header:
           "<span>Value &amp;quot;ok&amp;quot; &amp; &#39;single&#39; &apos;alt&apos;</span>",
       });
       assert.strictEqual(summary, "Value &quot;ok&quot; & 'single' 'alt'");
+
+      const nested = extractExpressionTypeSummary({
+        header: "<<script>script>alert(1)<</script>/script>",
+      });
+      assert.strictEqual(nested, "alert(1)");
+      assert.strictEqual(nested?.includes("<script"), false);
     });
 
     it("extracts concise signature from legacy LSP MarkupContent", () => {

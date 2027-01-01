@@ -14,15 +14,34 @@ describe("ESLint MarkdownString.isTrusted mechanical guardrail", function () {
   let eslint: ESLint;
 
   before(() => {
+    // Load the real eslint.config.mjs (keeping all file matchers and
+    // no-restricted-syntax rules intact) while disabling TypeScript's stateful
+    // on-disk WatchProgram so lintText() always parses the virtual snippet text
+    // rather than colliding with the real on-disk hoverTrust.ts file.
     eslint = new ESLint({
       cwd: editorsCodeRoot,
       overrideConfigFile: path.join(editorsCodeRoot, "eslint.config.mjs"),
+      overrideConfig: [
+        {
+          files: ["client/src/**/*.ts"],
+          languageOptions: {
+            parserOptions: {
+              project: false,
+            },
+          },
+        },
+      ],
     });
   });
 
   async function lintSnippet(code: string, relativeFilePath: string) {
     const filePath = path.join(editorsCodeRoot, relativeFilePath);
     const [result] = await eslint.lintText(code, { filePath });
+    assert.strictEqual(
+      result.fatalErrorCount,
+      0,
+      `Unexpected ESLint parse error for ${relativeFilePath}: ${JSON.stringify(result.messages)}`,
+    );
     return result.messages.filter((m) => m.ruleId === "no-restricted-syntax");
   }
 

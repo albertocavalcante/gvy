@@ -9,7 +9,7 @@ These entries come from extension manifests. Manifest declarations alone cannot 
 
 ## Current checkout
 
-Contributes SHA-256 `99a8797c9cec599bae0c1265734757ae551fa83e572097363418f482ef07e845`.
+Contributes SHA-256 `8d4d28ddc3708ddb4817a4827fc0b0b91b928da08096c9d42a900e651775b750`.
 
 | Command                              | Title                                     |
 | ------------------------------------ | ----------------------------------------- |
@@ -35,6 +35,7 @@ Contributes SHA-256 `99a8797c9cec599bae0c1265734757ae551fa83e572097363418f482ef0
 | `groovy.runFileWithProject`          | Groovy: Run File with Project…            |
 | `groovy.setLogLevel`                 | Groovy: Set Log Level                     |
 | `groovy.showAnalysisDetails`         | Groovy: Show Analysis Details             |
+| `groovy.showExpressionType`          | Groovy: Show Expression Type              |
 | `groovy.showStatusMenu`              | Groovy: Show Server Status Menu           |
 | `groovy.showVersion`                 | Groovy: Show Language Server Version      |
 | `groovy.stopServer`                  | Groovy: Stop Language Server              |

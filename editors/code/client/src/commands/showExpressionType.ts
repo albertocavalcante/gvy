@@ -27,10 +27,32 @@ function isGroovyLanguage(languageId: string | undefined): boolean {
   return languageId === "groovy" || languageId === "jenkinsfile";
 }
 
+function stripHtmlTags(input: string): string {
+  let out = "";
+  let depth = 0;
+  for (let i = 0; i < input.length; i++) {
+    const ch = input[i];
+    if (ch === "<") {
+      depth++;
+      continue;
+    }
+    if (ch === ">") {
+      if (depth > 0) {
+        depth--;
+      }
+      continue;
+    }
+    if (depth === 0) {
+      out += ch;
+    }
+  }
+  return out;
+}
+
 function stripInlineTags(text: string): string {
-  // Decode `&amp;` LAST so `&amp;quot;` decodes once to `&quot;`, not `"`.
-  return text
-    .replace(/<[^>]*>/g, "")
+  // Strip raw HTML tags via a depth-tracking scanner, then decode entities
+  // with `&amp;` LAST so `&amp;quot;` decodes once to `&quot;`, not `"`.
+  return stripHtmlTags(text)
     .replace(/&nbsp;/g, " ")
     .replace(/&lt;/g, "<")
     .replace(/&gt;/g, ">")

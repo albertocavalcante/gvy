@@ -376,18 +376,43 @@ function stripControlChars(value: string): string {
   return out;
 }
 
+/**
+ * Strips HTML-like `<...>` spans using a depth-tracking O(N) character scanner
+ * so nested/malformed tags such as `<<script>script>` leave zero `<`, `>`, or
+ * residual tag tokens behind.
+ */
+function stripHtmlTags(input: string): string {
+  let out = "";
+  let depth = 0;
+  for (let i = 0; i < input.length; i++) {
+    const ch = input[i];
+    if (ch === "<") {
+      depth++;
+      continue;
+    }
+    if (ch === ">") {
+      if (depth > 0) {
+        depth--;
+      }
+      continue;
+    }
+    if (depth === 0) {
+      out += ch;
+    }
+  }
+  return out;
+}
+
 function sanitizeActionLabel(rawLabel: string): string {
-  return stripControlChars(rawLabel)
-    .replace(/<[^>]*>/g, "")
-    .replace(/[<>[\]"`\\|·]/g, "")
+  return stripHtmlTags(stripControlChars(rawLabel))
+    .replace(/[[\]"`\\|·]/g, "")
     .replace(/\s+/g, " ")
     .trim();
 }
 
 function sanitizeActionTooltip(rawTooltip: string): string {
-  const cleaned = stripControlChars(rawTooltip)
-    .replace(/<[^>]*>/g, "")
-    .replace(/[<>'"\\]/g, "")
+  const cleaned = stripHtmlTags(stripControlChars(rawTooltip))
+    .replace(/['"\\]/g, "")
     .replace(/\s+/g, " ")
     .trim();
   if (cleaned.length <= MAX_HOVER_ACTION_TOOLTIP_LENGTH) {

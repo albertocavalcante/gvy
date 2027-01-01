@@ -308,13 +308,24 @@ describe("features/hover/hoverTrust", () => {
       );
     });
 
-    it("sanitizes HTML and quotes inside action tooltips", () => {
+    it("sanitizes nested HTML tags like <<script>script> and quotes inside action labels and tooltips", () => {
       const raw =
         "[$(references) Refs](command:editor.action.referenceSearch.trigger \"Find <b>refs</b> 'now'\")";
       const sanitized = sanitizeActionBarMarkdown(raw, allowedSet);
       assert.strictEqual(
         sanitized,
         '[$(references) Refs](command:editor.action.referenceSearch.trigger "Find refs now")',
+      );
+
+      const nested =
+        '[<<script>script>Refs<</script>/script>](command:editor.action.referenceSearch.trigger "<<script>script>alert(1)<</script>/script>")';
+      const sanitizedNested = sanitizeActionBarMarkdown(nested, allowedSet);
+      assert.strictEqual(sanitizedNested.includes("<script"), false);
+      assert.strictEqual(sanitizedNested.includes("<"), false);
+      assert.strictEqual(sanitizedNested.includes(">"), false);
+      assert.strictEqual(
+        sanitizedNested,
+        '[Refs](command:editor.action.referenceSearch.trigger "alert(1)")',
       );
     });
 

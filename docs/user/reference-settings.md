@@ -9,7 +9,7 @@ These entries come from extension manifests. Manifest declarations alone cannot 
 
 ## Current checkout
 
-Contributes SHA-256 `99a8797c9cec599bae0c1265734757ae551fa83e572097363418f482ef07e845`.
+Contributes SHA-256 `8d4d28ddc3708ddb4817a4827fc0b0b91b928da08096c9d42a900e651775b750`.
 
 For each setting, the first observed tag is the earliest inspected source manifest at `editors/code/package.json`. It
 can predate working runtime support. The example shows JSON for settings.json. Replace sample paths with actual paths. A
@@ -242,6 +242,198 @@ dependencies stay out of `main`). Runs one more Gradle Tooling API operation per
 appears later. Can only be set in user (or remote machine) settings, because it runs the build's configuration.
 
 **Example** `{"groovy.gradle.targetClasspaths.enabled":false}`
+
+### groovy.hover.actions.enable
+
+**Type** boolean. **Default** `true`. **Scope** No manifest scope. **First observed tag** No tagged declaration
+verified.
+
+Show quick action links in the hover footer.
+
+**Example** `{"groovy.hover.actions.enable":true}`
+
+### groovy.hover.actions.gotoTypeDef.enable
+
+**Type** boolean. **Default** `true`. **Scope** No manifest scope. **First observed tag** No tagged declaration
+verified.
+
+Include Go to Type Definition action links in hover tooltips.
+
+**Example** `{"groovy.hover.actions.gotoTypeDef.enable":true}`
+
+### groovy.hover.actions.implementations.enable
+
+**Type** boolean. **Default** `true`. **Scope** No manifest scope. **First observed tag** No tagged declaration
+verified.
+
+Include Implementations action links in hover tooltips.
+
+**Example** `{"groovy.hover.actions.implementations.enable":true}`
+
+### groovy.hover.actions.references.enable
+
+**Type** boolean. **Default** `true`. **Scope** No manifest scope. **First observed tag** No tagged declaration
+verified.
+
+Include References action links in hover tooltips.
+
+**Example** `{"groovy.hover.actions.references.enable":true}`
+
+### groovy.hover.actions.run.enable
+
+**Type** boolean. **Default** `true`. **Scope** No manifest scope. **First observed tag** No tagged declaration
+verified.
+
+Include Run and Debug action links in hover tooltips for runnable scripts and tests.
+
+**Example** `{"groovy.hover.actions.run.enable":true}`
+
+### groovy.hover.actions.showAst.enable
+
+**Type** boolean. **Default** `false`. **Scope** No manifest scope. **First observed tag** No tagged declaration
+verified.
+
+Include a Show AST action link in hover tooltips.
+
+**Example** `{"groovy.hover.actions.showAst.enable":false}`
+
+### groovy.hover.actions.superMethod.enable
+
+**Type** boolean. **Default** `true`. **Scope** No manifest scope. **First observed tag** No tagged declaration
+verified.
+
+Include Go to Super Method action links in hover tooltips for overriding methods.
+
+**Example** `{"groovy.hover.actions.superMethod.enable":true}`
+
+### groovy.hover.enabled
+
+**Type** boolean. **Default** `true`. **Scope** No manifest scope. **First observed tag** No tagged declaration
+verified.
+
+Enable rich Groovy hover tooltips.
+
+**Example** `{"groovy.hover.enabled":true}`
+
+### groovy.hover.evaluateConstants
+
+**Type** boolean. **Default** `true`. **Scope** No manifest scope. **First observed tag** No tagged declaration
+verified.
+
+Display compile-time constant values in hover tooltips when available.
+
+**Example** `{"groovy.hover.evaluateConstants":true}`
+
+### groovy.hover.literals
+
+**Type** string (`"contextual"`, `"all"`, `"off"`). **Default** `"contextual"`. **Scope** No manifest scope. **First
+observed tag** No tagged declaration verified.
+
+Controls when hover tooltips are shown for literals.
+
+- `"contextual"`: Show hover details only for literals with extra context (such as hex values, GStrings, or map keys)
+- `"all"`: Show hover tooltips for all literals
+- `"off"`: Disable hover tooltips on literals
+
+**Example** `{"groovy.hover.literals":"contextual"}`
+
+### groovy.hover.maxDocumentationLines
+
+**Type** integer (minimum 1, maximum 50). **Default** `6`. **Scope** No manifest scope. **First observed tag** No tagged
+declaration verified.
+
+Maximum number of documentation lines shown in a hover tooltip before truncation.
+
+**Example** `{"groovy.hover.maxDocumentationLines":6}`
+
+### groovy.hover.maxSubstitutionLength
+
+**Type** integer (minimum 8, maximum 120). **Default** `28`. **Scope** No manifest scope. **First observed tag** No
+tagged declaration verified.
+
+Maximum character length for inline generic type substitution display before collapsing.
+
+**Example** `{"groovy.hover.maxSubstitutionLength":28}`
+
+### groovy.hover.selectionRange.enable
+
+**Type** boolean. **Default** `true`. **Scope** No manifest scope. **First observed tag** No tagged declaration
+verified.
+
+Show expression type hover for short selected expressions (up to 3 lines and 200 characters).
+
+**Example** `{"groovy.hover.selectionRange.enable":true}`
+
+### groovy.hover.showAnnotations
+
+**Type** boolean. **Default** `true`. **Scope** No manifest scope. **First observed tag** No tagged declaration
+verified.
+
+Display annotations on declarations in hover tooltips.
+
+**Example** `{"groovy.hover.showAnnotations":true}`
+
+### groovy.hover.showAstTransformDetails
+
+**Type** boolean. **Default** `true`. **Scope** No manifest scope. **First observed tag** No tagged declaration
+verified.
+
+Show AST transformation details (such as @CompileStatic, @Immutable, or @Delegate) in hover tooltips.
+
+**Example** `{"groovy.hover.showAstTransformDetails":true}`
+
+### groovy.hover.showFullyQualifiedNames
+
+**Type** string (`"breadcrumb"`, `"always"`, `"never"`). **Default** `"breadcrumb"`. **Scope** No manifest scope.
+**First observed tag** No tagged declaration verified.
+
+Controls how fully qualified type names are displayed in hover tooltips.
+
+- `"breadcrumb"`: Show package or enclosing type as a header breadcrumb and keep signatures concise
+- `"always"`: Always display fully qualified type names in hover signatures
+- `"never"`: Omit package breadcrumbs and display simple type names
+
+**Example** `{"groovy.hover.showFullyQualifiedNames":"breadcrumb"}`
+
+### groovy.hover.showInferredTypes
+
+**Type** boolean. **Default** `true`. **Scope** No manifest scope. **First observed tag** No tagged declaration
+verified.
+
+Display inferred types for def declarations, closures, and dynamic expressions in hover tooltips.
+
+**Example** `{"groovy.hover.showInferredTypes":true}`
+
+### groovy.hover.showModifiers
+
+**Type** string (`"minimal"`, `"all"`, `"none"`). **Default** `"minimal"`. **Scope** No manifest scope. **First observed
+tag** No tagged declaration verified.
+
+Controls which modifiers are shown in hover signatures.
+
+- `"minimal"`: Show only notable modifiers such as static, final, abstract, or private
+- `"all"`: Show all explicit and inferred modifiers
+- `"none"`: Omit modifiers from hover signatures
+
+**Example** `{"groovy.hover.showModifiers":"minimal"}`
+
+### groovy.hover.showOverloadCount
+
+**Type** boolean. **Default** `true`. **Scope** No manifest scope. **First observed tag** No tagged declaration
+verified.
+
+Show the number of additional overloaded methods in method hover tooltips.
+
+**Example** `{"groovy.hover.showOverloadCount":true}`
+
+### groovy.hover.themeColors.enable
+
+**Type** boolean. **Default** `true`. **Scope** No manifest scope. **First observed tag** No tagged declaration
+verified.
+
+Use VS Code theme color accents in hover headers while keeping documentation trust-isolated.
+
+**Example** `{"groovy.hover.themeColors.enable":true}`
 
 ### groovy.java.home
 
