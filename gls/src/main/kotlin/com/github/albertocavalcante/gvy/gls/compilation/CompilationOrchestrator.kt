@@ -365,6 +365,7 @@ class CompilationOrchestrator(private val dependencies: CompilationOrchestratorD
             // Different requested text still originated while this buffer was open.
             buffer?.snapshot,
             buffer?.incarnation,
+            workerSessionManager.selectedVersion,
         )
         return scheduleCompilation(scope, uri, identity).deferred
     }
@@ -459,6 +460,7 @@ class CompilationOrchestrator(private val dependencies: CompilationOrchestratorD
                 workspaceManager.fingerprintFor(uri),
                 current,
                 buffer?.incarnation,
+                workerSessionManager.selectedVersion,
             )
             awaitShared(uri, identity).also { outcome ->
                 if (outcome !is Awaited.Done) documentProvider?.getSnapshot(uri)?.let { current = it }
@@ -483,6 +485,7 @@ class CompilationOrchestrator(private val dependencies: CompilationOrchestratorD
                 workspaceManager.fingerprintFor(uri),
                 buffer.snapshot,
                 buffer.incarnation,
+                workerSessionManager.selectedVersion,
             )
             return awaitShared(uri, identity)
         }
@@ -491,7 +494,11 @@ class CompilationOrchestrator(private val dependencies: CompilationOrchestratorD
         val workspace = workspaceManager.current()
         val configFingerprint = workspaceManager.fingerprintFor(uri, workspace)
 
-        cacheService.getPendingCompilation(uri, configFingerprint)?.let { pending ->
+        cacheService.getPendingCompilation(
+            uri,
+            configFingerprint,
+            workerSessionManager.selectedVersion,
+        )?.let { pending ->
             return awaitShared(uri, pending.identity)
         }
 

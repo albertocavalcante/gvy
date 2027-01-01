@@ -4,6 +4,7 @@
 package com.github.albertocavalcante.gvy.gls.compilation
 
 import com.github.albertocavalcante.gvy.concurrent.SharedValue
+import com.github.albertocavalcante.gvy.gls.version.GroovyVersionInfo
 import com.github.albertocavalcante.nativeapi.ParseMode
 import com.github.albertocavalcante.nativeapi.ParseResult
 import io.github.oshai.kotlinlogging.KotlinLogging
@@ -146,11 +147,15 @@ class CompilationCacheService(
      * Unmanaged callers have no authoritative buffer text. They may await the latest unversioned
      * request with the current configuration, but never adopt an old open-document job after close.
      */
-    internal fun getPendingCompilation(uri: URI, configurationFingerprint: String): PendingCompilation? =
-        compilationJobs[uri]?.takeIf {
-            it.isPending && it.identity.document == null &&
-                it.identity.configurationFingerprint == configurationFingerprint
-        }
+    internal fun getPendingCompilation(
+        uri: URI,
+        configurationFingerprint: String,
+        selected: GroovyVersionInfo? = null,
+    ): PendingCompilation? = compilationJobs[uri]?.takeIf {
+        it.isPending && it.identity.document == null &&
+            it.identity.configurationFingerprint == configurationFingerprint &&
+            it.identity.selected == selected
+    }
 
     /**
      * Invalidates all cached data for a specific URI: removes its cached parse result and cancels its
