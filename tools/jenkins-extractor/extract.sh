@@ -19,7 +19,6 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-OUTPUT_DIR="${1:-${SCRIPT_DIR}/output}"
 CONTAINER_NAME="jenkins-gdsl-extractor"
 JENKINS_PORT=8888
 MAX_WAIT_SECONDS=300
@@ -56,6 +55,121 @@ sha256_file() {
     fi
     log_error "No SHA-256 tool found (need sha256sum or shasum)"
     return 1
+}
+
+# Count fixed-string matches in a file without tripping pipefail or duplicating "0".
+count_matches() {
+    local pattern="$1"
+    local file="$2"
+    local count
+    count=$(grep -Fc -- "${pattern}" "${file}" 2>/dev/null || true)
+    printf '%s\n' "${count:-0}"
+}
+
+# Extract the X-Jenkins header value from HTTP response headers (case-insensitive).
+# Never fails under set -euo pipefail when the header is missing.
+extract_jenkins_version_from_headers() {
+    awk '
+        {
+            line = $0
+            sub(/\r$/, "", line)
+            if (tolower(line) ~ /^[[:space:]]*x-jenkins[[:space:]]*:/) {
+                sub(/^[[:space:]]*[^:]+:[[:space:]]*/, "", line)
+                sub(/[[:space:]]+$/, "", line)
+                if (length(line) > 0) {
+                    version = line
+                }
+            }
+        }
+        END {
+            if (version != "") {
+                print version
+            }
+        }
+    '
+}
+
+# Extract a Jenkins version token from `jenkins.war --version` output.
+extract_jenkins_version_from_war_output() {
+    awk '
+        {
+            line = $0
+            sub(/\r$/, "", line)
+            sub(/^[[:space:]]+/, "", line)
+            sub(/[[:space:]]+$/, "", line)
+            if (line ~ /^[0-9]+\.[0-9]+(\.[0-9]+)*([._-][A-Za-z0-9]+)*$/) {
+                print line
+                exit
+            }
+        }
+    '
+}
+
+# Extract the top-level <version> value from Jenkins config.xml.
+extract_jenkins_version_from_config_xml() {
+    awk '
+        /<version>[^<]+<\/version>/ {
+            line = $0
+            sub(/^.*<version>[[:space:]]*/, "", line)
+            sub(/[[:space:]]*<\/version>.*$/, "", line)
+            sub(/\r$/, "", line)
+            if (length(line) > 0) {
+                print line
+                exit
+            }
+        }
+    '
+}
+
+# Detect the running Jenkins version using HTTP headers, then container fallbacks.
+# Always prints a non-empty value (defaulting to "unknown") and never aborts extraction.
+detect_jenkins_version() {
+    local jenkins_url="$1"
+    local container_name="$2"
+    local headers version war_output config_xml
+
+    # 1. Probe /api/json headers (already verified reachable during startup)
+    headers=$(curl -s -D - -o /dev/null "${jenkins_url}/api/json" 2>/dev/null || true)
+    # Header parser intentionally handles missing values and always exits 0.
+    # shellcheck disable=SC2311
+    version=$(extract_jenkins_version_from_headers <<<"${headers}")
+    if [[ -n "${version}" ]]; then
+        printf '%s\n' "${version}"
+        return 0
+    fi
+
+    # 2. Fallback to HEAD / headers
+    headers=$(curl -s -I "${jenkins_url}/" 2>/dev/null || true)
+    # Header parser intentionally handles missing values and always exits 0.
+    # shellcheck disable=SC2311
+    version=$(extract_jenkins_version_from_headers <<<"${headers}")
+    if [[ -n "${version}" ]]; then
+        printf '%s\n' "${version}"
+        return 0
+    fi
+
+    # 3. Fallback to jenkins.war --version inside the running container
+    war_output=$(docker exec "${container_name}" java -jar /usr/share/jenkins/jenkins.war --version 2>/dev/null || true)
+    # Version parser intentionally handles empty output and always exits 0.
+    # shellcheck disable=SC2311
+    version=$(extract_jenkins_version_from_war_output <<<"${war_output}")
+    if [[ -n "${version}" ]]; then
+        printf '%s\n' "${version}"
+        return 0
+    fi
+
+    # 4. Fallback to /var/jenkins_home/config.xml inside the running container
+    config_xml=$(docker exec "${container_name}" cat /var/jenkins_home/config.xml 2>/dev/null || true)
+    # XML parser intentionally handles empty output and always exits 0.
+    # shellcheck disable=SC2311
+    version=$(extract_jenkins_version_from_config_xml <<<"${config_xml}")
+    if [[ -n "${version}" ]]; then
+        printf '%s\n' "${version}"
+        return 0
+    fi
+
+    log_warn "Could not determine Jenkins version from HTTP headers or container; defaulting to 'unknown'" >&2
+    printf 'unknown\n'
 }
 
 # Check if content is valid GDSL (starts with // comment, not HTML)
@@ -104,160 +218,181 @@ cleanup() {
     docker rm "${CONTAINER_NAME}" 2>/dev/null || true
 }
 
-# Set trap for cleanup
-trap cleanup EXIT
+main() {
+    local output_dir="${1:-${SCRIPT_DIR}/output}"
 
-# Create output directory
-mkdir -p "${OUTPUT_DIR}"
+    # Set trap for cleanup
+    trap cleanup EXIT
 
-# Build the image if needed
-log_info "Building Jenkins extractor image..."
-docker build \
-    --build-arg "JENKINS_TAG=${JENKINS_TAG:-lts-jdk21}" \
-    -t jenkins-extractor \
-    "${SCRIPT_DIR}"
+    # Create output directory
+    mkdir -p "${output_dir}"
 
-# Remove any existing container
-docker rm -f "${CONTAINER_NAME}" 2>/dev/null || true
+    # Build the image if needed
+    log_info "Building Jenkins extractor image..."
+    docker build \
+        --build-arg "JENKINS_TAG=${JENKINS_TAG:-lts-jdk21}" \
+        -t jenkins-extractor \
+        "${SCRIPT_DIR}"
 
-# Start Jenkins
-log_info "Starting Jenkins container..."
-docker run -d \
-    --name "${CONTAINER_NAME}" \
-    -p "${JENKINS_PORT}:8080" \
-    jenkins-extractor
+    # Remove any existing container
+    docker rm -f "${CONTAINER_NAME}" 2>/dev/null || true
 
-# Phase 1: Wait for Jenkins core to be ready
-log_info "Waiting for Jenkins core to start (max ${MAX_WAIT_SECONDS}s)..."
-SECONDS_WAITED=0
-while [[ "${SECONDS_WAITED}" -lt "${MAX_WAIT_SECONDS}" ]]; do
-    if curl -s "http://localhost:${JENKINS_PORT}/api/json" >/dev/null 2>&1; then
-        log_info "Jenkins core ready after ${SECONDS_WAITED}s"
-        break
+    # Start Jenkins
+    log_info "Starting Jenkins container..."
+    docker run -d \
+        --name "${CONTAINER_NAME}" \
+        -p "${JENKINS_PORT}:8080" \
+        jenkins-extractor
+
+    # Phase 1: Wait for Jenkins core to be ready
+    log_info "Waiting for Jenkins core to start (max ${MAX_WAIT_SECONDS}s)..."
+    local seconds_waited=0
+    while [[ "${seconds_waited}" -lt "${MAX_WAIT_SECONDS}" ]]; do
+        if curl -s "http://localhost:${JENKINS_PORT}/api/json" >/dev/null 2>&1; then
+            log_info "Jenkins core ready after ${seconds_waited}s"
+            break
+        fi
+        sleep 5
+        seconds_waited=$((seconds_waited + 5))
+        echo -n "."
+    done
+    echo ""
+
+    if [[ "${seconds_waited}" -ge "${MAX_WAIT_SECONDS}" ]]; then
+        log_error "Jenkins failed to start within ${MAX_WAIT_SECONDS}s"
+        docker logs "${CONTAINER_NAME}"
+        exit 1
     fi
-    sleep 5
-    SECONDS_WAITED=$((SECONDS_WAITED + 5))
-    echo -n "."
-done
-echo ""
 
-if [[ "${SECONDS_WAITED}" -ge "${MAX_WAIT_SECONDS}" ]]; then
-    log_error "Jenkins failed to start within ${MAX_WAIT_SECONDS}s"
-    docker logs "${CONTAINER_NAME}"
-    exit 1
-fi
+    # Phase 2: Wait for Pipeline Syntax plugin to be ready
+    # The /pipeline-syntax/gdsl endpoint is provided by the workflow-cps plugin
+    # and may take additional time to initialize after Jenkins core is ready
+    # Polling failures are handled explicitly by the caller.
+    # shellcheck disable=SC2310
+    if ! wait_for_gdsl_endpoint "${MAX_PLUGIN_WAIT_SECONDS}"; then
+        log_error "Pipeline Syntax plugin failed to initialize within ${MAX_PLUGIN_WAIT_SECONDS}s"
+        log_error "This may indicate the workflow-cps plugin is not installed or failed to load"
+        docker logs "${CONTAINER_NAME}" | tail -100
+        exit 1
+    fi
 
-# Phase 2: Wait for Pipeline Syntax plugin to be ready
-# The /pipeline-syntax/gdsl endpoint is provided by the workflow-cps plugin
-# and may take additional time to initialize after Jenkins core is ready
-# Polling failures are handled explicitly by the caller.
-# shellcheck disable=SC2310
-if ! wait_for_gdsl_endpoint "${MAX_PLUGIN_WAIT_SECONDS}"; then
-    log_error "Pipeline Syntax plugin failed to initialize within ${MAX_PLUGIN_WAIT_SECONDS}s"
-    log_error "This may indicate the workflow-cps plugin is not installed or failed to load"
-    docker logs "${CONTAINER_NAME}" | tail -100
-    exit 1
-fi
+    # Extract GDSL with validation
+    log_info "Extracting GDSL..."
+    local gdsl_content
+    gdsl_content=$(curl -s "http://localhost:${JENKINS_PORT}/pipeline-syntax/gdsl")
 
-# Extract GDSL with validation
-log_info "Extracting GDSL..."
-GDSL_CONTENT=$(curl -s "http://localhost:${JENKINS_PORT}/pipeline-syntax/gdsl")
+    # Validate the content is actual GDSL, not HTML error page
+    # The validator uses explicit conditional returns.
+    # shellcheck disable=SC2310
+    if ! is_valid_gdsl "${gdsl_content}"; then
+        log_error "Extracted content is not valid GDSL (possibly HTML error page)"
+        log_error "First 200 characters: ${gdsl_content:0:200}"
+        exit 1
+    fi
 
-# Validate the content is actual GDSL, not HTML error page
-# The validator uses explicit conditional returns.
-# shellcheck disable=SC2310
-if ! is_valid_gdsl "${GDSL_CONTENT}"; then
-    log_error "Extracted content is not valid GDSL (possibly HTML error page)"
-    log_error "First 200 characters: ${GDSL_CONTENT:0:200}"
-    exit 1
-fi
+    # Save the validated GDSL
+    echo "${gdsl_content}" >"${output_dir}/gdsl-output.groovy"
+    log_info "GDSL saved to ${output_dir}/gdsl-output.groovy"
 
-# Save the validated GDSL
-echo "${GDSL_CONTENT}" >"${OUTPUT_DIR}/gdsl-output.groovy"
-log_info "GDSL saved to ${OUTPUT_DIR}/gdsl-output.groovy"
+    # Count extracted methods for validation
+    local method_count
+    # count_matches handles zero matches internally and always returns a single integer.
+    # shellcheck disable=SC2311
+    method_count=$(count_matches "method(name:" "${output_dir}/gdsl-output.groovy")
+    log_info "Extracted ${method_count} method definitions"
 
-# Count extracted methods for validation
-METHOD_COUNT=$(grep -c "method(name:" "${OUTPUT_DIR}/gdsl-output.groovy" || echo "0")
-log_info "Extracted ${METHOD_COUNT} method definitions"
+    if [[ "${method_count}" -lt 5 ]]; then
+        log_warn "Unusually low method count (${method_count}). GDSL may be incomplete."
+    fi
 
-if [[ "${METHOD_COUNT}" -lt 5 ]]; then
-    log_warn "Unusually low method count (${METHOD_COUNT}). GDSL may be incomplete."
-fi
+    # Extract globals reference with validation
+    log_info "Extracting globals reference..."
+    local globals_content
+    globals_content=$(curl -s "http://localhost:${JENKINS_PORT}/pipeline-syntax/globals" || true)
 
-# Extract globals reference with validation
-log_info "Extracting globals reference..."
-GLOBALS_CONTENT=$(curl -s "http://localhost:${JENKINS_PORT}/pipeline-syntax/globals")
-
-# Check if globals is actual HTML content (should contain <html or <!DOCTYPE)
-if [[ "${GLOBALS_CONTENT}" == *"<html"* ]] || [[ "${GLOBALS_CONTENT}" == *"<!DOCTYPE"* ]]; then
-    # Check it's not the "Jenkins is starting" page
-    if [[ "${GLOBALS_CONTENT}" == *"Jenkins is getting ready"* ]]; then
-        log_warn "Globals endpoint returned startup page, skipping"
+    # Check if globals is actual HTML content (should contain <html or <!DOCTYPE)
+    if [[ "${globals_content}" == *"<html"* ]] || [[ "${globals_content}" == *"<!DOCTYPE"* ]]; then
+        # Check it is not the "Jenkins is starting" page
+        if [[ "${globals_content}" == *"Jenkins is getting ready"* ]]; then
+            log_warn "Globals endpoint returned startup page, skipping"
+        else
+            echo "${globals_content}" >"${output_dir}/globals-output.html"
+            log_info "Globals saved to ${output_dir}/globals-output.html"
+        fi
     else
-        echo "${GLOBALS_CONTENT}" >"${OUTPUT_DIR}/globals-output.html"
-        log_info "Globals saved to ${OUTPUT_DIR}/globals-output.html"
+        log_warn "Globals endpoint did not return HTML content, skipping"
     fi
-else
-    log_warn "Globals endpoint did not return HTML content, skipping"
-fi
 
-# Get Jenkins version
-JENKINS_VERSION=$(curl -s -I "http://localhost:${JENKINS_PORT}/" | grep -i "X-Jenkins:" | awk '{print $2}' | tr -d '\r')
-log_info "Jenkins version: ${JENKINS_VERSION}"
+    # Get Jenkins version
+    local jenkins_version
+    # detect_jenkins_version handles missing headers and probe failures internally.
+    # shellcheck disable=SC2311
+    jenkins_version=$(detect_jenkins_version "http://localhost:${JENKINS_PORT}" "${CONTAINER_NAME}")
+    log_info "Jenkins version: ${jenkins_version}"
 
-# Count properties for metadata
-PROPERTY_COUNT=$(grep -c "property(name:" "${OUTPUT_DIR}/gdsl-output.groovy" || echo "0")
+    # Count properties for metadata
+    local property_count
+    # count_matches handles zero matches internally and always returns a single integer.
+    # shellcheck disable=SC2311
+    property_count=$(count_matches "property(name:" "${output_dir}/gdsl-output.groovy")
 
-# Create deterministic extraction metadata (used by the converter + audit trail)
-PLUGINS_MANIFEST_SHA256=$(sha256_file "${SCRIPT_DIR}/plugins.txt")
-GDSL_SHA256=$(sha256_file "${OUTPUT_DIR}/gdsl-output.groovy")
-EXTRACTED_AT="${EXTRACTED_AT:-1970-01-01T00:00:00Z}"
+    # Create deterministic extraction metadata (used by the converter + audit trail)
+    PLUGINS_MANIFEST_SHA256=$(sha256_file "${SCRIPT_DIR}/plugins.txt")
+    GDSL_SHA256=$(sha256_file "${output_dir}/gdsl-output.groovy")
+    EXTRACTED_AT="${EXTRACTED_AT:-1970-01-01T00:00:00Z}"
 
-export PLUGINS_MANIFEST_SHA256
-export GDSL_SHA256
-export EXTRACTED_AT
+    export PLUGINS_MANIFEST_SHA256
+    export GDSL_SHA256
+    export EXTRACTED_AT
 
-cat >"${OUTPUT_DIR}/extraction-info.json" <<EOF
+    cat >"${output_dir}/extraction-info.json" <<EOF
 {
-    "jenkinsVersion": "${JENKINS_VERSION}",
+    "jenkinsVersion": "${jenkins_version}",
     "extractedAt": "${EXTRACTED_AT}",
     "pluginsManifestSha256": "${PLUGINS_MANIFEST_SHA256}",
     "gdslSha256": "${GDSL_SHA256}",
     "extractorVersion": "1.0.0",
     "statistics": {
-        "methodCount": ${METHOD_COUNT},
-        "propertyCount": ${PROPERTY_COUNT}
+        "methodCount": ${method_count},
+        "propertyCount": ${property_count}
     }
 }
 EOF
 
-log_info "Extraction complete!"
-log_info "Output files:"
-ls -la "${OUTPUT_DIR}"
+    log_info "Extraction complete!"
+    log_info "Output files:"
+    ls -la "${output_dir}"
 
-# Validate extraction was successful
-if [[ "${METHOD_COUNT}" -gt 0 ]]; then
-    log_info "SUCCESS: Extracted ${METHOD_COUNT} methods and ${PROPERTY_COUNT} properties"
-else
-    log_error "FAILURE: No methods extracted. Check Jenkins logs for errors."
-    docker logs "${CONTAINER_NAME}" | tail -50
-    exit 1
+    # Validate extraction was successful
+    if [[ "${method_count}" -gt 0 ]]; then
+        log_info "SUCCESS: Extracted ${method_count} methods and ${property_count} properties"
+    else
+        log_error "FAILURE: No methods extracted. Check Jenkins logs for errors."
+        docker logs "${CONTAINER_NAME}" | tail -50
+        exit 1
+    fi
+
+    log_info ""
+    log_info "Converting GDSL to JSON..."
+
+    local repo_root json_output_dir
+    repo_root="$(cd "${SCRIPT_DIR}/../.." && pwd)"
+    json_output_dir="${output_dir}/json"
+    mkdir -p "${json_output_dir}"
+
+    "${repo_root}/gradlew" :tools:jenkins-extractor:convertGdsl \
+        -PgdslFile="${output_dir}/gdsl-output.groovy" \
+        -PoutputDir="${json_output_dir}" \
+        -PjenkinsVersion="${jenkins_version}" \
+        -PpluginId="jenkins" \
+        -PpluginVersion="${jenkins_version}" \
+        -PpluginDisplayName="Jenkins (combined)" \
+        --console=plain
+
+    log_info "JSON written to ${json_output_dir}/jenkins.json"
+}
+
+# Sourced by unit tests: do not run when imported.
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+    main "$@"
 fi
-
-log_info ""
-log_info "Converting GDSL to JSON..."
-
-REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
-JSON_OUTPUT_DIR="${OUTPUT_DIR}/json"
-mkdir -p "${JSON_OUTPUT_DIR}"
-
-"${REPO_ROOT}/gradlew" :tools:jenkins-extractor:convertGdsl \
-    -PgdslFile="${OUTPUT_DIR}/gdsl-output.groovy" \
-    -PoutputDir="${JSON_OUTPUT_DIR}" \
-    -PjenkinsVersion="${JENKINS_VERSION}" \
-    -PpluginId="jenkins" \
-    -PpluginVersion="${JENKINS_VERSION}" \
-    -PpluginDisplayName="Jenkins (combined)" \
-    --console=plain
-
-log_info "JSON written to ${JSON_OUTPUT_DIR}/jenkins.json"

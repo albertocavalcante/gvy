@@ -44,6 +44,7 @@ on:
       - 'tools/github/actions/setup-macos-runner.sh'
       - 'tools/github/actions/setup-macos-runner_test.sh'
       - 'tools/jenkins-extractor/extract.sh'
+      - 'tools/jenkins-extractor/extract_test.sh'
       - 'tools/jupyter/install-jupyter.sh'
       - 'tools/jupyter/install-kernel.sh'
       - 'tools/jupyter/install-kernel_test.sh'
@@ -93,6 +94,7 @@ on:
       - 'tools/github/actions/setup-macos-runner.sh'
       - 'tools/github/actions/setup-macos-runner_test.sh'
       - 'tools/jenkins-extractor/extract.sh'
+      - 'tools/jenkins-extractor/extract_test.sh'
       - 'tools/jupyter/install-jupyter.sh'
       - 'tools/jupyter/install-kernel.sh'
       - 'tools/jupyter/install-kernel_test.sh'
@@ -145,6 +147,7 @@ jobs:
             tools/ci/check-conflict-markers_test.sh
             tools/ci/check-large-files_test.sh
             tools/ext-latest_test.sh
+            tools/jenkins-extractor/extract_test.sh
             tools/jupyter/install-kernel_test.sh
             viz/desktop/tests/install-app-test.sh
           )
