@@ -29,6 +29,7 @@ import com.github.albertocavalcante.groovyparser.ast.body.Parameter
 import com.github.albertocavalcante.groovyparser.ast.expr.BinaryExpr
 import com.github.albertocavalcante.groovyparser.ast.expr.ClosureExpr
 import com.github.albertocavalcante.groovyparser.ast.expr.ConstantExpr
+import com.github.albertocavalcante.groovyparser.ast.expr.Expression
 import com.github.albertocavalcante.groovyparser.ast.expr.ListExpr
 import com.github.albertocavalcante.groovyparser.ast.expr.MapExpr
 import com.github.albertocavalcante.groovyparser.ast.expr.MethodCallExpr
@@ -41,6 +42,7 @@ import com.github.albertocavalcante.groovyparser.ast.stmt.BlockStatement
 import com.github.albertocavalcante.groovyparser.ast.stmt.ForStatement
 import com.github.albertocavalcante.groovyparser.ast.stmt.IfStatement
 import com.github.albertocavalcante.groovyparser.ast.stmt.ReturnStatement
+import com.github.albertocavalcante.groovyparser.ast.stmt.Statement
 import com.github.albertocavalcante.groovyparser.ast.stmt.SwitchStatement
 import com.github.albertocavalcante.groovyparser.ast.stmt.ThrowStatement
 import com.github.albertocavalcante.groovyparser.ast.stmt.TryCatchStatement
@@ -190,13 +192,20 @@ class CoreParseUnit(
     }
 
     private fun mapNodeKind(node: Node): NodeKind = when (node) {
-        is ClassDeclaration -> {
-            if (node.isInterface) NodeKind.INTERFACE else NodeKind.CLASS
-        }
+        is Expression -> mapExpressionKind(node)
+        is Statement -> mapStatementKind(node)
+        is ClassDeclaration -> if (node.isInterface) NodeKind.INTERFACE else NodeKind.CLASS
         is MethodDeclaration -> NodeKind.METHOD
         is ConstructorDeclaration -> NodeKind.CONSTRUCTOR
         is FieldDeclaration -> NodeKind.FIELD
         is Parameter -> NodeKind.PARAMETER
+        is ImportDeclaration -> NodeKind.IMPORT
+        is PackageDeclaration -> NodeKind.PACKAGE
+        is Comment -> NodeKind.COMMENT
+        else -> NodeKind.UNKNOWN
+    }
+
+    private fun mapExpressionKind(expr: Expression): NodeKind = when (expr) {
         is VariableExpr -> NodeKind.VARIABLE_REFERENCE
         is MethodCallExpr -> NodeKind.METHOD_CALL
         is PropertyExpr -> NodeKind.PROPERTY_ACCESS
@@ -207,6 +216,11 @@ class CoreParseUnit(
         is BinaryExpr -> NodeKind.BINARY_EXPRESSION
         is UnaryExpr -> NodeKind.UNARY_EXPRESSION
         is ConstantExpr -> NodeKind.LITERAL
+        is AnnotationExpr -> NodeKind.ANNOTATION
+        else -> NodeKind.UNKNOWN
+    }
+
+    private fun mapStatementKind(stmt: Statement): NodeKind = when (stmt) {
         is IfStatement -> NodeKind.IF
         is ForStatement -> NodeKind.FOR
         is WhileStatement -> NodeKind.WHILE
@@ -216,10 +230,6 @@ class CoreParseUnit(
         is ThrowStatement -> NodeKind.THROW
         is AssertStatement -> NodeKind.ASSERT
         is BlockStatement -> NodeKind.BLOCK
-        is ImportDeclaration -> NodeKind.IMPORT
-        is PackageDeclaration -> NodeKind.PACKAGE
-        is AnnotationExpr -> NodeKind.ANNOTATION
-        is Comment -> NodeKind.COMMENT
         else -> NodeKind.UNKNOWN
     }
 

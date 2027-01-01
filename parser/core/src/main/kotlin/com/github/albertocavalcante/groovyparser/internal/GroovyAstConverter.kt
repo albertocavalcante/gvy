@@ -84,7 +84,7 @@ internal class GroovyAstConverter {
      * @param source optional source code for comment extraction
      */
     fun convert(moduleNode: ModuleNode, source: String? = null): CompilationUnit {
-        // Initialize comment parser if source is provided
+        // Set up comment parser if source is provided
         commentParser = source?.let { SourcePositionCommentParser(it) }
         lastLine = 1
         lastColumn = 1
@@ -97,7 +97,13 @@ internal class GroovyAstConverter {
             unit.setPackageDeclaration(pkg)
         }
 
-        // Convert imports
+        convertImports(moduleNode, unit)
+        convertClasses(moduleNode, unit)
+
+        return unit
+    }
+
+    private fun convertImports(moduleNode: ModuleNode, unit: CompilationUnit) {
         moduleNode.imports?.forEach { importNode ->
             unit.addImport(convertImport(importNode))
         }
@@ -110,8 +116,9 @@ internal class GroovyAstConverter {
         moduleNode.staticStarImports?.values?.forEach { importNode ->
             unit.addImport(convertStaticStarImport(importNode))
         }
+    }
 
-        // Convert classes (with comment attachment)
+    private fun convertClasses(moduleNode: ModuleNode, unit: CompilationUnit) {
         // NOTE: attachLeadingComment updates position tracking, so we must call it
         // in the correct order: class comment AFTER all member comments
         moduleNode.classes?.forEach { classNode ->
@@ -163,8 +170,6 @@ internal class GroovyAstConverter {
 
             unit.addType(classDecl)
         }
-
-        return unit
     }
 
     /**

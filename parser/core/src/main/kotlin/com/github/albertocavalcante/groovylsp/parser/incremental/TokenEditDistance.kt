@@ -6,10 +6,11 @@ package com.github.albertocavalcante.groovylsp.parser.incremental
 /**
  * Maps positions between original and revised document versions using token-based alignment.
  *
- * This is inspired by Metals' TokenEditDistance pattern which allows navigation features
- * to work on stale buffers by aligning tokens between document versions.
+ * This is inspired by Metals' TokenEditDistance pattern (`scalameta/metals`,
+ * `metals/src/main/scala/scala/meta/internal/parsing/TokenEditDistance.scala`), which allows
+ * navigation features to work on stale buffers by aligning tokens between document versions.
  *
- * @see <a href="https://github.com/scalameta/metals/blob/main/metals/src/main/scala/scala/meta/internal/parsing/TokenEditDistance.scala">Metals TokenEditDistance</a>
+ * @see <a href="https://github.com/scalameta/metals">Scalameta Metals</a>
  */
 class TokenEditDistance private constructor(
     private val originalLines: List<String>,
