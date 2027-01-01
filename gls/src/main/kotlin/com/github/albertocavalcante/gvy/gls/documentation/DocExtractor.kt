@@ -32,9 +32,6 @@ import java.util.Properties
 object DocExtractor {
     private val logger = KotlinLogging.logger {}
 
-    private val COMMENT_OPEN = Regex("""^\s*/\*+""")
-    private val COMMENT_CLOSE = Regex("""\*/\s*$""")
-
     /** Documentation retained by the compiler belongs to the declaration, including cross-file references. */
     fun extractAttachedDocumentation(node: AnnotatedNode): Documentation =
         node.groovydoc?.content?.takeIf { it.isNotBlank() }?.let(::parseDocComment) ?: Documentation.EMPTY
@@ -50,15 +47,31 @@ object DocExtractor {
         return runCatching {
             val rawComment =
                 findRawDocComment(sourceText, node)
-                    ?: findRawDocCommentWithGroovyDocParser(sourceText, node)
+                    ?: findRawDocCommentWithGroovyDocParser(sourceText, node)?.let(ExtractedRawComment::BlockDoc)
                     ?: return Documentation.EMPTY
-            parseDocComment(rawComment)
+            parseExtractedComment(rawComment)
         }.onFailure { e ->
             logger.debug(e) { "Failed to extract documentation" }
         }.getOrElse { Documentation.EMPTY }
     }
 
-    private fun findRawDocComment(sourceText: String, node: ASTNode): String? {
+    /**
+     * Extract documentation preceding a 1-based [lineNumber] in [sourceText] without requiring an AST node.
+     * Supports both `/** ... */` Groovydoc comments and Groovy 6 `///` Markdown doc comments.
+     */
+    fun extractDocumentationAtLine(sourceText: String, lineNumber: Int, columnNumber: Int = 1): Documentation {
+        if (lineNumber <= 0) return Documentation.EMPTY
+        return runCatching {
+            val lines = sourceText.lines()
+            val lineIndex = lineNumber - 1
+            val raw = if (lineIndex in lines.indices) locateDocComment(lines, lineIndex, columnNumber) else null
+            raw?.let(::parseExtractedComment) ?: Documentation.EMPTY
+        }.onFailure { e ->
+            logger.debug(e) { "Failed to extract documentation at line $lineNumber" }
+        }.getOrElse { Documentation.EMPTY }
+    }
+
+    private fun findRawDocComment(sourceText: String, node: ASTNode): ExtractedRawComment? {
         if (node !is AnnotatedNode || node.lineNumber <= 0) return null
         val lines = sourceText.lines()
         val lineIndex = node.lineNumber - 1
@@ -76,9 +89,6 @@ object DocExtractor {
         }.getOrNull()
             ?.takeUnless { it.isBlank() }
     }
-
-    private fun isDocumentableDeclaration(node: ASTNode): Boolean =
-        node is ClassNode || node is MethodNode || node is FieldNode || node is PropertyNode
 
     private fun findDocForNode(classDocs: Map<String, GroovyClassDoc>, node: ASTNode): GroovyProgramElementDoc? {
         val classDoc = findClassDoc(classDocs, node) ?: return null
@@ -121,6 +131,15 @@ object DocExtractor {
     private fun findPropertyDoc(classDoc: GroovyClassDoc, node: PropertyNode): GroovyProgramElementDoc? =
         classDoc.properties().find { it.name() == node.name }
 
+    private fun parseExtractedComment(raw: ExtractedRawComment): Documentation = when (raw) {
+        is ExtractedRawComment.BlockDoc -> parseDocComment(raw.content)
+        is ExtractedRawComment.MarkdownDoc -> runCatching {
+            MarkdownDocCommentParser.parse(raw.lines)
+        }.onFailure { e ->
+            logger.debug(e) { "Failed to parse markdown doc comment" }
+        }.getOrElse { Documentation.EMPTY }
+    }
+
     /**
      * Parse a doc comment string into a Documentation object using [Groovydoc.parse].
      */
@@ -134,20 +153,28 @@ object DocExtractor {
     }.onFailure { e ->
         logger.debug(e) { "Failed to parse doc comment" }
     }.getOrElse { Documentation.EMPTY }
+}
 
-    /**
-     * Clean a doc comment for parsing by removing delimiters and asterisks.
-     */
-    private fun cleanDocCommentForParser(docComment: String): String = docComment
-        .lines()
-        .joinToString("\n") { line ->
-            line.trim()
-                .replaceFirst(COMMENT_OPEN, "")
-                .replaceFirst(COMMENT_CLOSE, "")
-                .removePrefix("*")
-                .trim()
-        }
-        .trim()
+private fun isDocumentableDeclaration(node: ASTNode): Boolean =
+    node is ClassNode || node is MethodNode || node is FieldNode || node is PropertyNode
+
+private fun cleanDocCommentForParser(docComment: String): String = docComment
+    .lines()
+    .joinToString("\n") { line ->
+        line.trim()
+            .replaceFirst(COMMENT_OPEN_REGEX, "")
+            .replaceFirst(COMMENT_CLOSE_REGEX, "")
+            .removePrefix("*")
+            .trim()
+    }
+    .trim()
+
+private val COMMENT_OPEN_REGEX = Regex("""^\s*/\*+""")
+private val COMMENT_CLOSE_REGEX = Regex("""\*/\s*$""")
+
+private sealed interface ExtractedRawComment {
+    data class BlockDoc(val content: String) : ExtractedRawComment
+    data class MarkdownDoc(val lines: List<String>) : ExtractedRawComment
 }
 
 private const val DOC_COMMENT_OPEN = "/**"
@@ -156,18 +183,23 @@ private const val BLOCK_COMMENT_OPEN = "/*"
 private const val LINE_COMMENT_OPEN = "//"
 private val SAME_LINE_STATEMENT_SEPARATORS = charArrayOf(';', '{', '}', '=')
 
-private fun locateDocComment(lines: List<String>, lineIndex: Int, columnNumber: Int): String? {
+private fun locateDocComment(lines: List<String>, lineIndex: Int, columnNumber: Int): ExtractedRawComment? {
     if (lines.isEmpty()) return null
-    return locateSameLineDocComment(lines[lineIndex], columnNumber)
+    return locateSameLineDocComment(lines[lineIndex], columnNumber)?.let(ExtractedRawComment::BlockDoc)
         ?: locatePrecedingDocComment(lines, lineIndex)
 }
 
-private fun locatePrecedingDocComment(lines: List<String>, lineIndex: Int): String? {
+private fun locatePrecedingDocComment(lines: List<String>, lineIndex: Int): ExtractedRawComment? {
     val commentEndIndex = findCommentEndIndex(lines, lineIndex) ?: return null
+    MarkdownDocCommentParser.collectPrecedingMarkdownDocLines(lines, commentEndIndex)?.let {
+        return ExtractedRawComment.MarkdownDoc(it)
+    }
     val endTrimmed = lines[commentEndIndex].trim()
     val validEnd = !endTrimmed.startsWith(LINE_COMMENT_OPEN) && endTrimmed.endsWith(DOC_COMMENT_CLOSE)
     val startIndex = if (validEnd) findCommentStartIndex(lines, commentEndIndex) else null
-    return startIndex?.let { lines.subList(it, commentEndIndex + 1).joinToString("\n") }
+    return startIndex?.let {
+        ExtractedRawComment.BlockDoc(lines.subList(it, commentEndIndex + 1).joinToString("\n"))
+    }
 }
 
 private fun locateSameLineDocComment(line: String, columnNumber: Int): String? {

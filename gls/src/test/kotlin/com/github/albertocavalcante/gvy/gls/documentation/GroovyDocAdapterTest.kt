@@ -376,8 +376,13 @@ class GroovyDocAdapterTest {
 
         val doc = GroovyDocAdapter.toDocumentation(groovydoc)
 
-        // Should render {@inheritDoc} as placeholder since we can't resolve parent docs
-        assertEquals("See parent. `inheritDoc`", doc.description)
+        // {@inheritDoc} is preserved as a canonical marker until inheritance resolution expands or strips it
+        assertEquals("See parent. {@inheritDoc}", doc.description)
+
+        val docRoot = Groovydoc(
+            description = GroovydocDescription.parseText("Root {@docRoot}/index.html"),
+        )
+        assertEquals("Root /index.html", GroovyDocAdapter.toDocumentation(docRoot).description)
     }
 
     @Test

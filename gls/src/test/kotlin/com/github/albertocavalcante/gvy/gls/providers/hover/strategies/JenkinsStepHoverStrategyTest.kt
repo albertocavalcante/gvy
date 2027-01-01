@@ -647,6 +647,52 @@ class JenkinsStepHoverStrategyTest {
         assertThat(value).contains(longDefault)
     }
 
+    @Test
+    fun `normalizes HTML in Jenkins vars txt and step metadata to clean Markdown`() {
+        val varsNode = createMethodCallExpression("deployApp")
+        val globalVar = GlobalVariable(
+            name = "deployApp",
+            path = Path.of("/workspace/vars/deployApp.groovy"),
+            documentation = "<p>Deploys <code>app</code> to <a href=\"https://jenkins.example.com\">prod</a>." +
+                "<script>alert(1)</script></p>",
+            callLineNumber = 1,
+        )
+        every { modeResolver.isJenkinsModeEnabled(jenkinsFileUri) } returns true
+        every { jenkinsCapabilities.getGlobalVariables() } returns listOf(globalVar)
+
+        val varsRendered = requireNotNull(renderHover(varsNode, context)).contents.right.value
+        assertThat(varsRendered).contains("Deploys `app` to [prod](https://jenkins.example.com).")
+        assertThat(varsRendered).doesNotContain("<p>")
+        assertThat(varsRendered).doesNotContain("&lt;p&gt;")
+        assertThat(varsRendered).doesNotContain("alert(1)")
+
+        val stepNode = createMethodCallExpression("sh")
+        val metadata = createMockMetadata(
+            stepName = "sh",
+            stepDoc = "<p>Runs a <b>shell</b> script.</p>",
+            plugin = "workflow-durable-task-step",
+            params = mapOf(
+                "script" to MergedParameter(
+                    name = "script",
+                    type = "String",
+                    defaultValue = null,
+                    description = "The <code>sh</code> command to run.",
+                    required = true,
+                    validValues = null,
+                    examples = emptyList(),
+                ),
+            ),
+        )
+        every { jenkinsCapabilities.getGlobalVariables() } returns emptyList()
+        every { jenkinsCapabilities.getAllMetadata(any()) } returns metadata
+
+        val stepRendered = requireNotNull(renderHover(stepNode, context)).contents.right.value
+        assertThat(stepRendered).contains("Runs a **shell** script.")
+        assertThat(stepRendered).contains("The `sh` command to run.")
+        assertThat(stepRendered).doesNotContain("&lt;p&gt;")
+        assertThat(stepRendered).doesNotContain("&lt;code&gt;")
+    }
+
     // Helper function to create mock MergedJenkinsMetadata
     private fun createMockMetadata(
         stepName: String,

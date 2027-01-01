@@ -299,4 +299,214 @@ class DocExtractorTest {
 
         assertTrue(thirdDoc.isEmpty(), "Expected no doc for third, got: $thirdDoc")
     }
+
+    @Test
+    fun `extracts single-line triple-slash markdown doc comment`() {
+        val source = """
+            /// Computes the total price.
+            def total() { 42 }
+        """.trimIndent()
+
+        val node = MethodNode("total", 0, ClassHelper.dynamicType(), emptyArray(), null, BlockStatement())
+        node.lineNumber = lineOf(source, "def total")
+
+        val doc = DocExtractor.extractDocumentation(source, node)
+
+        assertEquals("Computes the total price", doc.summary)
+        assertEquals("Computes the total price.", doc.description)
+    }
+
+    @Test
+    fun `extracts multi-line triple-slash markdown doc preserving lists and fenced code blocks`() {
+        val source = """
+            /// Formats a greeting for the user.
+            ///
+            /// Features:
+            /// - Supports Markdown lists
+            ///   - Nested bullet indentation is preserved
+            ///
+            /// ```groovy
+            /// @CompileStatic
+            /// def example() {
+            ///     println "hi"
+            /// }
+            /// ```
+            class Greeter {}
+        """.trimIndent()
+
+        val node = ClassNode("Greeter", 0, null)
+        node.lineNumber = lineOf(source, "class Greeter")
+
+        val doc = DocExtractor.extractDocumentation(source, node)
+
+        assertEquals("Formats a greeting for the user", doc.summary)
+        assertTrue(doc.description.contains("- Supports Markdown lists\n  - Nested bullet indentation is preserved"))
+        assertTrue(doc.description.contains("```groovy\n@CompileStatic\ndef example() {\n    println \"hi\"\n}\n```"))
+    }
+
+    @Test
+    fun `extracts triple-slash markdown doc with standard block tags and annotations`() {
+        val source = """
+            /// Greets a caller by name.
+            ///
+            /// @param name the caller name
+            /// @return the formatted greeting
+            /// @throws IllegalArgumentException when name is blank
+            /// @since 6.0
+            /// @author Ada
+            /// @deprecated Use greetV2 instead
+            /// @see Greeter#greetV2
+            @CompileStatic
+            String greet(String name) {
+                return "Hello " + name
+            }
+        """.trimIndent()
+
+        val params = arrayOf(Parameter(ClassHelper.STRING_TYPE, "name"))
+        val node = MethodNode("greet", 0, ClassHelper.STRING_TYPE, params, null, BlockStatement())
+        node.lineNumber = lineOf(source, "String greet")
+
+        val doc = DocExtractor.extractDocumentation(source, node)
+
+        assertEquals("Greets a caller by name", doc.summary)
+        assertEquals("the caller name", doc.params["name"])
+        assertEquals("the formatted greeting", doc.returnDoc)
+        assertEquals("when name is blank", doc.throws["IllegalArgumentException"])
+        assertEquals("6.0", doc.since)
+        assertEquals("Ada", doc.author)
+        assertEquals("Use greetV2 instead", doc.deprecated)
+        assertEquals(listOf("Greeter#greetV2"), doc.see)
+    }
+
+    @Test
+    fun `ignores quadruple-slash decorative divider comments even when followed by real triple-slash docs`() {
+        val sourceOnlyDivider = """
+            //// ====================================
+            //// Section Header
+            //// ====================================
+            class DividerIgnored {}
+        """.trimIndent()
+        val onlyNode = ClassNode("DividerIgnored", 0, null)
+        onlyNode.lineNumber = lineOf(sourceOnlyDivider, "class DividerIgnored")
+        assertTrue(DocExtractor.extractDocumentation(sourceOnlyDivider, onlyNode).isEmpty())
+
+        val sourceWithDocBelowDivider = """
+            //// ====================================
+            //// Decorative Divider
+            /// Real doc immediately below divider.
+            class BelowDivider {}
+        """.trimIndent()
+        val belowNode = ClassNode("BelowDivider", 0, null)
+        belowNode.lineNumber = lineOf(sourceWithDocBelowDivider, "class BelowDivider")
+        val doc = DocExtractor.extractDocumentation(sourceWithDocBelowDivider, belowNode)
+        assertEquals("Real doc immediately below divider", doc.summary)
+        assertEquals("Real doc immediately below divider.", doc.description)
+    }
+
+    @Test
+    fun `triple-slash doc keeps at-param inside fenced code blocks and handles CRLF and compact prefix`() {
+        val sourceWithFence = (
+            "///Summary without leading space.\r\n" +
+                "///\r\n" +
+                "///```groovy\r\n" +
+                "///@param notATag inside code fence\r\n" +
+                "///@return also not a tag\r\n" +
+                "///```\r\n" +
+                "///\r\n" +
+                "///@param realParam actual parameter doc\r\n" +
+                "///@return actual return doc\r\n" +
+                "String work(String realParam) { realParam }"
+            )
+
+        val params = arrayOf(Parameter(ClassHelper.STRING_TYPE, "realParam"))
+        val node = MethodNode("work", 0, ClassHelper.STRING_TYPE, params, null, BlockStatement())
+        node.lineNumber = lineOf(sourceWithFence, "String work")
+
+        val doc = DocExtractor.extractDocumentation(sourceWithFence, node)
+
+        assertEquals("Summary without leading space", doc.summary)
+        assertTrue(doc.description.contains("@param notATag inside code fence"), doc.description)
+        assertTrue(doc.description.contains("@return also not a tag"), doc.description)
+        assertEquals(mapOf("realParam" to "actual parameter doc"), doc.params)
+        assertEquals("actual return doc", doc.returnDoc)
+    }
+
+    @Test
+    fun `triple-slash doc preserves inline tags in code regions and preserves multiline block-tag formatting`() {
+        val source = """
+            /// Demonstrates `{@code literal}` and {@code expanded}.
+            ///
+            /// ```groovy
+            /// // {@code keepInsideFence}
+            /// ```
+            ///
+            /// @param spec structured specification:
+            /// - first item
+            ///   - nested item
+            /// ```groovy
+            /// @return not a separate tag
+            /// ```
+            /// @return formatted output
+            String render(String spec) { spec }
+        """.trimIndent()
+
+        val params = arrayOf(Parameter(ClassHelper.STRING_TYPE, "spec"))
+        val node = MethodNode("render", 0, ClassHelper.STRING_TYPE, params, null, BlockStatement())
+        node.lineNumber = lineOf(source, "String render")
+
+        val doc = DocExtractor.extractDocumentation(source, node)
+
+        assertTrue(doc.description.contains("`{@code literal}`"), doc.description)
+        assertTrue(doc.description.contains("`expanded`"), doc.description)
+        assertTrue(doc.description.contains("// {@code keepInsideFence}"), doc.description)
+        val specDoc = doc.params["spec"].orEmpty()
+        assertTrue(specDoc.contains("- first item\n  - nested item"), specDoc)
+        assertTrue(specDoc.contains("@return not a separate tag"), specDoc)
+        assertEquals("formatted output", doc.returnDoc)
+    }
+
+    @Test
+    fun `triple-slash doc tracks fence opened on block-tag line and ignores tags inside HTML comments`() {
+        val source = """
+            /// <!--
+            /// @param ghost must not be parsed as a param
+            /// -->
+            /// Real description.
+            ///
+            /// @param payload ```groovy
+            /// @return fake return inside fence opened on param line
+            /// ```
+            /// @return real return doc
+            String send(String payload) { payload }
+        """.trimIndent()
+
+        val params = arrayOf(Parameter(ClassHelper.STRING_TYPE, "payload"))
+        val node = MethodNode("send", 0, ClassHelper.STRING_TYPE, params, null, BlockStatement())
+        node.lineNumber = lineOf(source, "String send")
+
+        val doc = DocExtractor.extractDocumentation(source, node)
+
+        assertTrue("ghost" !in doc.params, "Commented @param must not be parsed: ${doc.params}")
+        val payloadDoc = doc.params["payload"].orEmpty()
+        assertTrue(payloadDoc.contains("@return fake return inside fence"), payloadDoc)
+        assertEquals("real return doc", doc.returnDoc)
+    }
+
+    @Test
+    fun `block groovydoc preserves inline tags inside backtick code spans`() {
+        val source = """
+            /**
+             * Uses `{@code raw}` literally and {@code active} rendered.
+             */
+            class BlockCodePreserve {}
+        """.trimIndent()
+
+        val node = ClassNode("BlockCodePreserve", 0, null)
+        node.lineNumber = lineOf(source, "class BlockCodePreserve")
+
+        val doc = DocExtractor.extractDocumentation(source, node)
+
+        assertTrue(doc.description.contains("`{@code raw}`"), doc.description)
+        assertTrue(doc.description.contains("`active`"), doc.description)
+    }
 }

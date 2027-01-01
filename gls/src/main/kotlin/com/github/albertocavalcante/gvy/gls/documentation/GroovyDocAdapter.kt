@@ -65,37 +65,12 @@ object GroovyDocAdapter {
     }
 
     /**
-     * Renders a GroovydocDescription to markdown, properly handling pre-parsed inline tags.
-     * This avoids re-parsing inline tags that were already parsed by parser/core.
+     * Renders a GroovydocDescription to markdown, preserving Markdown code fences, inline code spans,
+     * and `{@inheritDoc}` tokens outside code regions.
      */
     private fun renderDescription(description: GroovydocDescription): String {
         if (description.isEmpty()) return ""
-
-        // If there are no inline tags, just return the text
-        if (description.inlineTags.isEmpty()) {
-            return description.toText()
-        }
-
-        // We have pre-parsed inline tags, so we need to render them properly
-        // The text still contains the raw {@code ...} syntax, but we have the parsed tags
-        // We need to replace them with the rendered markdown
-        var result = description.toText()
-
-        // Replace each inline tag with its rendered version
-        for (tag in description.inlineTags) {
-            // Build original tag string to match what's in the text.
-            // Note: tag.toText() always adds a space ("{@name content}"), but the original
-            // text may have no space for empty-content tags like "{@inheritDoc}".
-            val originalTag = if (tag.content.isEmpty()) {
-                "{@${tag.tagName}}"
-            } else {
-                "{@${tag.tagName} ${tag.content}}"
-            }
-            val renderedTag = InlineTagRenderer.renderTag(tag)
-            result = result.replace(originalTag, renderedTag)
-        }
-
-        return result
+        return InlineTagRenderer.renderPreservingInheritDoc(description.toText())
     }
 
     /**
@@ -108,7 +83,7 @@ object GroovyDocAdapter {
      *
      * Note: Trailing sentence-ending punctuation is stripped from the summary.
      */
-    private fun extractSummary(description: String): String {
+    internal fun extractSummary(description: String): String {
         if (description.isBlank()) return ""
 
         val trimmed = description.trim()

@@ -58,7 +58,7 @@ object DocumentationModelAdapter {
             .map { (name, desc) ->
                 DocumentedParam(
                     name = name.trim(),
-                    description = InlineTagRenderer.render(desc).trim(),
+                    description = formatDocText(desc),
                 )
             }
         val returns = renderNonBlank(doc.returnDoc)
@@ -67,7 +67,7 @@ object DocumentationModelAdapter {
             .map { (exception, desc) ->
                 DocumentedThrows(
                     exception = exception.trim(),
-                    description = InlineTagRenderer.render(desc).trim(),
+                    description = formatDocText(desc),
                 )
             }
         val seeAlso = doc.see.mapNotNull(::renderNonBlank)
@@ -94,9 +94,15 @@ object DocumentationModelAdapter {
     }
 
     private fun extractSummaryAndBody(doc: Documentation): Pair<String, String?> {
-        val rawSummary = InlineTagRenderer.render(doc.summary).trim()
-        val rawDescription = InlineTagRenderer.render(doc.description).trim()
-        // Extracted summaries are the first sentence (or >100-char truncated prefix) of the description.
+        // Check coverage on raw inputs first so independently normalizing a truncated HTML summary
+        // (e.g. `<b>foo...`) never diverges from normalized description and duplicates the first sentence.
+        val rawSummaryCovered = isSummaryCoveredByDescription(doc.summary.trim(), doc.description.trim())
+        val rawDescription = formatDocText(doc.description)
+        if (rawSummaryCovered && rawDescription.isNotBlank()) {
+            return rawDescription to null
+        }
+
+        val rawSummary = formatDocText(doc.summary)
         val summaryInDescription = isSummaryCoveredByDescription(rawSummary, rawDescription)
 
         val effectiveSummary = when {
@@ -136,7 +142,10 @@ object DocumentationModelAdapter {
     }
 
     private fun renderNonBlank(raw: String): String? =
-        raw.takeIf { it.isNotBlank() }?.let { InlineTagRenderer.render(it).trim() }?.takeIf { it.isNotEmpty() }
+        raw.takeIf { it.isNotBlank() }?.let(::formatDocText)?.takeIf { it.isNotEmpty() }
+
+    private fun formatDocText(raw: String): String =
+        InlineTagRenderer.render(HtmlToMarkdownNormalizer.normalize(raw)).trim()
 }
 
 /**
@@ -187,6 +196,37 @@ internal fun mergeFooterMetadata(existing: FooterMetadata?, incoming: FooterMeta
             externalDocsLabel = if (takeIncomingDocs) incoming.externalDocsLabel else existing.externalDocsLabel,
         )
     }
+}
+
+internal fun HoverModel.applyHoverDocumentationEnrichment(
+    doc: Documentation,
+    inheritedFrom: SemanticNote? = null,
+    statusNoticeOverride: String? = null,
+    replaceExistingDoc: Boolean = false,
+    clearExistingDoc: Boolean = false,
+): HoverModel {
+    var model = this
+    if (!doc.isEmpty()) {
+        model = if (replaceExistingDoc) {
+            val adapted = DocumentationModelAdapter.adapt(doc)
+            model.copy(
+                deprecation = adapted.deprecation ?: model.deprecation,
+                documentation = adapted.documentation ?: model.documentation,
+                footer = mergeFooterMetadata(model.footer, adapted.footer),
+            )
+        } else {
+            model.withDocumentation(doc)
+        }
+    } else if (clearExistingDoc) {
+        model = model.copy(deprecation = null, documentation = null)
+    }
+    if (inheritedFrom != null) {
+        model = model.copy(semanticNotes = listOf(inheritedFrom) + model.semanticNotes)
+    }
+    if (statusNoticeOverride != null && model.statusNotice == null) {
+        model = model.copy(statusNotice = statusNoticeOverride)
+    }
+    return model
 }
 
 private fun String?.nonBlankOr(fallback: String?): String? =

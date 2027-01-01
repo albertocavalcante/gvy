@@ -18,6 +18,7 @@ import com.github.albertocavalcante.gvy.gls.providers.hover.model.DocumentedPara
 import com.github.albertocavalcante.gvy.gls.providers.hover.model.FooterMetadata
 import com.github.albertocavalcante.gvy.gls.providers.hover.model.HoverModel
 import com.github.albertocavalcante.gvy.gls.providers.hover.model.HoverSymbolKind
+import com.github.albertocavalcante.gvy.gls.providers.hover.model.HtmlToMarkdownNormalizer
 import com.github.albertocavalcante.gvy.gls.providers.hover.model.ProvenanceHeader
 import com.github.albertocavalcante.gvy.gls.providers.hover.model.ProvenanceTag
 import com.github.albertocavalcante.gvy.gls.providers.hover.model.SemanticNote
@@ -249,8 +250,7 @@ class JenkinsStepHoverStrategy(
             kind = HoverSymbolKind.JENKINS_SHARED_LIBRARY,
             provenance = ProvenanceHeader(tags = listOf(ProvenanceTag("Jenkins Shared Library"))),
             signature = SignatureBlock(code = "$varName(...)"),
-            documentation = globalVar.documentation
-                .trim()
+            documentation = HtmlToMarkdownNormalizer.normalize(globalVar.documentation)
                 .takeIf { it.isNotEmpty() }
                 ?.let { StructuredDocumentation(summary = it) },
             footer = FooterMetadata(artifact = "vars/${globalVar.path.fileName}"),
@@ -311,7 +311,7 @@ private data class DeclarativeBlockSpec(
 private fun buildStepModel(stepName: String, stepMetadata: MergedStepMetadata, range: Range?): HoverModel {
     val deprecation = stepMetadata.deprecation?.let { dep ->
         val message = buildString {
-            append(dep.message.trim())
+            append(HtmlToMarkdownNormalizer.normalize(dep.message))
             dep.replacement?.trim()?.takeIf { it.isNotEmpty() }?.let { replacement ->
                 if (isNotEmpty()) append(' ')
                 append("Use ${CodeFence.inlineCode(replacement)} instead.")
@@ -357,7 +357,9 @@ private fun buildDeclarativeBlockModel(spec: DeclarativeBlockSpec): HoverModel =
     } else {
         emptyList()
     },
-    documentation = spec.description.takeIf { it.isNotBlank() }?.let { StructuredDocumentation(summary = it) },
+    documentation = HtmlToMarkdownNormalizer.normalize(spec.description)
+        .takeIf { it.isNotBlank() }
+        ?.let { StructuredDocumentation(summary = it) },
     footer = spec.documentationUrl?.takeIf { it.isNotBlank() }?.let { FooterMetadata(externalDocsUrl = it) },
     range = spec.range,
 )
@@ -375,7 +377,7 @@ private fun buildNodeAgentModel(
             name = optionName,
             type = parameter?.type,
             defaultValue = parameter?.defaultValue,
-            description = parameter?.documentation.orEmpty(),
+            description = parameter?.documentation?.let(HtmlToMarkdownNormalizer::normalize).orEmpty(),
         )
     }
     return HoverModel(
@@ -383,7 +385,7 @@ private fun buildNodeAgentModel(
         provenance = ProvenanceHeader(tags = listOf(ProvenanceTag("Declarative Agent"))),
         signature = SignatureBlock(code = "node { ... }", parametersElidedInSignature = true),
         documentation = StructuredDocumentation(
-            summary = agent?.documentation.orEmpty(),
+            summary = agent?.documentation?.let(HtmlToMarkdownNormalizer::normalize).orEmpty(),
             params = documentedOptions,
         ),
         footer = documentationUrl?.takeIf { it.isNotBlank() }?.let { FooterMetadata(externalDocsUrl = it) },
@@ -407,6 +409,7 @@ private fun buildNodeAgentOptionModel(
         ),
         signature = SignatureBlock(code = "$name$typeSuffix$defaultSuffix"),
         documentation = parameter?.documentation
+            ?.let(HtmlToMarkdownNormalizer::normalize)
             ?.takeIf { it.isNotBlank() }
             ?.let { StructuredDocumentation(summary = it) },
         footer = documentationUrl?.takeIf { it.isNotBlank() }?.let { FooterMetadata(externalDocsUrl = it) },
@@ -499,7 +502,7 @@ private fun buildStepDocumentation(
     }
     val omittedCount = (namedParams.size - displayedParams.size).coerceAtLeast(0)
 
-    val summary = documentation?.trim().orEmpty()
+    val summary = documentation?.let(HtmlToMarkdownNormalizer::normalize).orEmpty()
     if (summary.isEmpty() && displayedParams.isEmpty() && omittedCount == 0) {
         return null
     }
@@ -512,7 +515,7 @@ private fun buildStepDocumentation(
                 defaultValue = param.defaultValue,
                 required = param.required == true,
                 validValues = param.validValues.orEmpty(),
-                description = param.description.orEmpty(),
+                description = param.description?.let(HtmlToMarkdownNormalizer::normalize).orEmpty(),
             )
         },
         omittedParamCount = omittedCount,

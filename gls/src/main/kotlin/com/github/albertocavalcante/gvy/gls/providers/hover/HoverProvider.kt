@@ -19,9 +19,12 @@ import com.github.albertocavalcante.gvy.gls.errors.InvalidPositionException
 import com.github.albertocavalcante.gvy.gls.errors.NodeNotFoundAtPositionException
 import com.github.albertocavalcante.gvy.gls.errors.SymbolResolutionException
 import com.github.albertocavalcante.gvy.gls.errors.invalidPosition
+import com.github.albertocavalcante.gvy.gls.providers.hover.model.CrossFileSourceReader
+import com.github.albertocavalcante.gvy.gls.providers.hover.model.DocumentationInheritance
 import com.github.albertocavalcante.gvy.gls.providers.hover.model.HoverRenderProfile
 import com.github.albertocavalcante.gvy.gls.providers.hover.model.HoverRenderer
-import com.github.albertocavalcante.gvy.gls.providers.hover.model.withDocumentation
+import com.github.albertocavalcante.gvy.gls.providers.hover.model.SemanticNote
+import com.github.albertocavalcante.gvy.gls.providers.hover.model.applyHoverDocumentationEnrichment
 import com.github.albertocavalcante.gvy.gls.providers.hover.strategies.ClassDeclarationHoverStrategy
 import com.github.albertocavalcante.gvy.gls.providers.hover.strategies.ClosureHoverStrategy
 import com.github.albertocavalcante.gvy.gls.providers.hover.strategies.ConstructorCallHoverStrategy
@@ -37,6 +40,10 @@ import com.github.albertocavalcante.gvy.gls.providers.hover.strategies.MethodDec
 import com.github.albertocavalcante.gvy.gls.providers.hover.strategies.PropertyExpressionHoverStrategy
 import com.github.albertocavalcante.gvy.gls.providers.hover.strategies.VariableExpressionHoverStrategy
 import com.github.albertocavalcante.gvy.gls.services.DocumentProvider
+import com.github.albertocavalcante.gvy.gls.sources.DocLookupOutcome
+import com.github.albertocavalcante.gvy.gls.sources.HoverSourceDocCache
+import com.github.albertocavalcante.gvy.gls.sources.SourceDocCacheKey
+import com.github.albertocavalcante.gvy.gls.sources.SourceDocMemberKind
 import com.github.albertocavalcante.gvy.gls.sources.SourceNavigator
 import com.github.albertocavalcante.gvy.gls.utils.TextIndex
 import com.github.albertocavalcante.gvy.gls.utils.rethrowIfCancellationOrError
@@ -81,6 +88,7 @@ class HoverProvider(
      * state. The last one should be a fallback.
      */
     baseStrategies: List<HoverStrategy> = DEFAULT_STRATEGIES,
+    private val sourceDocCache: HoverSourceDocCache = compilationService.hoverSourceDocCache,
 ) {
     // The shared default is already immutable and is used as is; an injected list is copied defensively.
     private val baseStrategies: List<HoverStrategy> =
@@ -300,7 +308,7 @@ class HoverProvider(
         }
 
         is VariableExpression -> resolveVariable(node, visitor, symbolTable)
-        is ConstantExpression -> resolveConstant(node, visitor)
+        is ConstantExpression -> resolveFallback(node, visitor)
         else -> node
     }
 
@@ -325,14 +333,6 @@ class HoverProvider(
         return node.resolveToDefinition(visitor, symbolTable, strict = false) ?: node
     }
 
-    private fun resolveConstant(node: ConstantExpression, visitor: GroovyAstModel): ASTNode {
-        val parent = visitor.getParent(node)
-        if (parent is MethodCallExpression && parent.method == node) {
-            return parent
-        }
-        return node
-    }
-
     private fun resolveFallback(node: ASTNode, visitor: GroovyAstModel?): ASTNode {
         if (node is ConstantExpression) {
             val parent = visitor?.getParent(node)
@@ -341,25 +341,6 @@ class HoverProvider(
             }
         }
         return node
-    }
-
-    /**
-     * Extract the class name for documentation lookup from various node types.
-     * This enables documentation fetching for both direct ClassNode references
-     * and ImportNode wrappers (when hovering on an import statement).
-     *
-     * @param node The AST node to extract class name from
-     * @return Fully qualified class name, or null if not applicable
-     */
-    private fun extractClassNameForDocumentation(node: ASTNode): String? = when (node) {
-        is ClassNode -> node.name
-        is ClassExpression -> node.type.name
-        is ImportNode -> {
-            val type: ClassNode? = node.type
-            type?.name ?: node.className
-        }
-
-        else -> null
     }
 
     /**
@@ -398,61 +379,226 @@ class HoverProvider(
         logger.debug { "Generated base hover model for ${node.javaClass.simpleName}: ${baseModel.kind}" }
 
         val described = declaration ?: node
-
-        // Try to get documentation for the node. A property access has none of its own: a comment above its line
-        // belongs to the statement it is in.
-        var doc = try {
+        val enrichment = try {
             if (node is PropertyExpression && declaration == null) {
-                Documentation.EMPTY
+                HoverDocEnrichment()
             } else {
-                documentationFor(described, documentUri, snapshot)
+                resolveHoverDocumentation(node, described, context, request)
             }
         } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
             // Best-effort documentation enrichment; fall back to base hover on unexpected extractor errors
             rethrowIfCancellationOrError(e)
             logger.debug(e) { "Failed to get documentation for node" }
-            Documentation.EMPTY
+            HoverDocEnrichment()
         }
 
-        // If standard doc is empty, try source navigation for binary classes
-        // This handles both ClassNode and ImportNode (which wraps a class reference)
-        if (doc.isEmpty()) doc = sourceDocumentation(node) ?: doc
-
-        val finalModel = if (doc.isEmpty()) baseModel else baseModel.withDocumentation(doc)
+        val finalModel = baseModel.applyHoverDocumentationEnrichment(
+            doc = enrichment.doc,
+            inheritedFrom = enrichment.inheritedFrom,
+            statusNoticeOverride = HoverSourceDocCache.LOADING_NOTICE.takeIf { enrichment.loading },
+            replaceExistingDoc = node is MethodCallExpression,
+            clearExistingDoc = enrichment.clearExistingDoc,
+        )
         return HoverRenderer.render(finalModel, request.renderProfile)
     }
 
-    private fun documentationFor(node: ASTNode, uri: URI, snapshot: CompiledDocumentSnapshot?): Documentation {
-        val classDeclaration = when (node) {
+    @Suppress("ReturnCount")
+    private suspend fun resolveHoverDocumentation(
+        node: ASTNode,
+        described: ASTNode,
+        context: HoverContext,
+        request: HoverRenderRequest,
+    ): HoverDocEnrichment {
+        // 1. Parameter declaration or parameter usage -> show enclosing method's @param documentation
+        contentGenerator.resolveParameterOwner(described, context.moduleNode, context.astModel)
+            ?.let { (paramName, enclosingMethod) ->
+                val methodResult = resolveMethodDocumentation(enclosingMethod, context.moduleNode, request)
+                val paramDesc = methodResult.doc.params[paramName]?.takeIf { it.isNotBlank() }
+                return if (paramDesc != null) {
+                    HoverDocEnrichment(doc = Documentation(summary = paramDesc, description = paramDesc))
+                } else {
+                    HoverDocEnrichment(loading = methodResult.loading)
+                }
+            }
+
+        // 2. Method declaration or call resolving to a source MethodNode -> run full doc + inheritance pipeline
+        val targetMethod = (described as? MethodNode)
+            ?: contentGenerator.resolveMethodCallTarget(described, context.moduleNode, context.astModel)
+                ?.targetMethodNode
+        if (targetMethod != null) {
+            return resolveMethodDocumentation(targetMethod, context.moduleNode, request)
+        }
+
+        // 3. Direct workspace / open-buffer / disk Groovydoc
+        val direct = resolveDirectDocumentation(described, request.documentUri, request.snapshot)
+        if (!direct.doc.isEmpty()) {
+            return HoverDocEnrichment(doc = direct.doc)
+        }
+        if (direct.fromAuthoritativeOpenBuffer) {
+            return HoverDocEnrichment(clearExistingDoc = true)
+        }
+
+        // 4. Bounded source-JAR lookup for binary types, methods, constructors, fields, and annotation members
+        val sourceTarget = contentGenerator.resolveSourceDocTarget(
+            node,
+            described,
+            context.moduleNode,
+            context.astModel,
+        ) ?: return HoverDocEnrichment()
+        return lookupSourceDoc(sourceTarget)
+    }
+
+    private suspend fun resolveDirectDocumentation(
+        node: ASTNode,
+        uri: URI,
+        snapshot: CompiledDocumentSnapshot?,
+    ): DirectDocResolution {
+        val declaration = when (node) {
             is ClassNode -> node.redirect()
             is ClassExpression -> node.type.redirect()
             is ImportNode -> node.type?.redirect()
             else -> null
-        }
-        val declaration = classDeclaration ?: node
+        } ?: node
         val attached = (declaration as? AnnotatedNode)?.let(DocExtractor::extractAttachedDocumentation)
             ?: Documentation.EMPTY
-        return when {
+        val currentModule = module(uri, snapshot)
+
+        if (declaration.isDeclaredInAnotherModule(currentModule)) {
+            return resolveCrossFileDocumentation(declaration, attached)
+        }
+        val liveBuffer = documentProvider.get(uri)
+        if (declaration.isWorkspaceDocDeclaration() && liveBuffer != null && declaration.lineNumber > 0) {
+            return DirectDocResolution(
+                doc = extractLiveSameFileDoc(liveBuffer, snapshot, declaration, contentGenerator),
+                fromAuthoritativeOpenBuffer = true,
+            )
+        }
+        val resolved = when {
             !attached.isEmpty() -> attached
-            // A declaration from another file carries that file's line numbers, never the caller buffer's.
-            declaration.isDeclaredInAnotherModule(module(uri, snapshot)) -> Documentation.EMPTY
             snapshot != null -> DocExtractor.extractDocumentation(snapshot.sourceText, declaration)
             else -> documentationProvider.getDocumentation(declaration, uri)
         }
+        return DirectDocResolution(doc = resolved)
     }
 
-    private suspend fun sourceDocumentation(node: ASTNode): Documentation? {
-        val navigator = sourceNavigator ?: return null
-        val className = extractClassNameForDocumentation(node) ?: return null
-        val classpathUri = compilationService.findClasspathClass(className) ?: return null
-        return try {
-            (navigator.navigateToSource(classpathUri, className) as? SourceNavigator.SourceResult.SourceLocation)
-                ?.documentation
-        } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
-            // Best-effort source JAR documentation lookup; fall back to base hover on unexpected errors
-            rethrowIfCancellationOrError(e)
-            logger.debug(e) { "Failed to get source documentation for $className" }
-            null
+    private suspend fun resolveCrossFileDocumentation(
+        declaration: ASTNode,
+        attached: Documentation,
+    ): DirectDocResolution {
+        val allowedRoots = compilationService.workspaceManager.trustedDocRoots()
+        val targetSource = CrossFileSourceReader.read(
+            declaringModuleOf(declaration)?.context?.name,
+            documentProvider,
+            allowedRoots,
+        )
+        val descriptor = contentGenerator.declarationLookupDescriptor(declaration)
+        if (targetSource != null && targetSource.fromOpenBuffer) {
+            val liveDoc = CrossFileSourceReader.extractAtLineOrShifted(
+                targetSource.text,
+                declaration.lineNumber,
+                declaration.columnNumber,
+                descriptor,
+            )
+            return DirectDocResolution(doc = liveDoc, fromAuthoritativeOpenBuffer = true)
+        }
+        val resolved = if (!attached.isEmpty()) {
+            attached
+        } else {
+            targetSource?.let {
+                CrossFileSourceReader.extractAtLineOrShifted(
+                    it.text,
+                    declaration.lineNumber,
+                    declaration.columnNumber,
+                    descriptor,
+                )
+            } ?: Documentation.EMPTY
+        }
+        return DirectDocResolution(doc = resolved)
+    }
+
+    @Suppress("CyclomaticComplexMethod", "ReturnCount")
+    private suspend fun resolveMethodDocumentation(
+        method: MethodNode,
+        currentModule: ModuleNode?,
+        request: HoverRenderRequest,
+    ): HoverDocEnrichment {
+        val direct = resolveDirectDocumentation(method, request.documentUri, request.snapshot)
+        var doc = direct.doc
+        var loading = false
+
+        if (doc.isEmpty() && !direct.fromAuthoritativeOpenBuffer) {
+            val binaryTarget = contentGenerator.resolveSourceDocTarget(method, method, currentModule, null)
+            if (binaryTarget != null) {
+                val outcome = lookupSourceDoc(binaryTarget)
+                if (!outcome.doc.isEmpty()) doc = outcome.doc
+                loading = loading || outcome.loading
+            }
+        }
+
+        val needsInheritance = doc.isEmpty() || DocumentationInheritance.containsInheritDoc(doc)
+        if (!needsInheritance) {
+            return HoverDocEnrichment(doc = doc, loading = loading)
+        }
+
+        val hadOwnDoc = !doc.isEmpty()
+        var inheritedFrom: SemanticNote? = null
+        val candidates = overriddenMethodCandidates(method) { className ->
+            currentModule?.classes?.firstOrNull { it.name == className }
+        }
+        for (candidate in candidates) {
+            val candidateMethod = candidate.method
+            val workspaceDoc = candidateMethod?.let {
+                resolveDirectDocumentation(it, request.documentUri, request.snapshot).doc
+            } ?: Documentation.EMPTY
+            val parentResult = if (!workspaceDoc.isEmpty()) {
+                HoverDocEnrichment(doc = workspaceDoc)
+            } else {
+                val paramTypes = (candidateMethod ?: method).parameters.map { it.type.name }
+                lookupSourceDoc(
+                    SourceDocTarget(
+                        candidate.owner.name,
+                        SourceDocMemberKind.METHOD,
+                        method.name,
+                        paramTypes.size,
+                        paramTypes,
+                    ),
+                )
+            }
+            loading = loading || parentResult.loading
+            if (!parentResult.doc.isEmpty()) {
+                val paramNameMap = buildInheritedParamNameMap(method, candidateMethod, parentResult.doc)
+                doc = DocumentationInheritance.merge(doc, parentResult.doc, paramNameMap)
+                if (!hadOwnDoc && inheritedFrom == null) {
+                    inheritedFrom =
+                        DocumentationInheritance.inheritedFromNote(candidate.owner.nameWithoutPackage, method.name)
+                }
+                if (!doc.isEmpty() && !DocumentationInheritance.containsInheritDoc(doc)) break
+            }
+        }
+
+        return HoverDocEnrichment(doc, inheritedFrom, loading, direct.fromAuthoritativeOpenBuffer && doc.isEmpty())
+    }
+
+    private suspend fun lookupSourceDoc(target: SourceDocTarget): HoverDocEnrichment {
+        val navigator = sourceNavigator ?: return HoverDocEnrichment()
+        val generation = sourceDocCache.generation()
+        val classpathUri = compilationService.findClasspathClass(target.className) ?: return HoverDocEnrichment()
+        val key = SourceDocCacheKey(
+            generation = generation,
+            className = target.className,
+            kind = target.kind,
+            memberName = target.memberName,
+            arity = target.arity,
+            paramSignature = target.parameterTypes?.joinToString(","),
+            artifactUri = classpathUri.toString(),
+        )
+        return when (
+            val outcome = sourceDocCache.lookupResult(key) {
+                HoverSourceDocCache.fetchResultFromNavigator(navigator, classpathUri, key, target.parameterTypes)
+            }
+        ) {
+            is DocLookupOutcome.Hit -> HoverDocEnrichment(doc = outcome.doc ?: Documentation.EMPTY)
+            DocLookupOutcome.Loading -> HoverDocEnrichment(loading = true)
         }
     }
 
@@ -486,16 +632,75 @@ private data class HoverRenderRequest(
     val renderProfile: HoverRenderProfile,
 )
 
+private data class DirectDocResolution(val doc: Documentation, val fromAuthoritativeOpenBuffer: Boolean = false)
+
+private data class HoverDocEnrichment(
+    val doc: Documentation = Documentation.EMPTY,
+    val inheritedFrom: SemanticNote? = null,
+    val loading: Boolean = false,
+    val clearExistingDoc: Boolean = false,
+)
+
+private fun ASTNode.isWorkspaceDocDeclaration(): Boolean =
+    this is ClassNode || this is MethodNode || this is FieldNode || this is PropertyNode
+
+private fun extractLiveSameFileDoc(
+    liveBuffer: String,
+    snapshot: CompiledDocumentSnapshot?,
+    declaration: ASTNode,
+    contentGenerator: HoverContentGenerator,
+): Documentation = if (snapshot != null && liveBuffer == snapshot.sourceText) {
+    DocExtractor.extractDocumentation(liveBuffer, declaration)
+} else {
+    CrossFileSourceReader.extractAtLineOrShifted(
+        liveBuffer,
+        declaration.lineNumber,
+        declaration.columnNumber,
+        contentGenerator.declarationLookupDescriptor(declaration),
+    )
+}
+
+private fun buildInheritedParamNameMap(
+    childMethod: MethodNode,
+    parentMethod: MethodNode?,
+    parentDoc: Documentation,
+): Map<String, String> {
+    val childParams = childMethod.parameters
+    if (childParams.isEmpty() || parentDoc.params.isEmpty()) return emptyMap()
+    val hasRealParentNames = parentMethod != null &&
+        parentMethod.parameters.size == childParams.size &&
+        parentMethod.parameters.any { it.name in parentDoc.params }
+    if (hasRealParentNames) {
+        val parent = requireNotNull(parentMethod)
+        return parent.parameters.indices.associate { index ->
+            parent.parameters[index].name to childParams[index].name
+        }
+    }
+    // For binary parents without real parameter names, only remap unambiguously when there is a single parameter
+    // (Javadoc @param tag order is not guaranteed to match formal parameter order for multi-parameter methods).
+    val singleParam = childParams.size == 1 && parentDoc.params.size == 1
+    return if (singleParam) {
+        val parentKey = parentDoc.params.keys.single()
+        val childName = childParams.single().name
+        if (parentKey == childName) emptyMap() else mapOf(parentKey to childName)
+    } else {
+        emptyMap()
+    }
+}
+
+private fun declaringModuleOf(node: ASTNode): ModuleNode? = when (node) {
+    is ClassNode -> node.module
+    is FieldNode -> node.declaringClass?.module ?: node.owner?.module
+    is PropertyNode -> node.declaringClass?.module
+    is MethodNode -> node.declaringClass?.module
+    else -> null
+}
+
 /** Whether this class or member is declared in a module other than [current]. */
 private fun ASTNode.isDeclaredInAnotherModule(current: ModuleNode?): Boolean {
-    val owner = when (this) {
-        is FieldNode -> declaringClass
-        is PropertyNode -> declaringClass
-        is MethodNode -> declaringClass
-        else -> null
-    }
+    val declaring = declaringModuleOf(this)
     return when {
-        this is ClassNode -> module !== current
-        else -> owner?.module.let { it != null && current != null && it !== current }
+        this is ClassNode -> declaring !== current
+        else -> declaring != null && current != null && declaring !== current
     }
 }

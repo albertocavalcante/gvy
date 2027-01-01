@@ -43,6 +43,42 @@ class DocumentationModelAdapterTest {
     }
 
     @Test
+    fun `deduplicates truncated HTML summary before normalizing so bold markup does not duplicate summary`() {
+        val doc = Documentation(
+            summary = "Returns <b>formatted...",
+            description = "Returns <b>formatted</b> output for callers.",
+        )
+
+        val adapted = DocumentationModelAdapter.adapt(doc)
+        val structured = assertNotNull(adapted.documentation)
+
+        assertEquals("Returns **formatted** output for callers.", structured.summary)
+        assertNull(structured.body)
+    }
+
+    @Test
+    fun `does not treat inheritDoc inside code spans or fences as active inheritance and caps expansion`() {
+        val codeOnly = Documentation(
+            summary = "Example: `{@inheritDoc}...",
+            description = "Example: `{@inheritDoc}`\n\n```groovy\n// {@inheritDoc}\n```",
+        )
+        assertFalse(DocumentationInheritance.containsInheritDoc(codeOnly))
+        val unchanged = DocumentationInheritance.merge(
+            codeOnly,
+            Documentation(summary = "Parent text", description = "Parent text"),
+        )
+        assertEquals(codeOnly.description, unchanged.description)
+
+        val bigParent = Documentation(description = "X".repeat(12_000))
+        val amplifyingChild = Documentation(
+            description = List(6) { "{@inheritDoc}" }.joinToString(" "),
+        )
+        val bounded = DocumentationInheritance.merge(amplifyingChild, bigParent)
+        assertTrue(bounded.description.length <= MAX_INHERITED_DOC_CHARS, "Length=${bounded.description.length}")
+        assertFalse(DocumentationInheritance.containsInheritDoc(bounded))
+    }
+
+    @Test
     fun `keeps summary and body separate when description does not repeat summary`() {
         val doc = Documentation(
             summary = "Computes the hash using {@code SHA-256}.",
@@ -174,5 +210,32 @@ class DocumentationModelAdapterTest {
         assertEquals("2.0", mergedFooter.since)
         assertEquals("https://example.com/api", mergedFooter.externalDocsUrl)
         assertEquals("API Reference", mergedFooter.externalDocsLabel)
+    }
+
+    @Test
+    fun `normalizes HTML markup across summary, body, params, returns, throws, deprecated, and seeAlso`() {
+        val doc = Documentation(
+            summary = "<p>Parses <code>JSON</code> input.</p>",
+            description = "<p>Parses <code>JSON</code> input.</p><ul><li>Supports <b>UTF-8</b></li></ul>",
+            params = linkedMapOf("raw" to "the <i>encoded</i> <script>alert(1)</script>payload"),
+            returnDoc = "a <code>Map&lt;String, Object&gt;</code>",
+            throws = linkedMapOf(
+                "IllegalArgumentException" to "if <a href=\"javascript:alert(1)\">input</a> is invalid",
+            ),
+            deprecated = "Use <a href=\"https://example.com/v2\">v2 API</a>.",
+            see = listOf("<a href=\"https://example.com/spec\">JSON Spec</a>"),
+        )
+
+        val adapted = DocumentationModelAdapter.adapt(doc)
+        val structured = assertNotNull(adapted.documentation)
+
+        assertTrue(structured.summary.contains("Parses `JSON` input."), structured.summary)
+        assertTrue(structured.summary.contains("- Supports **UTF-8**"), structured.summary)
+        assertFalse(structured.summary.contains("<p>"), structured.summary)
+        assertEquals("the *encoded* payload", structured.params.single().description)
+        assertEquals("a `Map<String, Object>`", structured.returns)
+        assertEquals("if input is invalid", structured.throws.single().description)
+        assertEquals(DeprecationNotice("Use [v2 API](https://example.com/v2)."), adapted.deprecation)
+        assertEquals(listOf("[JSON Spec](https://example.com/spec)"), structured.seeAlso)
     }
 }

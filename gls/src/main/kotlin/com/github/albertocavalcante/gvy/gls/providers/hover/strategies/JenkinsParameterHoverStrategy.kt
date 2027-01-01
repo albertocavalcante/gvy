@@ -15,6 +15,7 @@ import com.github.albertocavalcante.gvy.gls.providers.hover.model.CodeFence
 import com.github.albertocavalcante.gvy.gls.providers.hover.model.FooterMetadata
 import com.github.albertocavalcante.gvy.gls.providers.hover.model.HoverModel
 import com.github.albertocavalcante.gvy.gls.providers.hover.model.HoverSymbolKind
+import com.github.albertocavalcante.gvy.gls.providers.hover.model.HtmlToMarkdownNormalizer
 import com.github.albertocavalcante.gvy.gls.providers.hover.model.ProvenanceHeader
 import com.github.albertocavalcante.gvy.gls.providers.hover.model.ProvenanceTag
 import com.github.albertocavalcante.gvy.gls.providers.hover.model.SemanticNote
@@ -203,6 +204,7 @@ private fun buildParameterModel(callName: String, parameter: MergedParameter, ra
             }
             .orEmpty(),
         documentation = parameter.description
+            ?.let(HtmlToMarkdownNormalizer::normalize)
             ?.takeIf { it.isNotBlank() }
             ?.let { StructuredDocumentation(summary = it) },
         range = range,
@@ -224,6 +226,7 @@ private fun buildGlobalVariableModel(global: MergedGlobalVariable, range: Range?
         emptyList()
     },
     documentation = (global.enrichedDescription ?: global.extractedDocumentation)
+        ?.let(HtmlToMarkdownNormalizer::normalize)
         ?.takeIf { it.isNotBlank() }
         ?.let { StructuredDocumentation(summary = it) },
     footer = global.documentationUrl?.takeIf { it.isNotBlank() }?.let { FooterMetadata(externalDocsUrl = it) },

@@ -46,6 +46,10 @@ class MethodCallMetadataResolver(
         val documentation: String? = null,
         val isExtension: Boolean = false,
         val documentationModel: Documentation? = null,
+        val methodName: String? = null,
+        val parameterTypes: List<String>? = null,
+        val targetMethodNode: MethodNode? = null,
+        val sourceClassName: String? = null,
     )
 
     fun resolveMethodCall(
@@ -133,7 +137,8 @@ class MethodCallMetadataResolver(
             methodNode(it.display.name, it.qualifiedParameters, receiver, Modifier.PUBLIC) ?: return null
         }
         val extension = HoverMethodSelection.select(receiver, extensionNodes, arguments).singleOrNull() ?: return null
-        return extensions[extensionNodes.indexOf(extension)].display.toMethodMetadata()
+        val chosen = extensions[extensionNodes.indexOf(extension)]
+        return chosen.display.toMethodMetadata(listOf(chosen.selfType) + chosen.qualifiedParameters)
     }
 
     internal fun receiverFor(call: MethodCallExpression, module: ModuleNode?, model: GroovyAstModel?): Receiver =
@@ -191,7 +196,7 @@ class MethodCallMetadataResolver(
             classpathService.loadClass(type.name)?.let(ClassFileClassNodes::of)?.plainNodeReference
         }
 
-    private fun GdkExtensionMethod.toMethodMetadata(): MethodMetadata {
+    private fun GdkExtensionMethod.toMethodMetadata(sourceParameterTypes: List<String>): MethodMetadata {
         val formattedParams = displayParameterTypes.mapIndexed { index, type ->
             "$type ${parameterNames.getOrNull(index) ?: "arg$index"}"
         }
@@ -203,6 +208,9 @@ class MethodCallMetadataResolver(
             documentation = null,
             isExtension = true,
             documentationModel = null,
+            methodName = name,
+            parameterTypes = sourceParameterTypes,
+            sourceClassName = qualifiedOriginClass,
         )
     }
 
@@ -218,6 +226,8 @@ class MethodCallMetadataResolver(
             documentation = null,
             isExtension = false,
             documentationModel = null,
+            methodName = name,
+            parameterTypes = qualifiedParameters,
         )
     }
 }
@@ -242,6 +252,9 @@ internal fun MethodNode.toHoverMetadata(): MethodCallMetadataResolver.MethodMeta
         documentation = doc?.let(DocumentationModelAdapter::renderSummaryText),
         isExtension = extension != null,
         documentationModel = doc,
+        methodName = declaration.name,
+        parameterTypes = declaration.parameters.map { it.type.name },
+        targetMethodNode = declaration,
     )
 }
 
