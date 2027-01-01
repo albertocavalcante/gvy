@@ -25,10 +25,6 @@ object RuleRangeCalculator {
     private val DOUBLE_QUOTED = Regex(""""([^"]*)"""")
 
     private val KEYWORD_RULES = mapOf(
-        "UnnecessaryPublicModifier" to "public",
-        "UnnecessaryDefInVariableDeclaration" to "def",
-        "UnnecessaryDefInMethodDeclaration" to "def",
-        "UnnecessaryDefInFieldDeclaration" to "def",
         "BracesForClass" to "class",
         "EmptyClass" to "class",
         "BracesForMethod" to "def",
@@ -45,6 +41,12 @@ object RuleRangeCalculator {
         "EmptySynchronizedStatement" to "synchronized",
         "ThrowException" to "throw",
         "ThrowRuntimeException" to "throw",
+    )
+
+    private val UNNECESSARY_DEF_RULES = setOf(
+        "UnnecessaryDefInVariableDeclaration",
+        "UnnecessaryDefInMethodDeclaration",
+        "UnnecessaryDefInFieldDeclaration",
     )
 
     private val IDENTIFIER_RULES = mapOf(
@@ -119,6 +121,10 @@ object RuleRangeCalculator {
         return calculateMappedRuleRange(ruleName, sourceLine, message, tokens)
             ?: calculateFormattingRuleRange(ruleName, sourceLine, message, tokens)
             ?: when (ruleName) {
+                "UnnecessaryPublicModifier" ->
+                    ModifierRangeCalculator.calculatePublicModifierRange(sourceLine, message, tokens)
+                in UNNECESSARY_DEF_RULES ->
+                    ModifierRangeCalculator.calculateUnnecessaryDefRange(ruleName, sourceLine, message, tokens)
                 "UnnecessarySemicolon" -> calculateUnnecessarySemicolonRange(sourceLine, tokens)
                 "UnnecessaryGString",
                 "GStringExpressionWithinString",
@@ -202,8 +208,19 @@ object RuleRangeCalculator {
         return if (closeParen >= 0) Pair(match.range.first, closeParen + 1) else calculateDefaultRange(sourceLine)
     }
 
-    private fun extractQuotedValue(message: String): String? = SINGLE_QUOTED.find(message)?.groupValues?.getOrNull(1)
+    private fun extractQuotedValue(message: String): String? = extractDelimitedString(message, '\'')
+        ?: extractDelimitedString(message, '"')
+        ?: SINGLE_QUOTED.find(message)?.groupValues?.getOrNull(1)
         ?: DOUBLE_QUOTED.find(message)?.groupValues?.getOrNull(1)
+
+    private fun extractDelimitedString(message: String, quote: Char): String? {
+        val prefix = "The String $quote"
+        val start = message.indexOf(prefix)
+        if (start < 0) return null
+        val contentStart = start + prefix.length
+        val end = message.lastIndexOf("$quote can be ")
+        return if (end >= contentStart) message.substring(contentStart, end) else null
+    }
 
     private fun calculateMethodCallRange(
         sourceLine: String,

@@ -13,6 +13,8 @@ import com.github.albertocavalcante.gvy.source.Utf16LineIndex
  * Safety rules, on top of those of [UnusedImportRemoval]:
  *
  * - a comment that belongs to no single import disables reordering; only provably unused imports go;
+ * - reordering star imports, static star imports, or explicit imports that share a binding name disables reordering,
+ *   because Groovy resolves star imports in declaration order and colliding explicit imports by last declaration;
  * - a duplicate that carries a comment is kept, so no comment is lost;
  * - imports after the first non-import statement stay where they are, and are removed only when provably unused.
  *
@@ -36,6 +38,10 @@ internal object ImportOrganizer {
         val flagged = flaggedAsGroups(block.entries, unused)
         val removable = UnusedImportRemoval.removableLines(text, flagged, alreadyGone = goneAnyway)
         val kept = survivors.filter { it.entry.line !in removable || it.entry.hasComment }
+        val originalKept = block.entries.filter { it.line !in removable || it.hasComment }
+        if (wouldChangeResolutionOrder(originalKept, kept.map { it.entry })) {
+            return UnusedImportRemoval.plan(text, flagged)
+        }
         val sections = sections(kept, layout)
 
         val rewritten = region.rewrite(sections)
@@ -44,6 +50,41 @@ internal object ImportOrganizer {
         val laterImports = flagged.filter { it.line < region.firstLine || it.line > region.lastLine }
         val laterRemovals = UnusedImportRemoval.plan(text, laterImports, alreadyGone = goneAnyway + removable)
         return (listOfNotNull(blockEdit) + laterRemovals).sortedBy { it.start }
+    }
+
+    /**
+     * True when sorting or deduplicating would alter Groovy's resolution order for star imports, static star imports,
+     * or explicit imports that bind the same simple name (including aliases).
+     */
+    private fun wouldChangeResolutionOrder(original: List<ImportEntry>, organized: List<ImportEntry>): Boolean {
+        val originalTargets = original.map { it.target }
+        val organizedTargets = organized.map { it.target }
+        val starOrderChanged = originalTargets.filterIsInstance<ImportTarget.Star>().distinct() !=
+            organizedTargets.filterIsInstance<ImportTarget.Star>().distinct()
+        val staticStarOrderChanged = originalTargets.filterIsInstance<ImportTarget.StaticStar>().distinct() !=
+            organizedTargets.filterIsInstance<ImportTarget.StaticStar>().distinct()
+        return starOrderChanged ||
+            staticStarOrderChanged ||
+            collidesAndReorders(
+                originalTargets.filterIsInstance<ImportTarget.Type>(),
+                organizedTargets.filterIsInstance<ImportTarget.Type>(),
+            ) { it.bindingName } ||
+            collidesAndReorders(
+                originalTargets.filterIsInstance<ImportTarget.StaticMember>(),
+                organizedTargets.filterIsInstance<ImportTarget.StaticMember>(),
+            ) { it.bindingName }
+    }
+
+    private fun <T : ImportTarget> collidesAndReorders(
+        original: List<T>,
+        organized: List<T>,
+        bindingNameOf: (T) -> String,
+    ): Boolean {
+        val originalByBinding = original.groupBy(bindingNameOf)
+        val organizedByBinding = organized.groupBy(bindingNameOf)
+        return originalByBinding.any { (binding, targets) ->
+            targets.distinct().size > 1 && targets != organizedByBinding[binding]
+        }
     }
 
     private data class SortKey(val owner: String, val member: String, val alias: String)
