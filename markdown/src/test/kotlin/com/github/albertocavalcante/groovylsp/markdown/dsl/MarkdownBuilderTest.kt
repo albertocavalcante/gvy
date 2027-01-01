@@ -72,6 +72,28 @@ class MarkdownBuilderTest {
     }
 
     @Test
+    fun `should escape pipes and normalize line breaks in table cells`() {
+        val result = markdown {
+            table(
+                headers = listOf("Name", "Value | Notes"),
+                rows = listOf(
+                    listOf("mode", "a|b, never null"),
+                    listOf("already", "a\\|b stays single-escaped"),
+                    listOf("multiline", "line one\nline two\r\nline three\rline four"),
+                ),
+            )
+        }
+        val expected = """
+            | Name | Value \| Notes |
+            | --- | --- |
+            | mode | a\|b, never null |
+            | already | a\|b stays single-escaped |
+            | multiline | line one line two line three line four |
+        """.trimIndent()
+        assertEquals(expected, result)
+    }
+
+    @Test
     fun `should support bold and italic helpers`() {
         val result = markdown {
             text("This is ${bold("bold")} and ${italic("italic")}")

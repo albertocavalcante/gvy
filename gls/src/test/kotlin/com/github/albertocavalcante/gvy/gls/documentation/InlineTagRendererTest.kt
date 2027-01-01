@@ -290,4 +290,39 @@ class InlineTagRendererTest {
         val expected = "Use `map.collect { [it.key, it.value] }` to transform."
         assertEquals(expected, InlineTagRenderer.render(input))
     }
+
+    @Test
+    fun `preserves link label containing dots`() {
+        val input = "See {@link Release the owner of v1.2 files.} for details."
+        val expected = "See `the owner of v1.2 files.` for details."
+        assertEquals(expected, InlineTagRenderer.render(input))
+    }
+
+    @Test
+    fun `preserves link label without dots`() {
+        val input = "See {@link Release owner} for details."
+        val expected = "See `owner` for details."
+        assertEquals(expected, InlineTagRenderer.render(input))
+    }
+
+    @Test
+    fun `preserves linkplain label containing dots`() {
+        val input = "See {@linkplain Release the owner of v1.2 files.} for details."
+        val expected = "See the owner of v1.2 files. for details."
+        assertEquals(expected, InlineTagRenderer.render(input))
+    }
+
+    @Test
+    fun `separates method reference with parameter list from custom label`() {
+        val input = "Call {@link Foo#bar(String, int) custom label} now."
+        val expected = "Call `custom label` now."
+        assertEquals(expected, InlineTagRenderer.render(input))
+    }
+
+    @Test
+    fun `formats method reference with spaces inside parameter list when no label is given`() {
+        val input = "Call {@link Foo#bar(String, int)} now."
+        val expected = "Call `Foo.bar(String, int)` now."
+        assertEquals(expected, InlineTagRenderer.render(input))
+    }
 }

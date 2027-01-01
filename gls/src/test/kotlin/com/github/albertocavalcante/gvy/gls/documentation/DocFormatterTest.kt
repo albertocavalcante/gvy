@@ -441,4 +441,19 @@ class DocFormatterTest {
             "Separator should be between deprecation and params",
         )
     }
+
+    @Test
+    fun `formatAsMarkdown escapes pipes and newlines in parameter table descriptions`() {
+        val doc = Documentation(
+            params = linkedMapOf(
+                "mode" to "a|b, never null",
+                "target" to "first line\nsecond line",
+            ),
+        )
+
+        val result = DocFormatter.formatAsMarkdown(doc)
+
+        assertTrue(result.contains("| `mode` |  | a\\|b, never null |"), result)
+        assertTrue(result.contains("| `target` |  | first line second line |"), result)
+    }
 }

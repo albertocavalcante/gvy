@@ -62,7 +62,7 @@ object DocExtractor {
         if (node !is AnnotatedNode || node.lineNumber <= 0) return null
         val lines = sourceText.lines()
         val lineIndex = node.lineNumber - 1
-        return if (lineIndex in lines.indices) locateDocComment(lines, lineIndex) else null
+        return if (lineIndex in lines.indices) locateDocComment(lines, lineIndex, node.columnNumber) else null
     }
 
     private fun findRawDocCommentWithGroovyDocParser(sourceText: String, node: ASTNode): String? {
@@ -150,13 +150,40 @@ object DocExtractor {
         .trim()
 }
 
-private fun locateDocComment(lines: List<String>, lineIndex: Int): String? {
-    if (lines.isEmpty()) return null
-    val commentEndIndex = findCommentEndIndex(lines, lineIndex) ?: return null
-    if (!lines[commentEndIndex].contains("*/")) return null
+private const val DOC_COMMENT_OPEN = "/**"
+private const val DOC_COMMENT_CLOSE = "*/"
+private const val BLOCK_COMMENT_OPEN = "/*"
+private const val LINE_COMMENT_OPEN = "//"
+private val SAME_LINE_STATEMENT_SEPARATORS = charArrayOf(';', '{', '}', '=')
 
-    val startIndex = findCommentStartIndex(lines, commentEndIndex) ?: return null
-    return lines.subList(startIndex, commentEndIndex + 1).joinToString("\n")
+private fun locateDocComment(lines: List<String>, lineIndex: Int, columnNumber: Int): String? {
+    if (lines.isEmpty()) return null
+    return locateSameLineDocComment(lines[lineIndex], columnNumber)
+        ?: locatePrecedingDocComment(lines, lineIndex)
+}
+
+private fun locatePrecedingDocComment(lines: List<String>, lineIndex: Int): String? {
+    val commentEndIndex = findCommentEndIndex(lines, lineIndex) ?: return null
+    val endTrimmed = lines[commentEndIndex].trim()
+    val validEnd = !endTrimmed.startsWith(LINE_COMMENT_OPEN) && endTrimmed.endsWith(DOC_COMMENT_CLOSE)
+    val startIndex = if (validEnd) findCommentStartIndex(lines, commentEndIndex) else null
+    return startIndex?.let { lines.subList(it, commentEndIndex + 1).joinToString("\n") }
+}
+
+private fun locateSameLineDocComment(line: String, columnNumber: Int): String? {
+    val prefix = line.take((columnNumber - 1).coerceIn(0, line.length)).trim()
+    val closeIndex = if (columnNumber > 1 && prefix.startsWith(DOC_COMMENT_OPEN)) {
+        prefix.indexOf(DOC_COMMENT_CLOSE, startIndex = DOC_COMMENT_OPEN.length)
+    } else {
+        -1
+    }
+    if (closeIndex < 0) return null
+
+    val commentEnd = closeIndex + DOC_COMMENT_CLOSE.length
+    val trailing = prefix.substring(commentEnd).trim()
+    return prefix.substring(0, commentEnd).takeIf {
+        trailing.indexOfAny(SAME_LINE_STATEMENT_SEPARATORS) < 0
+    }
 }
 
 private fun findCommentEndIndex(lines: List<String>, lineIndex: Int): Int? {
@@ -181,15 +208,19 @@ private fun findCommentEndIndex(lines: List<String>, lineIndex: Int): Int? {
 }
 
 private fun findCommentStartIndex(lines: List<String>, commentEndIndex: Int): Int? {
+    var startIndex: Int? = null
     for (j in commentEndIndex downTo 0) {
-        val line = lines[j]
-        if (line.contains("/**")) {
-            return j
-        }
-        if (line.contains("/*") && !line.contains("/**")) {
-            // Non-doc block comment; do not treat it as documentation.
-            return null
+        val trimmed = lines[j].trim()
+        val hitsEarlierComment = j < commentEndIndex && trimmed.contains(DOC_COMMENT_CLOSE)
+        val startsDocComment = !hitsEarlierComment && trimmed.startsWith(DOC_COMMENT_OPEN)
+        val isInvalidBlock = !startsDocComment &&
+            (trimmed.startsWith(BLOCK_COMMENT_OPEN) || (j == commentEndIndex && trimmed.contains(BLOCK_COMMENT_OPEN)))
+        if (startsDocComment || hitsEarlierComment || isInvalidBlock) {
+            if (startsDocComment) {
+                startIndex = j
+            }
+            break
         }
     }
-    return null
+    return startIndex
 }

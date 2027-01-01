@@ -120,14 +120,13 @@ object SignatureFormatter {
      * @param options Formatting options
      * @return Formatted class signature
      */
-    @Suppress("CyclomaticComplexMethod") // Complexity 15 - class signature formatting requires conditionals
     fun formatClass(classNode: ClassNode, options: Options = Options()): String = buildString {
         // Annotations
         appendAnnotations(classNode.annotations, options, "\n")
 
         // Modifiers
         if (options.showModifiers) {
-            val mods = formatModifiers(classNode.modifiers)
+            val mods = formatModifiers(classDisplayModifiers(classNode))
             if (mods.isNotBlank()) {
                 append(mods)
                 append(" ")
@@ -135,13 +134,7 @@ object SignatureFormatter {
         }
 
         // Class type
-        when {
-            classNode.isInterface -> append("interface ")
-            classNode.isEnum -> append("enum ")
-            classNode.isAnnotationDefinition -> append("@interface ")
-            classNode.isAbstract && !options.showModifiers -> append("abstract class ")
-            else -> append("class ")
-        }
+        append(classKindPrefix(classNode, options))
 
         // Class name
         append(classNode.declarationName())
@@ -152,17 +145,18 @@ object SignatureFormatter {
         }
 
         // Extends clause
-        classNode.superClass?.let { superClass ->
-            if (superClass.name != "java.lang.Object" && superClass.name != "groovy.lang.Script") {
+        classNode.superClass
+            ?.takeIf { shouldShowSuperClass(classNode, it) }
+            ?.let { superClass ->
                 append(" extends ")
                 append(formatType(superClass))
             }
-        }
 
         // Implements clause
-        if (classNode.interfaces.isNotEmpty()) {
+        val interfaces = visibleInterfaces(classNode)
+        if (interfaces.isNotEmpty()) {
             append(" implements ")
-            append(classNode.interfaces.joinToString(", ") { formatType(it) })
+            append(interfaces.joinToString(", ") { formatType(it) })
         }
     }
 
@@ -196,7 +190,7 @@ object SignatureFormatter {
         // Initial value
         if (options.showDefaultValues && field.initialExpression != null) {
             append(" = ")
-            append(field.initialExpression.text)
+            append(formatInitialValue(field.initialExpression as? ConstantExpression, field.initialExpression.text))
         }
     }
 
@@ -221,16 +215,7 @@ object SignatureFormatter {
         // Default value
         if (options.showDefaultValues && param.hasInitialExpression()) {
             append(" = ")
-            val initial = param.initialExpression
-            append(
-                if (initial is ConstantExpression &&
-                    initial.value is String
-                ) {
-                    FormatHelper.inspect(initial.value)
-                } else {
-                    initial.text
-                },
-            )
+            append(formatInitialValue(param.initialExpression as? ConstantExpression, param.initialExpression.text))
         }
     }
 
@@ -296,6 +281,38 @@ object SignatureFormatter {
         }
     }
 }
+
+private fun classDisplayModifiers(classNode: ClassNode): Int = when {
+    classNode.isAnnotationDefinition || classNode.isInterface ->
+        classNode.modifiers and Modifier.ABSTRACT.inv()
+    classNode.isEnum ->
+        classNode.modifiers and (Modifier.FINAL or Modifier.ABSTRACT).inv()
+    else -> classNode.modifiers
+}
+
+private fun classKindPrefix(classNode: ClassNode, options: SignatureFormatter.Options): String = when {
+    classNode.isAnnotationDefinition -> "@interface "
+    classNode.isInterface -> "interface "
+    classNode.isEnum -> "enum "
+    classNode.isAbstract && !options.showModifiers -> "abstract class "
+    else -> "class "
+}
+
+private fun shouldShowSuperClass(classNode: ClassNode, superClass: ClassNode): Boolean =
+    superClass.name != "java.lang.Object" &&
+        superClass.name != "groovy.lang.Script" &&
+        !(classNode.isEnum && superClass.name == "java.lang.Enum")
+
+private fun visibleInterfaces(classNode: ClassNode): List<ClassNode> = classNode.interfaces.filterNot { iface ->
+    classNode.isAnnotationDefinition && iface.name == "java.lang.annotation.Annotation"
+}
+
+private fun formatInitialValue(constant: ConstantExpression?, fallbackText: String): String =
+    if (constant != null && constant.value is String) {
+        FormatHelper.inspect(constant.value)
+    } else {
+        fallbackText
+    }
 
 /** A decompiled node can report isResolved even though asking for its JVM class would load a dependency. */
 private fun ClassNode.declarationName(): String {

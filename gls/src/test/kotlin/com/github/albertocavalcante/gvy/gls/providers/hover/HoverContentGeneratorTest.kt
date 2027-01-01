@@ -28,6 +28,8 @@ import org.codehaus.groovy.ast.expr.MethodCallExpression
 import org.codehaus.groovy.ast.expr.PropertyExpression
 import org.codehaus.groovy.ast.expr.VariableExpression
 import org.codehaus.groovy.ast.stmt.BlockStatement
+import org.codehaus.groovy.control.CompilationUnit
+import org.codehaus.groovy.control.Phases
 import org.codehaus.groovy.syntax.Token
 import org.eclipse.lsp4j.MarkupKind
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -509,6 +511,71 @@ class HoverContentGeneratorTest {
         assertTrue(result.isSuccess, "Should handle null variableScope gracefully")
         val contents = result.getOrNull()!!.contents.right.value
         assertTrue(contents.contains("Closure"), "Should have Closure section")
+    }
+
+    @Test
+    fun `generateHover for source enum lists declared constants and omits compiler-generated members`() {
+        val unit = CompilationUnit()
+        unit.addSource(
+            "Color.groovy",
+            """
+            enum Color {
+                RED,
+                GREEN
+                String label() { name().toLowerCase() }
+            }
+            """.trimIndent(),
+        )
+        unit.compile(Phases.CANONICALIZATION)
+        val colorClass = unit.ast.modules.single().classes.single { it.name == "Color" }
+
+        val result = generator.generateHover(colorClass)
+
+        assertTrue(result.isSuccess)
+        val contents = result.getOrThrow().contents.right.value
+        assertTrue(contents.contains("enum Color"), contents)
+        assertFalse(contents.contains("extends Enum"), contents)
+        assertTrue(contents.contains("Color RED"), contents)
+        assertTrue(contents.contains("Color GREEN"), contents)
+        assertTrue(contents.contains("label()"), contents)
+        assertFalse(contents.contains("\$VALUES"), contents)
+        assertFalse(contents.contains("MIN_VALUE"), contents)
+        assertFalse(contents.contains("MAX_VALUE"), contents)
+        assertFalse(contents.contains("next()"), contents)
+        assertFalse(contents.contains("previous()"), contents)
+        assertFalse(contents.contains("values()"), contents)
+        assertFalse(contents.contains("valueOf("), contents)
+        assertFalse(contents.contains("\$INIT"), contents)
+    }
+
+    @Test
+    fun `generateHover for source annotation definition renders @interface without Annotation superinterface`() {
+        val unit = CompilationUnit()
+        unit.addSource("Marker.groovy", "@interface Marker { String value() default '' }")
+        unit.compile(Phases.CANONICALIZATION)
+        val markerClass = unit.ast.modules.single().classes.single { it.name == "Marker" }
+
+        val result = generator.generateHover(markerClass)
+
+        assertTrue(result.isSuccess)
+        val contents = result.getOrThrow().contents.right.value
+        assertTrue(contents.contains("public @interface Marker"), contents)
+        assertFalse(contents.contains("implements Annotation"), contents)
+        assertFalse(contents.contains("abstract interface"), contents)
+    }
+
+    @Test
+    fun `generateHover for binary enum class renders constants without synthetic fields`() {
+        val stateClass = ClassHelper.make(Thread.State::class.java)
+
+        val result = generator.generateHover(stateClass)
+
+        assertTrue(result.isSuccess)
+        val contents = result.getOrThrow().contents.right.value
+        assertTrue(contents.contains("enum State"), contents)
+        assertFalse(contents.contains("extends Enum"), contents)
+        assertTrue(contents.contains("State NEW"), contents)
+        assertFalse(contents.contains("\$VALUES"), contents)
     }
 
     private companion object {

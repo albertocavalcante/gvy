@@ -6,6 +6,7 @@ package com.github.albertocavalcante.groovylsp.markdown.dsl
 private const val MIN_HEADER_LEVEL = 1
 private const val MAX_HEADER_LEVEL = 6
 private const val SECTION_HEADER_LEVEL = 3
+private val TABLE_LINE_BREAKS = Regex("""(?:\r\n|\r|\n)+""")
 
 /**
  * Renders MarkdownContent to markdown string
@@ -23,12 +24,40 @@ fun MarkdownContent.render(): String = when (this) {
     is MarkdownContent.List -> items.joinToString("\n") { "- $it" }
     is MarkdownContent.KeyValue -> pairs.joinToString("\n") { "**${it.first}**: ${it.second}" }
     is MarkdownContent.Table -> buildString {
-        append("| ${headers.joinToString(" | ")} |\n")
+        append("| ${headers.joinToString(" | ", transform = ::escapeTableCell)} |\n")
         append("| ${headers.joinToString(" | ") { "---" }} |\n")
         rows.forEach { row ->
-            append("| ${row.joinToString(" | ")} |\n")
+            append("| ${row.joinToString(" | ", transform = ::escapeTableCell)} |\n")
         }
     }.trim()
 
     is MarkdownContent.Link -> "[$text]($url)"
+}
+
+private fun escapeTableCell(cell: String): String {
+    val singleLine = TABLE_LINE_BREAKS.replace(cell, " ")
+    return buildString(singleLine.length) {
+        var escaped = false
+        for (ch in singleLine) {
+            when (ch) {
+                '\\' -> {
+                    escaped = !escaped
+                    append(ch)
+                }
+
+                '|' -> {
+                    if (!escaped) {
+                        append('\\')
+                    }
+                    escaped = false
+                    append(ch)
+                }
+
+                else -> {
+                    escaped = false
+                    append(ch)
+                }
+            }
+        }
+    }
 }
