@@ -44,7 +44,6 @@ class EmptyBlockRule : AbstractDiagnosticRule() {
             pattern = EMPTY_BLOCK_PATTERN,
             messageProvider = { "Empty block found - consider removing or adding implementation" },
             severity = defaultSeverity,
-            excludeComments = true,
-            excludeStrings = true,
+            options = PatternMatchOptions(excludeComments = true, excludeStrings = true),
         )
 }

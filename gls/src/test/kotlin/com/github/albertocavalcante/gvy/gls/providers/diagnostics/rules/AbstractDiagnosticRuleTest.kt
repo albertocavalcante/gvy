@@ -200,7 +200,12 @@ class AbstractDiagnosticRuleTest {
                 override val description = "Test rule"
 
                 override suspend fun analyzeImpl(uri: URI, content: String, context: RuleContext) =
-                    diagnosticsFromPattern(content, tokenPattern, { "found" }, excludeComments = true)
+                    diagnosticsFromPattern(
+                        content,
+                        tokenPattern,
+                        { "found" },
+                        options = PatternMatchOptions(excludeComments = true),
+                    )
             }
 
             val code = """
@@ -231,8 +236,7 @@ class AbstractDiagnosticRuleTest {
                 content = content,
                 pattern = printlnPattern,
                 messageProvider = { "found" },
-                excludeComments = true,
-                excludeStrings = false,
+                options = PatternMatchOptions(excludeComments = true, excludeStrings = false),
             )
         }
         val codeOnlyRule = object : AbstractDiagnosticRule() {
@@ -243,8 +247,7 @@ class AbstractDiagnosticRuleTest {
                 content = content,
                 pattern = printlnPattern,
                 messageProvider = { "found" },
-                excludeComments = true,
-                excludeStrings = true,
+                options = PatternMatchOptions(excludeComments = true, excludeStrings = true),
             )
         }
 

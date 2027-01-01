@@ -136,7 +136,11 @@ class ReferenceProvider(
         // Second, search workspace-wide using SemanticDB
         workspaceSymbolIndex?.takeUnless { isLocal || isTypeParameterTarget }?.let { index ->
             scanning(logger, ReferenceScanPhase.WORKSPACE) {
-                findWorkspaceReferences(uri, position, includeDeclaration, index, emittedLocations, symbolName)
+                findWorkspaceReferences(
+                    WorkspaceReferenceQuery(uri, position, includeDeclaration, symbolName),
+                    index,
+                    emittedLocations,
+                )
             }
         }
     }
@@ -169,23 +173,27 @@ class ReferenceProvider(
         )
     }
 
+    private data class WorkspaceReferenceQuery(
+        val uri: String,
+        val position: Position,
+        val includeDeclaration: Boolean,
+        val symbolName: String?,
+    )
+
     /**
      * Find references across the workspace using the SemanticDB index.
      *
-     * @param uri The document URI
-     * @param position The cursor position
-     * @param includeDeclaration Whether to include declaration occurrences
+     * @param query Document URI, cursor position, and reference lookup options
      * @param index The workspace symbol index
      * @param emittedLocations Set of already emitted location keys for deduplication
      */
     private suspend fun ProducerScope<Location>.findWorkspaceReferences(
-        uri: String,
-        position: Position,
-        includeDeclaration: Boolean,
+        query: WorkspaceReferenceQuery,
         index: WorkspaceSymbolIndex,
         emittedLocations: MutableSet<String>,
-        symbolName: String?,
     ) {
+        val uri = query.uri
+        val position = query.position
         // Get SemanticDocument for current file
         val origin = index.getDocumentSnapshot(URI.create(uri))
         val originText = origin?.sourceText?.let(::TextIndex)
@@ -225,7 +233,7 @@ class ReferenceProvider(
         logger.debug { "Found occurrence for symbol ${occurrence.symbol} with role ${occurrence.role}" }
 
         val symbol = index.findSymbol(occurrence.symbol)
-        val indexed = searchTarget(occurrence, symbol, symbolName)
+        val indexed = searchTarget(occurrence, symbol, query.symbolName)
         if (symbol?.kind == SymbolKind.VARIABLE || symbol?.kind == SymbolKind.PARAMETER || indexed == null) {
             logger.debug { "Not searching the workspace for local or unnamed ${occurrence.symbol}" }
             return
@@ -236,7 +244,7 @@ class ReferenceProvider(
                 referenceUri,
                 target,
                 name,
-                includeDeclaration,
+                query.includeDeclaration,
             ).forEach { named ->
                 val key = "${named.uri}:${named.range.start.line}:${named.range.start.character}"
                 if (emittedLocations.add(key)) send(named)

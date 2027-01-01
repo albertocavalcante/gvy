@@ -137,7 +137,8 @@ object JenkinsSemanticTokenProvider {
             )
         } catch (error: CancellationException) {
             throw error
-        } catch (e: Exception) {
+        } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
+            // Boundary catch-all to prevent LSP semantic token crashes on malformed ASTs
             logger.error(e) { "Failed to generate Jenkins semantic tokens for $uri" }
         }
         return tokens

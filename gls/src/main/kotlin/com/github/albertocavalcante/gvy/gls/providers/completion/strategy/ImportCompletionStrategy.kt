@@ -205,39 +205,45 @@ internal class ImportCompletionStrategy(private val compilationService: GroovyCo
         var added = false
         val staticFieldNames = mutableSetOf<String>()
         classSymbols.forEach { classSymbol ->
-            val qualifier = classSymbol.fullyQualifiedName.ifBlank { className }
+            val memberContext = StaticMemberContext(
+                classSymbol = classSymbol,
+                qualifier = classSymbol.fullyQualifiedName.ifBlank { className },
+                memberPrefix = memberPrefix,
+                range = range,
+            )
 
-            if (addStaticMethodCompletions(classSymbol, qualifier, memberPrefix, range, builder)) {
+            if (addStaticMethodCompletions(memberContext, builder)) {
                 added = true
             }
 
-            if (addStaticFieldCompletions(classSymbol, qualifier, memberPrefix, range, staticFieldNames, builder)) {
+            if (addStaticFieldCompletions(memberContext, staticFieldNames, builder)) {
                 added = true
             }
 
-            if (addStaticPropertyCompletions(classSymbol, qualifier, memberPrefix, range, staticFieldNames, builder)) {
+            if (addStaticPropertyCompletions(memberContext, staticFieldNames, builder)) {
                 added = true
             }
         }
         return added
     }
 
+    private data class StaticMemberContext(
+        val classSymbol: Symbol.Class,
+        val qualifier: String,
+        val memberPrefix: String?,
+        val range: Range,
+    )
+
     /**
      * Add static method completions for a workspace class symbol.
      *
      * @return true if any completions were added
      */
-    private fun addStaticMethodCompletions(
-        classSymbol: Symbol.Class,
-        qualifier: String,
-        memberPrefix: String?,
-        range: Range,
-        builder: CompletionsBuilder,
-    ): Boolean {
+    private fun addStaticMethodCompletions(ctx: StaticMemberContext, builder: CompletionsBuilder): Boolean {
         var added = false
-        classSymbol.methods
+        ctx.classSymbol.methods
             .filter { Modifier.isStatic(it.modifiers) && Modifier.isPublic(it.modifiers) }
-            .filter { memberPrefix.isNullOrEmpty() || it.name.startsWith(memberPrefix) }
+            .filter { ctx.memberPrefix.isNullOrEmpty() || it.name.startsWith(ctx.memberPrefix) }
             .forEach { method ->
                 val returnType = method.returnType?.displayName() ?: "def"
                 val params = method.parameters.joinToString(", ") { it.displayType() }
@@ -247,7 +253,7 @@ internal class ImportCompletionStrategy(private val compilationService: GroovyCo
                         kind = CompletionItemKind.Method
                         detail = "$returnType ${method.name}($params)"
                         insertText = method.name
-                        textEdit = Either.forLeft(TextEdit(range, "$qualifier.${method.name}"))
+                        textEdit = Either.forLeft(TextEdit(ctx.range, "${ctx.qualifier}.${method.name}"))
                     },
                 )
                 added = true
@@ -261,17 +267,14 @@ internal class ImportCompletionStrategy(private val compilationService: GroovyCo
      * @return true if any completions were added
      */
     private fun addStaticFieldCompletions(
-        classSymbol: Symbol.Class,
-        qualifier: String,
-        memberPrefix: String?,
-        range: Range,
+        ctx: StaticMemberContext,
         staticFieldNames: MutableSet<String>,
         builder: CompletionsBuilder,
     ): Boolean {
         var added = false
-        classSymbol.fields
+        ctx.classSymbol.fields
             .filter { Modifier.isStatic(it.modifiers) && Modifier.isPublic(it.modifiers) }
-            .filter { memberPrefix.isNullOrEmpty() || it.name.startsWith(memberPrefix) }
+            .filter { ctx.memberPrefix.isNullOrEmpty() || it.name.startsWith(ctx.memberPrefix) }
             .forEach { field ->
                 val type = field.type?.displayName() ?: "def"
                 builder.add(
@@ -284,7 +287,7 @@ internal class ImportCompletionStrategy(private val compilationService: GroovyCo
                         }
                         detail = "$type ${field.name}"
                         insertText = field.name
-                        textEdit = Either.forLeft(TextEdit(range, "$qualifier.${field.name}"))
+                        textEdit = Either.forLeft(TextEdit(ctx.range, "${ctx.qualifier}.${field.name}"))
                     },
                 )
                 staticFieldNames.add(field.name)
@@ -299,18 +302,15 @@ internal class ImportCompletionStrategy(private val compilationService: GroovyCo
      * @return true if any completions were added
      */
     private fun addStaticPropertyCompletions(
-        classSymbol: Symbol.Class,
-        qualifier: String,
-        memberPrefix: String?,
-        range: Range,
+        ctx: StaticMemberContext,
         staticFieldNames: Set<String>,
         builder: CompletionsBuilder,
     ): Boolean {
         var added = false
-        classSymbol.properties
+        ctx.classSymbol.properties
             .filter { Modifier.isStatic(it.modifiers) && Modifier.isPublic(it.modifiers) }
             .filter { property -> property.name !in staticFieldNames }
-            .filter { property -> memberPrefix.isNullOrEmpty() || property.name.startsWith(memberPrefix) }
+            .filter { property -> ctx.memberPrefix.isNullOrEmpty() || property.name.startsWith(ctx.memberPrefix) }
             .forEach { property ->
                 val type = property.type?.displayName() ?: "def"
                 builder.add(
@@ -319,7 +319,7 @@ internal class ImportCompletionStrategy(private val compilationService: GroovyCo
                         kind = CompletionItemKind.Property
                         detail = "$type ${property.name}"
                         insertText = property.name
-                        textEdit = Either.forLeft(TextEdit(range, "$qualifier.${property.name}"))
+                        textEdit = Either.forLeft(TextEdit(ctx.range, "${ctx.qualifier}.${property.name}"))
                     },
                 )
                 added = true

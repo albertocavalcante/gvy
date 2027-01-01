@@ -158,7 +158,8 @@ class HoverProvider(
         } catch (e: IOException) {
             logger.error(e) { "I/O error providing hover for $uri at ${position.line}:${position.character}" }
             null
-        } catch (e: Exception) {
+        } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
+            // LSP hover boundary catch-all so unexpected provider/AST failures do not crash the server
             rethrowIfCancellationOrError(e)
             logger.error(e) { "Unexpected error providing hover for $uri at ${position.line}:${position.character}" }
             null
@@ -391,7 +392,8 @@ class HoverProvider(
             } else {
                 documentationFor(described, documentUri, snapshot)
             }
-        } catch (e: Exception) {
+        } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
+            // Best-effort documentation enrichment; fall back to base hover on unexpected extractor errors
             rethrowIfCancellationOrError(e)
             logger.debug(e) { "Failed to get documentation for node" }
             Documentation.EMPTY
@@ -434,7 +436,8 @@ class HoverProvider(
         return try {
             (navigator.navigateToSource(classpathUri, className) as? SourceNavigator.SourceResult.SourceLocation)
                 ?.documentation
-        } catch (e: Exception) {
+        } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
+            // Best-effort source JAR documentation lookup; fall back to base hover on unexpected errors
             rethrowIfCancellationOrError(e)
             logger.debug(e) { "Failed to get source documentation for $className" }
             null

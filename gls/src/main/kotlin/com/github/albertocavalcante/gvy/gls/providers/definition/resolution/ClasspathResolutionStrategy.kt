@@ -47,9 +47,10 @@ class ClasspathResolutionStrategy(
         val classpathUri = compilationService.findClasspathClass(className)
             ?: run {
                 if (importNode != null) {
+                    val depCount = compilationService.workspaceManager.getDependencyClasspath().size
                     logger.debug {
                         "Classpath lookup failed for import $className " +
-                            "(static=${importNode.isStatic}, field=${importNode.fieldName}, deps=${compilationService.workspaceManager.getDependencyClasspath().size})"
+                            "(static=${importNode.isStatic}, field=${importNode.fieldName}, deps=$depCount)"
                     }
                 }
                 return SymbolResolutionStrategy.notFound("Class $className not on classpath", STRATEGY_NAME)

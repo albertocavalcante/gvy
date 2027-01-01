@@ -13,6 +13,8 @@ import org.eclipse.lsp4j.Range
  * Centralizes diagnostic creation to avoid duplication across test files.
  */
 object TestDiagnosticFactory {
+    private val DEFAULT_RANGE = Range(Position(0, 0), Position(0, 10))
+
     /**
      * Creates a CodeNarc diagnostic with sensible defaults.
      *
@@ -21,8 +23,6 @@ object TestDiagnosticFactory {
      * @param line The line number (0-indexed)
      * @param startChar The starting character position
      * @param endChar The ending character position
-     * @param source The diagnostic source (defaults to "CodeNarc")
-     * @param severity The diagnostic severity
      * @return A configured Diagnostic instance
      */
     fun createCodeNarcDiagnostic(
@@ -31,10 +31,24 @@ object TestDiagnosticFactory {
         line: Int = 0,
         startChar: Int = 0,
         endChar: Int = 10,
-        source: String? = "CodeNarc",
+    ): Diagnostic = createDiagnostic(
+        code = code,
+        message = message,
+        source = "CodeNarc",
+        range = Range(Position(line, startChar), Position(line, endChar)),
+    )
+
+    /**
+     * Creates a diagnostic with a custom source and optional range/severity.
+     */
+    fun createDiagnostic(
+        code: String,
+        message: String,
+        source: String?,
+        range: Range = DEFAULT_RANGE,
         severity: DiagnosticSeverity = DiagnosticSeverity.Warning,
     ): Diagnostic = Diagnostic().apply {
-        range = Range(Position(line, startChar), Position(line, endChar))
+        this.range = range
         this.message = message
         this.source = source
         this.code = org.eclipse.lsp4j.jsonrpc.messages.Either.forLeft(code)

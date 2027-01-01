@@ -161,7 +161,8 @@ class DependencyGraph {
         val result = directDependencies + directDependents
 
         logger.debug {
-            "Bounded compilation sources for $uri: ${directDependencies.size} dependencies + ${directDependents.size} dependents = ${result.size} total"
+            "Bounded compilation sources for $uri: ${directDependencies.size} dependencies + " +
+                "${directDependents.size} dependents = ${result.size} total"
         }
 
         return result

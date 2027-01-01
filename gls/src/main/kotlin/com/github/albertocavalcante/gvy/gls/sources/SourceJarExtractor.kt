@@ -9,8 +9,10 @@ import com.github.albertocavalcante.gvy.common.io.ConfinedFiles
 import com.github.albertocavalcante.gvy.gls.utils.rethrowIfCancellationOrError
 import io.github.oshai.kotlinlogging.KotlinLogging
 import java.io.File
+import java.io.IOException
 import java.io.InputStream
 import java.nio.file.Files
+import java.nio.file.InvalidPathException
 import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.nio.file.attribute.BasicFileAttributes
@@ -202,7 +204,16 @@ class SourceJarExtractor(
             extractionCache.put(sourceJarPath, immutableResult)
             immutableResult.forEach { (className, path) -> classToSourceCache.put(className, path) }
             immutableResult
-        } catch (e: Exception) {
+        } catch (e: IOException) {
+            logger.error(e) { "Failed to extract source JAR: $sourceJarPath" }
+            emptyMap()
+        } catch (e: IllegalArgumentException) {
+            logger.error(e) { "Failed to extract source JAR: $sourceJarPath" }
+            emptyMap()
+        } catch (e: InvalidPathException) {
+            logger.error(e) { "Failed to extract source JAR: $sourceJarPath" }
+            emptyMap()
+        } catch (e: SecurityException) {
             logger.error(e) { "Failed to extract source JAR: $sourceJarPath" }
             emptyMap()
         }

@@ -39,7 +39,7 @@ class LintFixActionPropertyTest {
     fun `property - non-CodeNarc diagnostics return empty actions`(
         @ForAll("nonCodeNarcSources") source: String,
     ): Boolean {
-        val diagnostic = TestDiagnosticFactory.createCodeNarcDiagnostic(
+        val diagnostic = TestDiagnosticFactory.createDiagnostic(
             code = "TrailingWhitespace",
             message = "Some message",
             source = source,
@@ -72,7 +72,7 @@ class LintFixActionPropertyTest {
         var checked = 0
 
         for (source in listOf("CodeNarc", "codenarc", "CODENARC", "codeNarc", "CODEnarc", "cOdEnArC")) {
-            val diagnostic = TestDiagnosticFactory.createCodeNarcDiagnostic(
+            val diagnostic = TestDiagnosticFactory.createDiagnostic(
                 code = "TrailingWhitespace",
                 message = "Some message",
                 source = source,

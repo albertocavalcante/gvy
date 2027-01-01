@@ -14,6 +14,7 @@ import com.github.javaparser.ast.body.TypeDeclaration
 import com.github.javaparser.ast.comments.JavadocComment
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
+import java.io.IOException
 import java.io.StringReader
 import java.nio.ByteBuffer
 import java.nio.charset.StandardCharsets
@@ -88,7 +89,10 @@ class JavaSourceInspector internal constructor(private val parserFactory: () -> 
             inspectClassFromContent(content, className, sourcePath.toString())
         } catch (cancelled: CancellationException) {
             throw cancelled
-        } catch (e: Exception) {
+        } catch (e: IOException) {
+            logger.warn(e) { "Failed to inspect Java source: $sourcePath" }
+            null
+        } catch (e: SecurityException) {
             logger.warn(e) { "Failed to inspect Java source: $sourcePath" }
             null
         }
@@ -114,7 +118,10 @@ class JavaSourceInspector internal constructor(private val parserFactory: () -> 
             inspectMethodFromContent(content, className, methodName, sourcePath.toString())
         } catch (cancelled: CancellationException) {
             throw cancelled
-        } catch (e: Exception) {
+        } catch (e: IOException) {
+            logger.warn(e) { "Failed to inspect method in Java source: $sourcePath" }
+            null
+        } catch (e: SecurityException) {
             logger.warn(e) { "Failed to inspect method in Java source: $sourcePath" }
             null
         }
@@ -194,7 +201,8 @@ class JavaSourceInspector internal constructor(private val parserFactory: () -> 
                 ?.let { method -> methodInspectionResult(method, className, methodName, sourceName) }
         } catch (cancelled: CancellationException) {
             throw cancelled
-        } catch (e: Exception) {
+        } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
+            // JavaParser boundary: third-party sources may trigger unexpected parser runtime errors
             logger.warn(e) { "Failed to inspect method $methodName in $className" }
             null
         }
@@ -346,7 +354,10 @@ class JavaSourceInspector internal constructor(private val parserFactory: () -> 
             deprecated = deprecated,
             see = seeAlso,
         )
-    } catch (e: Exception) {
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
+        // JavaParser Javadoc parser boundary: fall back to raw comment text on malformed Javadoc
         logger.debug { "Failed to parse Javadoc: ${e.message}" }
         // Fallback: use raw comment text
         val rawText = javadocComment.content.trim()
@@ -378,7 +389,10 @@ class JavaSourceInspector internal constructor(private val parserFactory: () -> 
             extractAllMethodParametersFromContent(content, className, sourcePath.toString())
         } catch (cancelled: CancellationException) {
             throw cancelled
-        } catch (e: Exception) {
+        } catch (e: IOException) {
+            logger.warn(e) { "Failed to extract method parameters from Java source: $sourcePath" }
+            emptyMap()
+        } catch (e: SecurityException) {
             logger.warn(e) { "Failed to extract method parameters from Java source: $sourcePath" }
             emptyMap()
         }
@@ -445,7 +459,8 @@ class JavaSourceInspector internal constructor(private val parserFactory: () -> 
             result
         } catch (cancelled: CancellationException) {
             throw cancelled
-        } catch (e: Exception) {
+        } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
+            // JavaParser boundary: third-party sources may trigger unexpected parser runtime errors
             logger.warn(e) { "Failed to extract method parameters from $className" }
             emptyMap()
         }

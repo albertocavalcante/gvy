@@ -19,6 +19,8 @@ import kotlinx.coroutines.job
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.net.URI
+import java.net.URISyntaxException
+import java.nio.file.InvalidPathException
 import java.nio.file.Path
 import java.util.concurrent.CompletableFuture
 
@@ -128,7 +130,13 @@ class DependencyRequestHandler(
         } else {
             File(workspaceUri).toPath()
         }
-    } catch (e: Exception) {
+    } catch (e: URISyntaxException) {
+        logger.warn(e) { "Failed to resolve workspace URI: $workspaceUri" }
+        null
+    } catch (e: IllegalArgumentException) {
+        logger.warn(e) { "Failed to resolve workspace URI: $workspaceUri" }
+        null
+    } catch (e: InvalidPathException) {
         logger.warn(e) { "Failed to resolve workspace URI: $workspaceUri" }
         null
     }

@@ -53,6 +53,18 @@ import java.io.Closeable
 import java.net.URI
 
 /**
+ * Request parameters for computing contextual completions at a cursor position.
+ */
+data class ContextualCompletionRequest(
+    val uri: String,
+    val line: Int,
+    val character: Int,
+    val compilationService: GroovyCompilationService,
+    val semantics: GroovySemantics,
+    val content: String,
+)
+
+/**
  * Context for completion operations.
  */
 data class CompletionContext(
@@ -102,6 +114,7 @@ object CompletionProvider {
     /**
      * Get contextual completions based on AST analysis.
      */
+    @Suppress("LongParameterList") // Public API overload preserved for callers; prefer ContextualCompletionRequest
     suspend fun getContextualCompletions(
         uri: String,
         line: Int,
@@ -109,13 +122,24 @@ object CompletionProvider {
         compilationService: GroovyCompilationService,
         semantics: GroovySemantics,
         content: String,
-    ): List<CompletionItem> {
-        val uriObj = URI.create(uri)
+    ): List<CompletionItem> = getContextualCompletions(
+        ContextualCompletionRequest(uri, line, character, compilationService, semantics, content),
+    )
+
+    /**
+     * Get contextual completions based on AST analysis.
+     */
+    suspend fun getContextualCompletions(request: ContextualCompletionRequest): List<CompletionItem> {
+        val uriObj = URI.create(request.uri)
+        val compilationService = request.compilationService
+        val content = request.content
+        val line = request.line
+        val character = request.character
         val source = compilationService.captureCompletion(uriObj, content) ?: return emptyList()
-        RepairRequest(source, line, character, compilationService, content).use { request ->
+        RepairRequest(source, line, character, compilationService, content).use { repairRequest ->
             val items = try {
-                val result = request.choose() ?: return emptyList()
-                val selectedItems = request.lockFor(result).withLock {
+                val result = repairRequest.choose() ?: return emptyList()
+                val selectedItems = repairRequest.lockFor(result).withLock {
                     val ast = result.ast
                     val repairedPreviousLine = CompletionContextDetector.repairsPreviousLineAssignment(content, line)
                     val contentTokenIndex = if (repairedPreviousLine) {
@@ -142,7 +166,7 @@ object CompletionProvider {
                                 tokenIndex = contentTokenIndex,
                                 compilationService = compilationService,
                                 content = content,
-                                semantics = semantics,
+                                semantics = request.semantics,
                                 moduleNode = ast,
                                 workspaceSymbolIndex = compilationService.getWorkspaceSymbolIndex(),
                                 reliableSource = result.isSuccessful && !result.outcome.isDegraded,
@@ -151,14 +175,14 @@ object CompletionProvider {
                     }
                 }
                 currentCoroutineContext().ensureActive()
-                if (request.isCurrent()) request.remember(result)
+                if (repairRequest.isCurrent()) repairRequest.remember(result)
                 selectedItems
             } catch (e: CompilationFailedException) {
                 logger.debug { "AST analysis failed for completion at $line:$character: ${e.message}" }
                 buildFallbackCompletions(uriObj, content, Position(line, character), null, compilationService)
             }
             currentCoroutineContext().ensureActive()
-            return if (request.isCurrent()) items else emptyList()
+            return if (repairRequest.isCurrent()) items else emptyList()
         }
     }
 

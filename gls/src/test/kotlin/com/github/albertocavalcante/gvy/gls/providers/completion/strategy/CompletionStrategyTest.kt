@@ -87,7 +87,7 @@ class CompletionStrategyTest {
         val context = mockk<CompletionStrategyContext>(relaxed = true)
 
         val throwingStrategy = CompletionStrategy {
-            throw RuntimeException("Test exception")
+            throw IllegalStateException("Test exception")
         }
         val workingStrategy = CompletionStrategy {
             CompletionStrategy.found(listOf(CompletionItem().apply { label = "item1" }))

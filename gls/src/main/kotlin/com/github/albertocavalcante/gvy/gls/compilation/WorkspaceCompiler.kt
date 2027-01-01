@@ -266,7 +266,8 @@ class WorkspaceCompiler(
             job.ensureActive()
             result.ast?.classes?.let(DeclaredClasses::of)
         }
-    } catch (e: Exception) {
+    } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
+        // Worker conversion boundary: skip unreadable or broken files during workspace class scan
         rethrowIfCancellationOrError(e)
         logger.warn(e) { "Cannot read the classes of $source" }
         null
@@ -369,7 +370,8 @@ class WorkspaceCompiler(
                 job.ensureActive()
                 publishResult(publication, content, parseResult)
             }
-        } catch (e: Exception) {
+        } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
+            // Worker compilation boundary: isolate single-file compiler failures within workspace indexing
             rethrowIfCancellationOrError(e) // cancellation is not a compile error of this file
             logger.error(e) { "Exception compiling $uri" }
             semanticAnalysisFailure(uri, e.message ?: "Unknown error: ${e.javaClass.simpleName}")

@@ -117,10 +117,6 @@ object GroovySemanticTokenProvider {
             )
         } catch (error: CancellationException) {
             throw error
-        } catch (e: NullPointerException) {
-            logger.error(e) { "Null pointer encountered while generating semantic tokens for $uri: ${e.message}" }
-        } catch (e: IndexOutOfBoundsException) {
-            logger.error(e) { "Index out of bounds while generating semantic tokens for $uri: ${e.message}" }
         } catch (e: IllegalStateException) {
             logger.error(e) { "Illegal state while generating semantic tokens for $uri: ${e.message}" }
         } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {

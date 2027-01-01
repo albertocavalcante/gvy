@@ -41,7 +41,7 @@ class GroovySourceResolverTest {
         fun hasGroovy(): Boolean = try {
             Class.forName("groovy.lang.GroovySystem")
             true
-        } catch (e: ClassNotFoundException) {
+        } catch (_: ClassNotFoundException) {
             false
         }
     }
