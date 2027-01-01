@@ -90,6 +90,32 @@ class JenkinsPluginConfigurationTest {
     }
 
     @Test
+    fun `parsePluginsFile - parses inline comments optional versions and url entries`() {
+        val pluginsFile = tempDir.resolve("plugins.txt")
+        Files.writeString(
+            pluginsFile,
+            """
+            git:5.0 # pinned
+            workflow-job # latest
+            credentials
+            docker-workflow:5.0:https://example.com/git.hpi
+            """.trimIndent(),
+        )
+
+        val plugins = config.parsePluginsFile(pluginsFile)
+
+        assertEquals(
+            listOf(
+                JenkinsPluginConfiguration.PluginEntry("git", "5.0"),
+                JenkinsPluginConfiguration.PluginEntry("workflow-job", null),
+                JenkinsPluginConfiguration.PluginEntry("credentials", null),
+                JenkinsPluginConfiguration.PluginEntry("docker-workflow", "5.0"),
+            ),
+            plugins,
+        )
+    }
+
+    @Test
     fun `toMavenCoordinates - kubernetes uses correct group`() {
         val plugin = JenkinsPluginConfiguration.PluginEntry("kubernetes", "1.30.0")
         val coords = plugin.toMavenCoordinates()

@@ -264,6 +264,7 @@ class ProjectStartupManager(
         val start = resolutionStart.value ?: return
         val manager = dependencyManager ?: return
         manager.reset()
+        workspaceIndexer.cancel()
         val liveConfig = compilationService.serverConfiguration
         val context = CompletionCallbackContext(
             workspaceRoot = start.workspaceRoot,
@@ -641,6 +642,7 @@ class ProjectStartupManager(
 
     fun shutdown() {
         dependencyManager?.cancel()
+        workspaceIndexer.cancel()
         strategyRegistry.shutdown()
     }
 }

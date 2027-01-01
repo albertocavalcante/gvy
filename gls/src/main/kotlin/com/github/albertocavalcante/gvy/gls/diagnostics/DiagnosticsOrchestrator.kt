@@ -58,6 +58,7 @@ class DiagnosticsOrchestrator(
     private val client: () -> LanguageClient?,
     private val debounceMillis: Long = DEFAULT_DIAGNOSTICS_DEBOUNCE_MS,
     private val documentAnalysisSupported: () -> Boolean = { false },
+    private val configurationDiskHash: (URI) -> String? = ::diskConfigurationHash,
 ) {
     private val logger = KotlinLogging.logger {}
     private data class Runtime(
@@ -283,7 +284,8 @@ class DiagnosticsOrchestrator(
         val collected = run.settings.service.collectDiagnostics(run.uri, run.snapshot.content, result)
         run.pendingParser = null
         scope.ensureActive()
-        val candidates = configurationCandidates(documentProvider, run.uri, collected.diagnostics)
+        val candidates =
+            configurationCandidates(documentProvider, run.uri, collected.diagnostics, configurationDiskHash)
         val allDiagnostics =
             publishFinalDiagnostics(
                 run,
@@ -513,12 +515,15 @@ class DiagnosticsOrchestrator(
         candidates: List<ConfigurationCandidate>,
     ): List<Diagnostic>? {
         val recipient = client() ?: return null
+        if (documentProvider.getSnapshot(run.uri) !== run.snapshot) return null
+        val closedDiskHashes = hashClosedConfigurationCandidates(candidates, configurationDiskHash)
         var published: List<Diagnostic>? = null
         val pending = mutableListOf<PendingPublication>()
         documentProvider.withCurrentSnapshot(run.uri, run.snapshot) {
-            // The lifecycle lock covers the source and every open configuration. Filesystem reads are bounded
-            // and happen before publicationLock; a watched-file event invalidates this run's runtime generation.
-            val valid = currentConfigurationCandidates(documentProvider, candidates)
+            // The lifecycle lock covers the source and every open configuration. Closed configuration disk
+            // hashing already ran before entering the lock; a watched-file event invalidates this run's
+            // runtime generation.
+            val valid = currentConfigurationCandidates(documentProvider, candidates, closedDiskHashes)
             val filtered = filterConfigurationDiagnostics(providerDiagnostics, valid)
             val presented = consolidateProviderFailures(filtered, failures)
             val all = parserDiagnostics + presented

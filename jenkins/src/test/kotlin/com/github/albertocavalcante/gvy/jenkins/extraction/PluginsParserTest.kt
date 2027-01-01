@@ -133,6 +133,24 @@ class PluginsParserTest {
             assertThat(plugins[0].id).isEqualTo("workflow-basic-steps")
             assertThat(plugins[0].version).isEqualTo("latest")
         }
+
+        @Test
+        fun `parses pinned inline comment and custom url entries`(@TempDir tempDir: Path) {
+            val pluginsTxt = tempDir.resolve("plugins.txt")
+            pluginsTxt.writeText(
+                """
+                git:5.0 # pinned
+                docker-workflow:5.0:https://example.com/git.hpi
+                """.trimIndent(),
+            )
+
+            val plugins = PluginsParser.parse(pluginsTxt)
+
+            assertThat(plugins).containsExactly(
+                PluginSpec(id = "git", version = "5.0"),
+                PluginSpec(id = "docker-workflow", version = "5.0"),
+            )
+        }
     }
 
     @Nested
@@ -177,6 +195,15 @@ class PluginsParserTest {
 
     @Nested
     inner class `Edge Cases` {
+
+        @Test
+        fun `rejects entries missing a version`(@TempDir tempDir: Path) {
+            val pluginsTxt = tempDir.resolve("plugins.txt")
+            listOf("git # latest", "git", "git:", "git::https://example.com/git.hpi").forEach { entry ->
+                pluginsTxt.writeText(entry)
+                assertFailsWith<IllegalArgumentException> { PluginsParser.parse(pluginsTxt) }
+            }
+        }
 
         @Test
         fun `rejects invalid plugin coordinate segments`(@TempDir tempDir: Path) {

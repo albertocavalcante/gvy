@@ -3,6 +3,7 @@
 
 package com.github.albertocavalcante.gvy.jenkins.extraction
 
+import com.github.albertocavalcante.gvy.jenkins.plugins.PluginsTxtLineParser
 import java.nio.file.Path
 import kotlin.io.path.readLines
 
@@ -40,24 +41,19 @@ object PluginsParser {
      * @return List of PluginSpec in the order they appear in the file
      */
     fun parse(path: Path): List<PluginSpec> = path.readLines()
-        .map { it.trim() }
-        .filter { it.isNotBlank() }
-        .filterNot { it.startsWith("#") }
-        .map { line -> parseLine(line) }
+        .mapNotNull { line ->
+            if (PluginsTxtLineParser.stripComment(line).isEmpty()) return@mapNotNull null
+            parseLine(line)
+        }
 
     private fun parseLine(line: String): PluginSpec {
-        // Handle inline comments: "plugin:version # comment"
-        val effectiveLine = line.substringBefore('#').trim()
-
-        val parts = effectiveLine.split(':')
-        require(parts.size == 2) {
+        val entry = PluginsTxtLineParser.parseLine(line)
+        require(entry != null && entry.version != null) {
             "Invalid plugin format: '$line'. Expected format: plugin-id:version"
         }
 
-        val id = parts[0].trim()
-        val version = parts[1].trim()
-        validatePluginCoordinates(id, version)
-        return PluginSpec(id, version)
+        validatePluginCoordinates(entry.name, entry.version)
+        return PluginSpec(entry.name, entry.version)
     }
 }
 

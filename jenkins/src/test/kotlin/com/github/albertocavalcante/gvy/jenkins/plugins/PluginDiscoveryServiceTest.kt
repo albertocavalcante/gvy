@@ -180,6 +180,27 @@ class PluginDiscoveryServiceTest {
     }
 
     @Test
+    fun `should strip inline comments and support shared plugins txt formats`() {
+        createPluginsTxt(
+            """
+            git:5.0 # pinned
+            workflow-job # latest
+            credentials
+            docker-workflow:5.0:https://example.com/git.hpi
+            """.trimIndent(),
+        )
+
+        val service = PluginDiscoveryService(tempDir, PluginConfiguration(includeDefaultPlugins = false))
+        val plugins = service.discoverPlugins().associateBy { it.shortName }
+
+        assertEquals(setOf("git", "workflow-job", "credentials", "docker-workflow"), plugins.keys)
+        assertEquals("5.0", plugins["git"]?.version)
+        assertEquals(null, plugins["workflow-job"]?.version)
+        assertEquals(null, plugins["credentials"]?.version)
+        assertEquals("5.0", plugins["docker-workflow"]?.version)
+    }
+
+    @Test
     fun `should find plugins txt in subdirectories`() {
         val jenkinsDir = tempDir.resolve("jenkins")
         Files.createDirectories(jenkinsDir)
