@@ -3,10 +3,15 @@
 
 import {
   ExtensionContext,
+  CancellationTokenSource,
+  Location,
   commands,
   Disposable,
   window,
+  workspace,
   Uri,
+  Position,
+  Selection,
   ProgressLocation,
   version,
 } from "vscode";
@@ -16,11 +21,33 @@ import { ExecuteCommandRequest } from "vscode-languageclient";
 import { UpdateService } from "../features/update/UpdateService";
 import { showStatusMenu, getStatusBarManager } from "../ui/statusBar";
 import { toggleDebugLogs, selectLogLevel } from "./logLevel";
-import { RETRY_DEPENDENCY_RESOLUTION } from "./constants";
+import {
+  FIND_IMPLEMENTATIONS_AT_LOCATION_COMMAND,
+  FIND_REFERENCES_AT_LOCATION_COMMAND,
+  NAVIGATE_TO_LOCATION_COMMAND,
+  NAVIGATE_TO_SUPER_METHOD_COMMAND,
+  NAVIGATE_TO_TYPE_DEFINITION_COMMAND,
+  RETRY_DEPENDENCY_RESOLUTION,
+  SHOW_EXPRESSION_TYPE_COMMAND,
+} from "./constants";
+import {
+  executeFindImplementationsAtLocation,
+  executeFindReferencesAtLocation,
+  executeNavigateToLocation,
+} from "./navigateToLocation";
+import { executeShowExpressionType } from "./showExpressionType";
 import { registerJavaCommands } from "../java/commands";
 
 // Re-export command constants for backward compatibility
-export { RETRY_DEPENDENCY_RESOLUTION } from "./constants";
+export {
+  RETRY_DEPENDENCY_RESOLUTION,
+  NAVIGATE_TO_LOCATION_COMMAND,
+  NAVIGATE_TO_TYPE_DEFINITION_COMMAND,
+  NAVIGATE_TO_SUPER_METHOD_COMMAND,
+  FIND_IMPLEMENTATIONS_AT_LOCATION_COMMAND,
+  FIND_REFERENCES_AT_LOCATION_COMMAND,
+  SHOW_EXPRESSION_TYPE_COMMAND,
+} from "./constants";
 
 let updateService: UpdateService | null = null;
 let serverOutputChannel: import("vscode").OutputChannel | null = null;
@@ -243,6 +270,64 @@ export function registerCommands(
     },
   );
   disposables.push(retryDependencyResolutionCommand);
+
+  // Register validated hover navigation and position-bound provider commands (internal)
+  const locationCommandDeps = {
+    workspace,
+    window,
+    commands,
+    Uri,
+    Position,
+    Selection,
+    Location,
+  };
+  const navigateToLocationCommand = commands.registerCommand(
+    NAVIGATE_TO_LOCATION_COMMAND,
+    async (args: unknown) =>
+      executeNavigateToLocation(args, locationCommandDeps),
+  );
+  disposables.push(navigateToLocationCommand);
+
+  const navigateToTypeDefinitionCommand = commands.registerCommand(
+    NAVIGATE_TO_TYPE_DEFINITION_COMMAND,
+    async (args: unknown) =>
+      executeNavigateToLocation(args, locationCommandDeps),
+  );
+  disposables.push(navigateToTypeDefinitionCommand);
+
+  const navigateToSuperMethodCommand = commands.registerCommand(
+    NAVIGATE_TO_SUPER_METHOD_COMMAND,
+    async (args: unknown) =>
+      executeNavigateToLocation(args, locationCommandDeps),
+  );
+  disposables.push(navigateToSuperMethodCommand);
+
+  const findImplementationsAtLocationCommand = commands.registerCommand(
+    FIND_IMPLEMENTATIONS_AT_LOCATION_COMMAND,
+    async (args: unknown) =>
+      executeFindImplementationsAtLocation(args, locationCommandDeps),
+  );
+  disposables.push(findImplementationsAtLocationCommand);
+
+  const findReferencesAtLocationCommand = commands.registerCommand(
+    FIND_REFERENCES_AT_LOCATION_COMMAND,
+    async (args: unknown) =>
+      executeFindReferencesAtLocation(args, locationCommandDeps),
+  );
+  disposables.push(findReferencesAtLocationCommand);
+
+  // Register expression type inspection command (literal kept for manifest.test.ts regex check)
+  const showExpressionTypeCommand = commands.registerCommand(
+    "groovy.showExpressionType" satisfies typeof SHOW_EXPRESSION_TYPE_COMMAND,
+    async () =>
+      executeShowExpressionType({
+        window,
+        getClient,
+        requestInitialStart,
+        createCancellationTokenSource: () => new CancellationTokenSource(),
+      }),
+  );
+  disposables.push(showExpressionTypeCommand);
 
   // Register Java-related commands (configureJava, addFoojayResolver)
   registerJavaCommands(context);

@@ -122,6 +122,16 @@ export const CLIENT_ONLY_SETTINGS: readonly string[] = [
   "ai.tools.allowed",
   "codelens.test.enabled",
   "codelens.test.source",
+  "hover.enabled",
+  "hover.themeColors.enable",
+  "hover.selectionRange.enable",
+  "hover.actions.enable",
+  "hover.actions.run.enable",
+  "hover.actions.gotoTypeDef.enable",
+  "hover.actions.superMethod.enable",
+  "hover.actions.implementations.enable",
+  "hover.actions.references.enable",
+  "hover.actions.showAst.enable",
 ];
 
 function affectsAny(

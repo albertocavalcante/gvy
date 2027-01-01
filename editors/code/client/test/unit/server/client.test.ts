@@ -58,6 +58,16 @@ class TestEvent<T> {
 
 interface FakeClientOptions {
   middleware?: {
+    provideHover?: (
+      document: unknown,
+      position: unknown,
+      token: TestToken,
+      next: (
+        document: unknown,
+        position: unknown,
+        token: TestToken,
+      ) => Promise<unknown>,
+    ) => Promise<unknown>;
     provideCodeLenses?: (
       document: TestDocument,
       token: TestToken,
@@ -263,6 +273,27 @@ describe("server/client lifecycle", () => {
       },
       commands: { executeCommand: sinon.stub() },
       Uri: { parse: (s: string) => s },
+      MarkdownString: class {
+        isTrusted?: boolean | { readonly enabledCommands: readonly string[] } =
+          false;
+        supportHtml = false;
+        supportThemeIcons = false;
+        constructor(public value: string) {}
+      },
+      Range: class {
+        constructor(
+          public startLine: number,
+          public startCharacter: number,
+          public endLine: number,
+          public endCharacter: number,
+        ) {}
+      },
+      Hover: class {
+        constructor(
+          public contents: unknown,
+          public range?: unknown,
+        ) {}
+      },
     };
 
     mkdirSync = sinon.stub();
@@ -1610,5 +1641,96 @@ describe("server/client lifecycle", () => {
     } finally {
       mod.setTestDebugSupported(false);
     }
+  });
+
+  it("advertises static experimental.groovyHover client capabilities and wires provideHover middleware", async () => {
+    await mod.startClient();
+    const [client] = FakeClient.instances;
+
+    // Verify fillClientCapabilities advertises static groovyHover capability
+    assert.ok(client.registerFeature.calledOnce);
+    const feature = client.registerFeature.firstCall.args[0] as {
+      fillClientCapabilities: (caps: Record<string, unknown>) => void;
+    };
+    const capabilities: Record<string, unknown> = {};
+    feature.fillClientCapabilities(capabilities);
+    const experimental = capabilities.experimental as {
+      groovyDocumentAnalysis?: unknown;
+      groovyHover?: {
+        trustIsolatedParts?: unknown;
+        themeColors?: unknown;
+        rangeHover?: unknown;
+        actions?: unknown;
+        allowedActionCommands?: string[];
+      };
+    };
+    assert.strictEqual(experimental.groovyDocumentAnalysis, true);
+    assert.strictEqual(experimental.groovyHover?.trustIsolatedParts, true);
+    assert.strictEqual(experimental.groovyHover?.themeColors, true);
+    assert.strictEqual(experimental.groovyHover?.rangeHover, true);
+    assert.strictEqual(experimental.groovyHover?.actions, true);
+    assert.ok(
+      experimental.groovyHover?.allowedActionCommands?.includes(
+        "gvy.navigateToLocation",
+      ),
+    );
+
+    // Verify provideHover middleware isolates trust on returned hover contents
+    const provideHover = client.clientOptions.middleware?.provideHover;
+    assert.ok(provideHover, "provideHover middleware must be defined");
+
+    const doc = { uri: { toString: () => "file:///w/Main.groovy" } };
+    const pos = { line: 0, character: 1 };
+    const token: TestToken = { isCancellationRequested: false };
+
+    // Legacy single-part hover stays strictly untrusted
+    const legacyHover = (await provideHover(doc, pos, token, async () => ({
+      contents: [{ value: "```groovy\nint x\n```\n\nDocs" }],
+    }))) as {
+      contents: Array<{
+        value: string;
+        isTrusted: unknown;
+        supportHtml: boolean;
+      }>;
+    };
+    assert.strictEqual(legacyHover.contents.length, 1);
+    assert.strictEqual(legacyHover.contents[0].isTrusted, false);
+    assert.strictEqual(legacyHover.contents[0].supportHtml, false);
+
+    // Server advertising trustIsolatedParts gets 3-part isolation & gates groovy.test.debug
+    client.initializeResult = {
+      capabilities: {
+        experimental: {
+          groovyHover: { trustIsolatedParts: true, rangeHover: false },
+        },
+      },
+    };
+    const richHover = (await provideHover(doc, pos, token, async () => ({
+      contents: [
+        { value: "```groovy\nvoid test()\n```" },
+        { value: "Untrusted docs" },
+        {
+          value:
+            '[Run](command:groovy.test.run "Run test") · [Debug](command:groovy.test.debug "Debug test")',
+        },
+      ],
+    }))) as {
+      contents: Array<{
+        value: string;
+        isTrusted: unknown;
+        supportHtml: boolean;
+        supportThemeIcons: boolean;
+      }>;
+    };
+    assert.strictEqual(richHover.contents.length, 3);
+    assert.deepStrictEqual(richHover.contents[0].isTrusted, {
+      enabledCommands: [],
+    });
+    assert.strictEqual(richHover.contents[1].isTrusted, false);
+    assert.strictEqual(
+      richHover.contents[2].value,
+      '[Run](command:groovy.test.run "Run test")',
+    );
+    assert.strictEqual(richHover.contents[2].supportThemeIcons, true);
   });
 });

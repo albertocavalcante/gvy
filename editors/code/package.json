@@ -192,6 +192,10 @@
         "category": "View"
       },
       {
+        "command": "groovy.showExpressionType",
+        "title": "Groovy: Show Expression Type"
+      },
+      {
         "command": "groovy.configureJava",
         "title": "Groovy: Configure Java Runtime",
         "icon": "$(coffee)"
@@ -735,6 +739,56 @@
           "type": "boolean",
           "default": true,
           "description": "Enable/disable code formatting for Groovy files"
+        },
+        "groovy.hover.enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Enable hover tooltips for Groovy files."
+        },
+        "groovy.hover.themeColors.enable": {
+          "type": "boolean",
+          "default": true,
+          "description": "Use VS Code theme color accents in hover headers while keeping documentation trust-isolated. Applies when the connected language server supports trust-isolated hover parts."
+        },
+        "groovy.hover.selectionRange.enable": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show expression type hover for short selected expressions (up to 3 lines and 200 characters). Applies when the connected language server supports range hover."
+        },
+        "groovy.hover.actions.enable": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show quick action links in the hover footer. Applies when the connected language server supports trust-isolated hover parts."
+        },
+        "groovy.hover.actions.run.enable": {
+          "type": "boolean",
+          "default": true,
+          "description": "Include Run and Debug action links in hover tooltips for runnable scripts and tests. Applies when the connected language server supports trust-isolated hover parts."
+        },
+        "groovy.hover.actions.gotoTypeDef.enable": {
+          "type": "boolean",
+          "default": true,
+          "description": "Include Go to Type Definition action links in hover tooltips. Applies when the connected language server supports trust-isolated hover parts."
+        },
+        "groovy.hover.actions.superMethod.enable": {
+          "type": "boolean",
+          "default": true,
+          "description": "Include Go to Super Method action links in hover tooltips for overriding methods. Applies when the connected language server supports trust-isolated hover parts."
+        },
+        "groovy.hover.actions.implementations.enable": {
+          "type": "boolean",
+          "default": true,
+          "description": "Include Implementations action links in hover tooltips. Applies when the connected language server supports trust-isolated hover parts."
+        },
+        "groovy.hover.actions.references.enable": {
+          "type": "boolean",
+          "default": true,
+          "description": "Include References action links in hover tooltips. Applies when the connected language server supports trust-isolated hover parts."
+        },
+        "groovy.hover.actions.showAst.enable": {
+          "type": "boolean",
+          "default": false,
+          "description": "Include a Show AST action link in hover tooltips. Applies when the connected language server supports trust-isolated hover parts."
         },
         "groovy.compilation.mode": {
           "type": "string",

@@ -48,6 +48,11 @@ import {
   ClientDiagnosticSink,
   DiagnosticContext,
 } from "../utils/clientDiagnostics";
+import {
+  buildGroovyHoverClientCapabilities,
+  createHoverMiddleware,
+  type HoverFeatureSettings,
+} from "../features/hover/hoverTrust";
 
 /**
  * Jenkins shared library configuration
@@ -592,6 +597,35 @@ function getTraceOutputChannel(): vscode.LogOutputChannel {
   return traceOutputChannel;
 }
 
+function getHoverFeatureSettings(): HoverFeatureSettings {
+  const config = workspace.getConfiguration("groovy");
+  return {
+    enabled: config.get<boolean>("hover.enabled", true),
+    themeColors: config.get<boolean>("hover.themeColors.enable", true),
+    selectionRange: config.get<boolean>("hover.selectionRange.enable", true),
+    actionsEnabled: config.get<boolean>("hover.actions.enable", true),
+    runActionsEnabled: config.get<boolean>("hover.actions.run.enable", true),
+    testDebugSupported,
+    gotoTypeDefEnabled: config.get<boolean>(
+      "hover.actions.gotoTypeDef.enable",
+      true,
+    ),
+    superMethodEnabled: config.get<boolean>(
+      "hover.actions.superMethod.enable",
+      true,
+    ),
+    implementationsEnabled: config.get<boolean>(
+      "hover.actions.implementations.enable",
+      true,
+    ),
+    referencesEnabled: config.get<boolean>(
+      "hover.actions.references.enable",
+      true,
+    ),
+    showAstEnabled: config.get<boolean>("hover.actions.showAst.enable", false),
+  };
+}
+
 function createClientOptions(
   fileWatcher: vscode.FileSystemWatcher,
   isCurrentClient: () => boolean,
@@ -604,6 +638,17 @@ function createClientOptions(
     vscode.CancellationToken,
     { uri: string; token: vscode.CancellationToken; isCurrent: () => boolean }
   >();
+  const provideHover = createHoverMiddleware({
+    getClient: () => client,
+    getHoverSettings: getHoverFeatureSettings,
+    getActiveTextEditor: () => window.activeTextEditor,
+    factories: {
+      createMarkdownString: (value) => new vscode.MarkdownString(value),
+      createRange: (startLine, startCharacter, endLine, endCharacter) =>
+        new vscode.Range(startLine, startCharacter, endLine, endCharacter),
+      createHover: (contents, range) => new vscode.Hover(contents, range),
+    },
+  });
   const clientOptions: LanguageClientOptions = {
     // Register the server for Groovy and Jenkinsfile documents
     documentSelector: [
@@ -618,6 +663,7 @@ function createClientOptions(
     },
     initializationOptions: buildInitializationOptions(executionAuthority),
     middleware: {
+      provideHover,
       // TODO(#3032): Gate resolved debug lenses if the server adds lazy CodeLens resolution.
       provideCodeLenses: async (document, token, next) => {
         const lenses = await next(document, token);
@@ -878,6 +924,7 @@ async function doStart(): Promise<void> {
         capabilities.experimental = {
           ...capabilities.experimental,
           groovyDocumentAnalysis: true,
+          groovyHover: buildGroovyHoverClientCapabilities(),
         };
       },
       initialize: () => {},

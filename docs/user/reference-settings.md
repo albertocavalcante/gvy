@@ -9,7 +9,7 @@ These entries come from extension manifests. Manifest declarations alone cannot 
 
 ## Current checkout
 
-Contributes SHA-256 `99a8797c9cec599bae0c1265734757ae551fa83e572097363418f482ef07e845`.
+Contributes SHA-256 `6ee5d9f090f6b3e62e5d4b456eba223453364e84f22b4c73ffa3f7148e969dcc`.
 
 For each setting, the first observed tag is the earliest inspected source manifest at `editors/code/package.json`. It
 can predate working runtime support. The example shows JSON for settings.json. Replace sample paths with actual paths. A
@@ -242,6 +242,105 @@ dependencies stay out of `main`). Runs one more Gradle Tooling API operation per
 appears later. Can only be set in user (or remote machine) settings, because it runs the build's configuration.
 
 **Example** `{"groovy.gradle.targetClasspaths.enabled":false}`
+
+### groovy.hover.actions.enable
+
+**Type** boolean. **Default** `true`. **Scope** No manifest scope. **First observed tag** No tagged declaration
+verified.
+
+Show quick action links in the hover footer. Applies when the connected language server supports trust-isolated hover
+parts.
+
+**Example** `{"groovy.hover.actions.enable":true}`
+
+### groovy.hover.actions.gotoTypeDef.enable
+
+**Type** boolean. **Default** `true`. **Scope** No manifest scope. **First observed tag** No tagged declaration
+verified.
+
+Include Go to Type Definition action links in hover tooltips. Applies when the connected language server supports
+trust-isolated hover parts.
+
+**Example** `{"groovy.hover.actions.gotoTypeDef.enable":true}`
+
+### groovy.hover.actions.implementations.enable
+
+**Type** boolean. **Default** `true`. **Scope** No manifest scope. **First observed tag** No tagged declaration
+verified.
+
+Include Implementations action links in hover tooltips. Applies when the connected language server supports
+trust-isolated hover parts.
+
+**Example** `{"groovy.hover.actions.implementations.enable":true}`
+
+### groovy.hover.actions.references.enable
+
+**Type** boolean. **Default** `true`. **Scope** No manifest scope. **First observed tag** No tagged declaration
+verified.
+
+Include References action links in hover tooltips. Applies when the connected language server supports trust-isolated
+hover parts.
+
+**Example** `{"groovy.hover.actions.references.enable":true}`
+
+### groovy.hover.actions.run.enable
+
+**Type** boolean. **Default** `true`. **Scope** No manifest scope. **First observed tag** No tagged declaration
+verified.
+
+Include Run and Debug action links in hover tooltips for runnable scripts and tests. Applies when the connected language
+server supports trust-isolated hover parts.
+
+**Example** `{"groovy.hover.actions.run.enable":true}`
+
+### groovy.hover.actions.showAst.enable
+
+**Type** boolean. **Default** `false`. **Scope** No manifest scope. **First observed tag** No tagged declaration
+verified.
+
+Include a Show AST action link in hover tooltips. Applies when the connected language server supports trust-isolated
+hover parts.
+
+**Example** `{"groovy.hover.actions.showAst.enable":false}`
+
+### groovy.hover.actions.superMethod.enable
+
+**Type** boolean. **Default** `true`. **Scope** No manifest scope. **First observed tag** No tagged declaration
+verified.
+
+Include Go to Super Method action links in hover tooltips for overriding methods. Applies when the connected language
+server supports trust-isolated hover parts.
+
+**Example** `{"groovy.hover.actions.superMethod.enable":true}`
+
+### groovy.hover.enabled
+
+**Type** boolean. **Default** `true`. **Scope** No manifest scope. **First observed tag** No tagged declaration
+verified.
+
+Enable hover tooltips for Groovy files.
+
+**Example** `{"groovy.hover.enabled":true}`
+
+### groovy.hover.selectionRange.enable
+
+**Type** boolean. **Default** `true`. **Scope** No manifest scope. **First observed tag** No tagged declaration
+verified.
+
+Show expression type hover for short selected expressions (up to 3 lines and 200 characters). Applies when the connected
+language server supports range hover.
+
+**Example** `{"groovy.hover.selectionRange.enable":true}`
+
+### groovy.hover.themeColors.enable
+
+**Type** boolean. **Default** `true`. **Scope** No manifest scope. **First observed tag** No tagged declaration
+verified.
+
+Use VS Code theme color accents in hover headers while keeping documentation trust-isolated. Applies when the connected
+language server supports trust-isolated hover parts.
+
+**Example** `{"groovy.hover.themeColors.enable":true}`
 
 ### groovy.java.home
 

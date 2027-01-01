@@ -93,6 +93,21 @@ describe("server settings map", () => {
     );
   });
 
+  it("does not forward client-enforced groovy.hover.* settings to the server map", () => {
+    configured["hover.themeColors.enable"] = false;
+    configured["hover.selectionRange.enable"] = false;
+    configured["hover.actions.enable"] = false;
+    configured["hover.actions.showAst.enable"] = true;
+    const settings = client.buildServerSettingsMap();
+    for (const key of Object.keys(settings)) {
+      assert.strictEqual(
+        key.startsWith("groovy.hover."),
+        false,
+        `client-only hover setting ${key} must not be forwarded to the server`,
+      );
+    }
+  });
+
   it("does not forward retired groovy.repl.* settings", () => {
     configured["repl.enabled"] = true;
     configured["repl.maxSessions"] = 5;
