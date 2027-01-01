@@ -120,9 +120,23 @@ class GdslContributor(val context: GdslContext) {
         // NOTE: During GDSL parsing, we capture all contributions regardless of runtime context,
         // but we still record the requested call name so downstream tooling can make deterministic
         // decisions (e.g. treating Jenkins `closureScope` + `enclosingCall('node')` as node-only).
-        // TODO: Track nested enclosing call stacks rather than a single last-seen value.
         lastEnclosingCall = methodName
         return true
+    }
+
+    /**
+     * Applies [methodName] as the enclosing call only while [block] runs, restoring the previous
+     * enclosing call afterward so contributions outside an `if (enclosingCall(...))` block do not
+     * inherit its scope.
+     */
+    internal fun withEnclosingCall(methodName: String, block: () -> Unit) {
+        val previous = lastEnclosingCall
+        lastEnclosingCall = methodName
+        try {
+            block()
+        } finally {
+            lastEnclosingCall = previous
+        }
     }
 
     /**

@@ -255,5 +255,76 @@ class GdslExecutorTest {
             assertThat(result.methods).hasSize(2)
             assertThat(result.methods.map { it.name }).containsExactly("sh", "bat")
         }
+
+        @Test
+        fun `enclosingCall in if condition applies scope only inside the if block`() {
+            val script = """
+                def nodeCtx = context(scope: closureScope())
+                contributor(nodeCtx) {
+                    if (enclosingCall('node')) {
+                        method(name: 'sh', type: 'Object')
+                    }
+                    method(name: 'afterNode', type: 'Object')
+                }
+            """.trimIndent()
+
+            val result = executor.executeAndCapture(script, "enclosing-direct.gdsl")
+
+            assertThat(result.success).isTrue()
+            val byName = result.methods.associateBy { it.name }
+            assertThat(byName.getValue("sh").enclosingCall).isEqualTo("node")
+            assertThat(byName.getValue("afterNode").enclosingCall).isNull()
+        }
+
+        @Test
+        fun `local enclosingCall variable applies scope only inside guarding if block without leaking`() {
+            val script = """
+                def nodeCtx = context(scope: closureScope())
+                contributor(nodeCtx) {
+                    def call = enclosingCall('node')
+                    method(name: 'beforeIf', type: 'Object')
+                    if (call) {
+                        method(name: 'insideIf', type: 'Object')
+                        property(name: 'insideProp', type: 'java.lang.String')
+                    }
+                    method(name: 'afterIf', type: 'Object')
+                    property(name: 'afterProp', type: 'java.lang.String')
+                }
+            """.trimIndent()
+
+            val result = executor.executeAndCapture(script, "enclosing-local.gdsl")
+
+            assertThat(result.success).isTrue()
+            val methodsByName = result.methods.associateBy { it.name }
+            val propsByName = result.properties.associateBy { it.name }
+            assertThat(methodsByName.getValue("beforeIf").enclosingCall).isNull()
+            assertThat(methodsByName.getValue("insideIf").enclosingCall).isEqualTo("node")
+            assertThat(propsByName.getValue("insideProp").enclosingCall).isEqualTo("node")
+            assertThat(methodsByName.getValue("afterIf").enclosingCall).isNull()
+            assertThat(propsByName.getValue("afterProp").enclosingCall).isNull()
+        }
+
+        @Test
+        fun `nested enclosingCall restores outer scope after inner if block`() {
+            val script = """
+                contributor(context(scope: closureScope())) {
+                    if (enclosingCall('node')) {
+                        if (enclosingCall('stage')) {
+                            method(name: 'innerStep', type: 'Object')
+                        }
+                        method(name: 'outerAfterInner', type: 'Object')
+                    }
+                    method(name: 'outsideAll', type: 'Object')
+                }
+            """.trimIndent()
+
+            val result = executor.executeAndCapture(script, "enclosing-nested.gdsl")
+
+            assertThat(result.success).isTrue()
+            val byName = result.methods.associateBy { it.name }
+            assertThat(byName.getValue("innerStep").enclosingCall).isEqualTo("stage")
+            assertThat(byName.getValue("outerAfterInner").enclosingCall).isEqualTo("node")
+            assertThat(byName.getValue("outsideAll").enclosingCall).isNull()
+        }
     }
 }

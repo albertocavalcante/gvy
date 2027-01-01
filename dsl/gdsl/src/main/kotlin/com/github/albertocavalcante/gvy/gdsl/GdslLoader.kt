@@ -5,11 +5,15 @@ package com.github.albertocavalcante.gvy.gdsl
 
 import com.github.albertocavalcante.gvy.common.io.ConfinedFiles
 import io.github.oshai.kotlinlogging.KotlinLogging
+import java.io.IOException
+import java.nio.file.FileVisitResult
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.NoSuchFileException
 import java.nio.file.Path
+import java.nio.file.PathMatcher
 import java.nio.file.Paths
+import java.nio.file.SimpleFileVisitor
 import java.nio.file.attribute.BasicFileAttributes
 
 /**
@@ -91,25 +95,215 @@ class GdslLoader {
     }
 
     /**
-     * Loads GDSL files supporting glob patterns.
+     * Loads GDSL files supporting relative paths, explicit absolute paths, and glob patterns.
+     *
+     * Relative paths and relative globs are confined to [workspaceRoot] without following symbolic
+     * links. Explicit absolute paths are loaded as configured (still rejecting symbolic links and
+     * oversized files). When a pattern matches no files or is rejected, a failure entry is returned
+     * for the original pattern so callers still surface a warning.
      */
     fun loadGdslFilesWithGlob(patterns: List<String>, workspaceRoot: Path): GdslLoadResults {
-        val expandedPaths = patterns.flatMap { pattern ->
-            expandGlobPattern(pattern, workspaceRoot)
+        val results = patterns.flatMap { pattern ->
+            loadPattern(pattern, workspaceRoot)
         }
-        return loadAllGdslFiles(expandedPaths)
+        return GdslLoadResults(
+            successful = results.filter { it.isSuccess },
+            failed = results.filter { it.isFailure },
+        )
     }
 
     @Suppress("TooGenericExceptionCaught")
-    private fun expandGlobPattern(pattern: String, workspaceRoot: Path): List<String> = try {
-        val resolved = ConfinedFiles.resolveConfined(workspaceRoot, pattern)
-        if (resolved != null && Files.isRegularFile(resolved, LinkOption.NOFOLLOW_LINKS)) {
-            listOf(resolved.toString())
-        } else {
-            emptyList()
+    private fun loadPattern(pattern: String, workspaceRoot: Path): List<GdslLoadResult> = try {
+        when {
+            pattern.isBlank() -> listOf(GdslLoadResult(pattern, error = "File not found: $pattern"))
+            isAbsolutePattern(pattern) -> loadAbsolutePattern(pattern)
+            hasGlobSyntax(pattern) -> loadRelativeGlob(pattern, workspaceRoot)
+            else -> loadRelativeFile(pattern, workspaceRoot)
         }
     } catch (e: Exception) {
         logger.warn(e) { "Failed to expand GDSL pattern: $pattern" }
-        emptyList()
+        listOf(GdslLoadResult(pattern, error = "Failed to expand GDSL pattern '$pattern': ${e.message}"))
+    }
+
+    private fun loadAbsolutePattern(pattern: String): List<GdslLoadResult> {
+        if (!hasGlobSyntax(pattern)) {
+            return listOf(loadGdslFile(pattern))
+        }
+        val (baseDir, relativeGlob) = splitAbsoluteGlob(pattern)
+            ?: return listOf(GdslLoadResult(pattern, error = "No GDSL files matched pattern: $pattern"))
+        val canonicalBase = canonicalDirectory(baseDir)
+            ?: return listOf(GdslLoadResult(pattern, error = "No GDSL files matched pattern: $pattern"))
+        return matchGlobUnder(canonicalBase, relativeGlob, pattern)
+    }
+
+    private fun loadRelativeFile(pattern: String, workspaceRoot: Path): List<GdslLoadResult> {
+        val resolved = ConfinedFiles.resolveConfined(workspaceRoot, pattern)
+            ?: return listOf(
+                GdslLoadResult(pattern, error = "GDSL path is outside workspace or traverses a symlink: $pattern"),
+            )
+        return listOf(loadGdslFile(resolved.toString()))
+    }
+
+    private fun loadRelativeGlob(pattern: String, workspaceRoot: Path): List<GdslLoadResult> {
+        val normalized = withoutCurrentFolderPrefix(pattern)
+        if (hasParentTraversal(normalized)) {
+            return listOf(GdslLoadResult(pattern, error = "GDSL pattern escapes workspace: $pattern"))
+        }
+        val canonicalRoot = canonicalDirectory(workspaceRoot)
+            ?: return listOf(GdslLoadResult(pattern, error = "No GDSL files matched pattern: $pattern"))
+        return matchGlobUnder(canonicalRoot, normalized, pattern)
+    }
+
+    private fun matchGlobUnder(
+        canonicalRoot: Path,
+        relativeGlob: String,
+        originalPattern: String,
+    ): List<GdslLoadResult> {
+        val matchers = compileMatchers(canonicalRoot, relativeGlob)
+        if (matchers.isEmpty()) {
+            return listOf(GdslLoadResult(originalPattern, error = "Invalid GDSL glob pattern: $originalPattern"))
+        }
+        val matched = walkMatchingFiles(canonicalRoot, matchers)
+        return if (matched.isEmpty()) {
+            listOf(GdslLoadResult(originalPattern, error = "No GDSL files matched pattern: $originalPattern"))
+        } else {
+            matched.map { loadGdslFile(it.toString()) }
+        }
+    }
+
+    @Suppress("TooGenericExceptionCaught")
+    private fun compileMatchers(root: Path, relativeGlob: String): List<PathMatcher> {
+        if (relativeGlob.length > MAX_PATTERN_LENGTH) {
+            logger.warn { "Ignoring GDSL glob pattern exceeding $MAX_PATTERN_LENGTH characters" }
+            return emptyList()
+        }
+        val variants = withOptionalRecursiveSegments(relativeGlob)
+        return variants.mapNotNull { variant ->
+            try {
+                root.fileSystem.getPathMatcher("glob:$variant")
+            } catch (e: Exception) {
+                logger.warn(e) { "Failed to compile GDSL glob pattern: $variant" }
+                null
+            }
+        }
+    }
+
+    private fun walkMatchingFiles(canonicalRoot: Path, matchers: List<PathMatcher>): List<Path> {
+        val matches = mutableListOf<Path>()
+        var visited = 0
+        val visitor = object : SimpleFileVisitor<Path>() {
+            override fun preVisitDirectory(dir: Path, attrs: BasicFileAttributes): FileVisitResult = when {
+                dir != canonicalRoot && attrs.isSymbolicLink -> FileVisitResult.SKIP_SUBTREE
+                visited++ >= MAX_GLOB_WALK_ENTRIES -> FileVisitResult.TERMINATE
+                else -> FileVisitResult.CONTINUE
+            }
+
+            override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {
+                if (visited++ >= MAX_GLOB_WALK_ENTRIES) return FileVisitResult.TERMINATE
+                if (attrs.isRegularFile && !attrs.isSymbolicLink) {
+                    val relative = canonicalRoot.relativize(file)
+                    if (matchers.any { it.matches(relative) }) {
+                        matches.add(file)
+                    }
+                }
+                return FileVisitResult.CONTINUE
+            }
+
+            override fun visitFileFailed(file: Path, exc: IOException): FileVisitResult = FileVisitResult.CONTINUE
+        }
+        Files.walkFileTree(canonicalRoot, emptySet(), MAX_GLOB_WALK_DEPTH, visitor)
+        matches.sortBy { canonicalRoot.relativize(it).toString() }
+        return matches
+    }
+
+    private fun canonicalDirectory(path: Path): Path? = try {
+        path.toRealPath().takeIf { Files.isDirectory(it, LinkOption.NOFOLLOW_LINKS) }
+    } catch (_: IOException) {
+        null
+    }
+
+    private fun splitAbsoluteGlob(pattern: String): Pair<Path, String>? {
+        val normalized = pattern.replace('\\', '/')
+        val segments = normalized.split('/')
+        val firstGlobIndex = segments.indexOfFirst { hasGlobSyntax(it) }
+        if (firstGlobIndex <= 0) return null
+        val prefix = segments.subList(0, firstGlobIndex).joinToString("/").ifEmpty { "/" }
+        val remainder = segments.subList(firstGlobIndex, segments.size).joinToString("/")
+        val baseDir = try {
+            Paths.get(prefix)
+        } catch (_: Exception) {
+            return null
+        }
+        return baseDir to remainder
+    }
+
+    private companion object {
+        private const val CURRENT_FOLDER_PREFIX = "./"
+        private const val RECURSIVE_SEGMENT = "**/"
+        private const val MAX_PATTERN_LENGTH = 512
+        private const val MAX_RECURSIVE_SEGMENTS = 4
+        private const val MAX_GLOB_WALK_DEPTH = 32
+        private const val MAX_GLOB_WALK_ENTRIES = 20_000
+        private val WINDOWS_DRIVE_PREFIX = Regex("^[A-Za-z]:[/\\\\]")
+
+        fun hasGlobSyntax(pattern: String): Boolean = pattern.any { it == '*' || it == '?' || it == '[' || it == '{' }
+
+        fun isAbsolutePattern(pattern: String): Boolean =
+            pattern.startsWith('/') || WINDOWS_DRIVE_PREFIX.containsMatchIn(pattern)
+
+        fun withoutCurrentFolderPrefix(pattern: String): String {
+            var relative = pattern
+            while (relative.startsWith(CURRENT_FOLDER_PREFIX)) {
+                relative = relative.removePrefix(CURRENT_FOLDER_PREFIX)
+            }
+            return relative
+        }
+
+        fun hasParentTraversal(pattern: String): Boolean = pattern.replace('\\', '/').split('/').any { it == ".." }
+
+        fun withOptionalRecursiveSegments(pattern: String): List<String> {
+            val normalized = collapseRecursiveSegments(pattern)
+            val segments = countWholeRecursiveSegments(normalized)
+            return if (segments > MAX_RECURSIVE_SEGMENTS) {
+                emptyList()
+            } else {
+                expandOptionalRecursiveSegments(normalized, from = 0)
+            }
+        }
+
+        private fun collapseRecursiveSegments(pattern: String): String {
+            val segments = pattern.split('/')
+            val collapsed = ArrayList<String>(segments.size)
+            for (i in segments.indices) {
+                val segment = segments[i]
+                val isRecursiveDir = segment == "**" && i < segments.lastIndex
+                if (isRecursiveDir && collapsed.lastOrNull() == "**") continue
+                collapsed.add(segment)
+            }
+            return collapsed.joinToString("/")
+        }
+
+        private fun countWholeRecursiveSegments(pattern: String): Int {
+            var count = 0
+            var from = 0
+            while (true) {
+                val index = pattern.indexOf(RECURSIVE_SEGMENT, from)
+                if (index < 0) return count
+                if (index == 0 || pattern[index - 1] == '/') count++
+                from = index + RECURSIVE_SEGMENT.length
+            }
+        }
+
+        private fun expandOptionalRecursiveSegments(pattern: String, from: Int): List<String> {
+            val index = pattern.indexOf(RECURSIVE_SEGMENT, from)
+            if (index < 0) return listOf(pattern)
+
+            val withSegment = expandOptionalRecursiveSegments(pattern, index + RECURSIVE_SEGMENT.length)
+            val startsSegment = index == 0 || pattern[index - 1] == '/'
+            if (!startsSegment) return withSegment
+
+            val withoutSegment = pattern.removeRange(index, index + RECURSIVE_SEGMENT.length)
+            return (withSegment + expandOptionalRecursiveSegments(withoutSegment, index)).distinct()
+        }
     }
 }

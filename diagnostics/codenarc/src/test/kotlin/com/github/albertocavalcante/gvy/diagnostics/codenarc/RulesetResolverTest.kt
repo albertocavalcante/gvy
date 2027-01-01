@@ -537,6 +537,48 @@ class RulesetResolverTest {
         assertEquals(null, symlinkConfig.propertiesFile)
     }
 
+    @Test
+    fun `should honor explicit propertiesFile when autoDetectConfig is false`(@TempDir tempDir: Path) {
+        val workspace = Files.createDirectories(tempDir.resolve("workspace"))
+        Files.writeString(workspace.resolve("codenarc.properties"), "LineLength.length=80\n")
+        val explicitRelative = Files.writeString(workspace.resolve("custom.properties"), "LineLength.length=140\n")
+        val explicitOutside = Files.writeString(tempDir.resolve("external.properties"), "LineLength.length=160\n")
+
+        val relativeConfig = resolver.resolve(
+            createWorkspaceContext(
+                workspace,
+                enabled = true,
+                autoDetect = false,
+                propertiesFile = "custom.properties",
+            ),
+        )
+        assertEquals(explicitRelative.toRealPath().toString(), relativeConfig.propertiesFile)
+
+        val uriConfig = resolver.resolve(
+            createWorkspaceContext(
+                workspace,
+                enabled = true,
+                autoDetect = false,
+                propertiesFile = explicitOutside.toUri().toString(),
+            ),
+        )
+        assertEquals(explicitOutside.toString(), uriConfig.propertiesFile)
+    }
+
+    @Test
+    fun `should not auto-detect workspace propertiesFile when autoDetectConfig is false and no explicit file is set`(
+        @TempDir tempDir: Path,
+    ) {
+        val workspace = Files.createDirectories(tempDir.resolve("workspace"))
+        Files.writeString(workspace.resolve("codenarc.properties"), "LineLength.length=80\n")
+
+        val config = resolver.resolve(
+            createWorkspaceContext(workspace, enabled = true, autoDetect = false, propertiesFile = null),
+        )
+
+        assertEquals(null, config.propertiesFile)
+    }
+
     // Helper functions
 
     private fun createWorkspaceContext(

@@ -19,6 +19,7 @@ import com.github.albertocavalcante.gvy.jenkins.metadata.JenkinsStepMetadata
 import com.github.albertocavalcante.gvy.jenkins.metadata.StepParameter
 import io.github.classgraph.ClassGraph
 import io.github.classgraph.ClassInfo
+import io.github.classgraph.ScanResult
 import io.github.oshai.kotlinlogging.KotlinLogging
 import java.io.IOException
 import java.nio.file.Files
@@ -58,7 +59,7 @@ class JenkinsPluginMetadataExtractor internal constructor(
             return emptyList()
         }
 
-        val steps = mutableListOf<JenkinsStepMetadata>()
+        val stepsByName = LinkedHashMap<String, JenkinsStepMetadata>()
 
         try {
             JarFile(jarPath.toFile()).use { jar ->
@@ -78,26 +79,30 @@ class JenkinsPluginMetadataExtractor internal constructor(
                             val symbolClasses = scanResult.getClassesWithAnnotation(SYMBOL_ANNOTATION)
 
                             symbolClasses.forEach { classInfo ->
-                                extractStepFromSymbolClass(classInfo, jar, pluginId)?.let { steps.add(it) }
+                                extractStepFromSymbolClass(classInfo, scanResult, jar, pluginId)?.let {
+                                    mergeStep(stepsByName, it)
+                                }
                             }
 
                             // Find StepDescriptor implementations (fallback for older plugins)
                             val descriptors = scanResult.getSubclasses(STEP_DESCRIPTOR)
                             descriptors.forEach { classInfo ->
                                 if (!classInfo.isAbstract) {
-                                    extractStepFromDescriptor(classInfo, jar, pluginId)?.let { steps.add(it) }
+                                    extractStepFromDescriptor(classInfo, scanResult, jar, pluginId)?.let {
+                                        mergeStep(stepsByName, it)
+                                    }
                                 }
                             }
                         }
                 }
             }
 
-            logger.info { "Extracted ${steps.size} steps from ${jarPath.fileName}" }
+            logger.info { "Extracted ${stepsByName.size} steps from ${jarPath.fileName}" }
         } catch (e: Exception) {
             logger.error(e) { "Failed to extract metadata from JAR: $jarPath" }
         }
 
-        return steps
+        return stepsByName.values.toList()
     }
 
     private fun isWithinArchiveLimits(jarPath: Path): Boolean {
@@ -133,6 +138,7 @@ class JenkinsPluginMetadataExtractor internal constructor(
      */
     private fun extractStepFromSymbolClass(
         classInfo: ClassInfo,
+        scanResult: ScanResult,
         jar: JarFile,
         pluginId: String,
     ): JenkinsStepMetadata? {
@@ -163,13 +169,14 @@ class JenkinsPluginMetadataExtractor internal constructor(
             if (validStepName != null) {
                 logger.debug { "Found step: $validStepName in class ${classInfo.name}" }
 
-                val parameters = extractParameters(classInfo)
+                val parameterOwner = resolveParameterOwner(classInfo, scanResult)
+                val parameters = extractParameters(parameterOwner).ifEmpty { extractParameters(classInfo) }
 
                 result = JenkinsStepMetadata(
                     name = validStepName,
                     plugin = pluginId,
                     parameters = parameters,
-                    documentation = extractDocumentation(classInfo),
+                    documentation = extractDocumentation(parameterOwner),
                 )
             }
         }
@@ -262,28 +269,54 @@ class JenkinsPluginMetadataExtractor internal constructor(
      * 1. **Bytecode extraction**: Extract `getFunctionName()` return value from bytecode
      * 2. **Class name derivation**: Derive from class name (e.g., EchoStep$DescriptorImpl → echo)
      */
-    private fun extractStepFromDescriptor(classInfo: ClassInfo, jar: JarFile, pluginId: String): JenkinsStepMetadata? {
+    private fun extractStepFromDescriptor(
+        classInfo: ClassInfo,
+        scanResult: ScanResult,
+        jar: JarFile,
+        pluginId: String,
+    ): JenkinsStepMetadata? {
         // Strategy 1: Extract function name from bytecode (MOST RELIABLE)
         var stepName = functionNameExtractor.extractFromJar(jar, classInfo.name)
 
         // Strategy 2: Derive from class name as fallback
         if (stepName == null) {
-            val className = classInfo.simpleName
-            stepName = className
-                .removeSuffix("Descriptor")
-                .toStepName()
+            stepName = deriveStepNameFromDescriptor(classInfo)
+                ?: classInfo.simpleName
+                    .removeSuffix("Descriptor")
+                    .toStepName()
         }
 
         if (stepName.isNullOrBlank()) return null
 
         logger.debug { "Found StepDescriptor: ${classInfo.name} -> $stepName" }
 
+        val parameterOwner = resolveParameterOwner(classInfo, scanResult)
+        val parameters = extractParameters(parameterOwner)
+
         return JenkinsStepMetadata(
             name = stepName,
             plugin = pluginId,
-            parameters = emptyMap(), // Would need runtime execution to get parameters
+            parameters = parameters,
             documentation = "Jenkins pipeline step from $pluginId",
         )
+    }
+
+    private fun mergeStep(stepsByName: MutableMap<String, JenkinsStepMetadata>, candidate: JenkinsStepMetadata) {
+        val existing = stepsByName[candidate.name]
+        if (existing == null || candidate.parameters.size > existing.parameters.size) {
+            stepsByName[candidate.name] = candidate
+        }
+    }
+
+    private fun isDescriptorClass(classInfo: ClassInfo): Boolean = classInfo.simpleName.endsWith("DescriptorImpl") ||
+        classInfo.simpleName.endsWith("Descriptor") ||
+        classInfo.extendsSuperclass(STEP_DESCRIPTOR)
+
+    private fun resolveParameterOwner(classInfo: ClassInfo, scanResult: ScanResult): ClassInfo {
+        if (!isDescriptorClass(classInfo)) return classInfo
+        val outer = classInfo.outerClasses.firstOrNull()
+            ?: classInfo.name.substringBeforeLast('$', "").takeIf { it.isNotEmpty() }?.let(scanResult::getClassInfo)
+        return outer ?: classInfo
     }
 
     /**
@@ -420,8 +453,8 @@ class JenkinsPluginMetadataExtractor internal constructor(
             .forEach { className ->
                 logger.debug { "Found GlobalVariable in services: $className" }
                 val varName = className.simpleClassName()
-                    .removeSuffix("Global")
                     .removeSuffix("Variable")
+                    .removeSuffix("Global")
                     .toStepName()
                 seenNames.add(varName)
                 variables.add(

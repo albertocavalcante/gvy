@@ -274,14 +274,14 @@ class HierarchicalRulesetResolver(
     private fun resolvePropertiesFile(context: WorkspaceContext): String? {
         val config = context.getConfiguration()
 
+        // Check for explicit override in server configuration first
+        config.propertiesFile?.let { explicitPath ->
+            return resolveExplicitPropertiesPath(explicitPath, context.root)
+        }
+
         // Check if auto-detection is disabled
         if (!config.autoDetectConfig) {
             return null
-        }
-
-        // Check for explicit override in server configuration
-        config.propertiesFile?.let { explicitPath ->
-            return resolveExplicitPropertiesPath(explicitPath, context.root)
         }
 
         // Fall back to auto-detection in workspace

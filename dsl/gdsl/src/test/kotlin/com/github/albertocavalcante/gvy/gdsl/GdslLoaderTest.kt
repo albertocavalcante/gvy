@@ -122,7 +122,7 @@ class GdslLoaderTest {
     }
 
     @Test
-    fun `loadGdslFilesWithGlob confines patterns to workspace and rejects traversal and symlinks`() {
+    fun `loadGdslFilesWithGlob confines relative patterns to workspace and allows explicit absolute paths`() {
         val workspace = Files.createDirectories(tempDir.resolve("workspace"))
         val outside = Files.writeString(tempDir.resolve("outside.gdsl"), "// Outside")
         val insideRelative = Files.writeString(workspace.resolve("inside.gdsl"), "// Inside")
@@ -135,17 +135,61 @@ class GdslLoaderTest {
             listOf(
                 "inside.gdsl",
                 insideSub.toString(),
-                "../outside.gdsl",
                 outside.toString(),
+                "../outside.gdsl",
+                "../*.gdsl",
                 "linked.gdsl",
             ),
             workspace,
         )
 
-        assertEquals(2, results.successful.size)
-        assertEquals(0, results.failed.size)
-        assertEquals(setOf("// Inside", "// Nested"), results.successful.map { it.content }.toSet())
+        assertEquals(3, results.successful.size)
+        assertEquals(3, results.failed.size)
+        assertEquals(setOf("// Inside", "// Nested", "// Outside"), results.successful.map { it.content }.toSet())
         assertTrue(results.successful.any { it.path.endsWith(insideRelative.fileName.toString()) })
+        assertEquals(setOf("../outside.gdsl", "../*.gdsl", "linked.gdsl"), results.failed.map { it.path }.toSet())
+    }
+
+    @Test
+    fun `loadGdslFilesWithGlob expands relative single file and glob patterns`() {
+        val workspace = Files.createDirectories(tempDir.resolve("workspace"))
+        Files.writeString(workspace.resolve("root.gdsl"), "// Root")
+        val dslDir = Files.createDirectories(workspace.resolve("dsl"))
+        Files.writeString(dslDir.resolve("a.gdsl"), "// A")
+        Files.writeString(dslDir.resolve("b.gdsl"), "// B")
+        val deepDir = Files.createDirectories(dslDir.resolve("deep"))
+        Files.writeString(deepDir.resolve("c.gdsl"), "// C")
+        Files.writeString(dslDir.resolve("ignore.txt"), "// Ignore")
+
+        val loader = GdslLoader()
+
+        val single = loader.loadGdslFilesWithGlob(listOf("dsl/a.gdsl"), workspace)
+        assertEquals(listOf("// A"), single.successful.map { it.content })
+        assertTrue(single.failed.isEmpty())
+
+        val shallowGlob = loader.loadGdslFilesWithGlob(listOf("dsl/*.gdsl"), workspace)
+        assertEquals(listOf("// A", "// B"), shallowGlob.successful.map { it.content })
+        assertTrue(shallowGlob.failed.isEmpty())
+
+        val recursiveGlob = loader.loadGdslFilesWithGlob(listOf("**/*.gdsl"), workspace)
+        assertEquals(setOf("// Root", "// A", "// B", "// C"), recursiveGlob.successful.map { it.content }.toSet())
+        assertTrue(recursiveGlob.failed.isEmpty())
+    }
+
+    @Test
+    fun `loadGdslFilesWithGlob preserves unmatched pattern as failure warning`() {
+        val workspace = Files.createDirectories(tempDir.resolve("workspace"))
+
+        val results = GdslLoader().loadGdslFilesWithGlob(
+            listOf("dsl/*.gdsl", "dsl/missing.gdsl", "/nonexistent/pipeline.gdsl"),
+            workspace,
+        )
+
+        assertTrue(results.successful.isEmpty())
+        assertEquals(3, results.failed.size)
+        assertTrue(results.failed.any { it.path == "dsl/*.gdsl" })
+        assertTrue(results.failed.any { it.path.endsWith("dsl/missing.gdsl") })
+        assertTrue(results.failed.any { it.path == "/nonexistent/pipeline.gdsl" })
     }
 
     private fun tryCreateSymlink(link: Path, target: Path): Boolean = try {

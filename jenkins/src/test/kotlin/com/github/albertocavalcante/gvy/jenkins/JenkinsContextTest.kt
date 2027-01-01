@@ -482,4 +482,52 @@ class JenkinsContextTest {
         assertEquals(incoming.sourceNamespace, actual.sourceNamespace)
         assertEquals(incoming.provenance, actual.provenance)
     }
+
+    @Test
+    fun `loadGdslMetadata supports relative files, relative globs, absolute paths, and unmatched warnings`() {
+        val workspace = Files.createDirectories(tempDir.resolve("workspace"))
+        val dslDir = Files.createDirectories(workspace.resolve("dsl"))
+        val nestedDir = Files.createDirectories(dslDir.resolve("nested"))
+        Files.writeString(
+            dslDir.resolve("a.gdsl"),
+            "contributor(context()) { method(name: 'relativeSingleStep', type: 'void') }",
+        )
+        Files.writeString(
+            dslDir.resolve("b.gdsl"),
+            "contributor(context()) { method(name: 'relativeGlobStep', type: 'void') }",
+        )
+        Files.writeString(
+            nestedDir.resolve("c.gdsl"),
+            "contributor(context()) { method(name: 'recursiveGlobStep', type: 'void') }",
+        )
+        val absoluteGdsl = tempDir.resolve("external.gdsl")
+        Files.writeString(
+            absoluteGdsl,
+            "contributor(context()) { method(name: 'absoluteStep', type: 'void') }",
+        )
+
+        val context = JenkinsContext(
+            JenkinsConfiguration(
+                gdslPaths = listOf(
+                    "dsl/a.gdsl",
+                    "dsl/*.gdsl",
+                    "**/*.gdsl",
+                    absoluteGdsl.toString(),
+                    "missing/*.gdsl",
+                ),
+                gdslExecutionEnabled = true,
+            ),
+            workspace,
+        )
+
+        val loaded = context.loadGdslMetadata()
+        val metadata = context.getAllMetadata(null)
+
+        assertNotNull(metadata.getStep("relativeSingleStep"))
+        assertNotNull(metadata.getStep("relativeGlobStep"))
+        assertNotNull(metadata.getStep("recursiveGlobStep"))
+        assertNotNull(metadata.getStep("absoluteStep"))
+        assertEquals(1, loaded.failed.size)
+        assertEquals("missing/*.gdsl", loaded.failed.single().path)
+    }
 }

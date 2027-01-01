@@ -203,7 +203,7 @@ class JenkinsContext private constructor(
      */
     @Synchronized
     fun loadGdslMetadata(): GdslLoadResults {
-        val results = gdslLoader.loadAllGdslFiles(configuration.gdslPaths)
+        val results = gdslLoader.loadGdslFilesWithGlob(configuration.gdslPaths, workspaceRoot)
 
         results.failed.forEach { result ->
             logger.warn { "Failed to load Jenkins GDSL: ${result.path} - ${result.error}" }

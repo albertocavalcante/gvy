@@ -157,7 +157,7 @@ class JenkinsPluginManager(
         loadUserPlugins(workspaceRoot).firstNotNullOfOrNull { plugin ->
             plugin.toMavenCoordinates()?.let { coords ->
                 resolvePluginJar(coords)?.let { jarPath ->
-                    getMetadataFromJar(jarPath)[stepName]
+                    getMetadataFromJar(jarPath, requireHeuristicMatch = false)[stepName]
                 }
             }
         }
@@ -166,7 +166,7 @@ class JenkinsPluginManager(
         val downloadedJars = getRegisteredPluginJars()
         return downloadedJars.firstNotNullOfOrNull { jarPath ->
             if (withContext(Dispatchers.IO) { Files.exists(jarPath) }) {
-                getMetadataFromJar(jarPath)[stepName]
+                getMetadataFromJar(jarPath, requireHeuristicMatch = false)[stepName]
             } else {
                 null
             }
@@ -235,7 +235,10 @@ class JenkinsPluginManager(
      * EXTRACT metadata from a JAR (or retrieve from cache), returning a Name->Step Map.
      * Renamed to getMetadataFromJar to reflect retrieval + caching.
      */
-    private suspend fun getMetadataFromJar(jarPath: Path): Map<String, JenkinsStepMetadata> {
+    private suspend fun getMetadataFromJar(
+        jarPath: Path,
+        requireHeuristicMatch: Boolean = true,
+    ): Map<String, JenkinsStepMetadata> {
         val key = jarPath.toString()
 
         val cached = cacheMutex.withLock {
@@ -243,9 +246,9 @@ class JenkinsPluginManager(
         }
         if (cached != null) return cached
 
-        // Check if this looks like a Jenkins plugin
+        // Check if this looks like a Jenkins plugin when scanning arbitrary classpath JARs
         val fileName = jarPath.fileName.toString()
-        if (!isLikelyJenkinsPlugin(fileName)) {
+        if (requireHeuristicMatch && !isLikelyJenkinsPlugin(fileName)) {
             return emptyMap()
         }
 
