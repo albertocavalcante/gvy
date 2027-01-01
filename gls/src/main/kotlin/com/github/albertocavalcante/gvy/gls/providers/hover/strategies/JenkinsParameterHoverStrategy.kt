@@ -3,7 +3,6 @@
 
 package com.github.albertocavalcante.gvy.gls.providers.hover.strategies
 
-import com.github.albertocavalcante.groovylsp.markdown.dsl.markdown
 import com.github.albertocavalcante.groovyparser.ast.GroovyAstModel
 import com.github.albertocavalcante.groovyparser.ast.ScriptCallDispatch
 import com.github.albertocavalcante.groovyparser.ast.classifyScriptCall
@@ -11,6 +10,17 @@ import com.github.albertocavalcante.gvy.gls.config.ModeResolver
 import com.github.albertocavalcante.gvy.gls.project.JenkinsCapabilities
 import com.github.albertocavalcante.gvy.gls.providers.hover.HoverContext
 import com.github.albertocavalcante.gvy.gls.providers.hover.HoverStrategy
+import com.github.albertocavalcante.gvy.gls.providers.hover.model.BadgeTone
+import com.github.albertocavalcante.gvy.gls.providers.hover.model.FooterMetadata
+import com.github.albertocavalcante.gvy.gls.providers.hover.model.HoverModel
+import com.github.albertocavalcante.gvy.gls.providers.hover.model.HoverRenderProfile
+import com.github.albertocavalcante.gvy.gls.providers.hover.model.HoverRenderer
+import com.github.albertocavalcante.gvy.gls.providers.hover.model.HoverSymbolKind
+import com.github.albertocavalcante.gvy.gls.providers.hover.model.ProvenanceHeader
+import com.github.albertocavalcante.gvy.gls.providers.hover.model.ProvenanceTag
+import com.github.albertocavalcante.gvy.gls.providers.hover.model.SemanticNote
+import com.github.albertocavalcante.gvy.gls.providers.hover.model.SignatureBlock
+import com.github.albertocavalcante.gvy.gls.providers.hover.model.StructuredDocumentation
 import com.github.albertocavalcante.gvy.gls.providers.jenkins.CredentialBindingSite
 import com.github.albertocavalcante.gvy.gls.providers.jenkins.credentialBindingSite
 import com.github.albertocavalcante.gvy.jenkins.metadata.MergedGlobalVariable
@@ -26,11 +36,8 @@ import org.codehaus.groovy.ast.expr.MethodCallExpression
 import org.codehaus.groovy.ast.expr.TupleExpression
 import org.codehaus.groovy.ast.expr.VariableExpression
 import org.eclipse.lsp4j.Hover
-import org.eclipse.lsp4j.MarkupContent
-import org.eclipse.lsp4j.MarkupKind
 import org.eclipse.lsp4j.Position
 import org.eclipse.lsp4j.Range
-import org.eclipse.lsp4j.jsonrpc.messages.Either
 
 /**
  * Hover for the parts of a Jenkinsfile that are not step calls themselves:
@@ -52,10 +59,10 @@ class JenkinsParameterHoverStrategy(
         if (!modeResolver.isJenkinsModeEnabled(context.documentUri)) return null
         val metadata = jenkinsCapabilities?.getAllMetadata(context.documentUri) ?: return null
         return when (node) {
-            is ConstantExpression -> context.astModel?.let {
-                parameterHover(node, it, metadata, context.documentUri, context.reliableSource)
+            is ConstantExpression -> context.astModel?.let { astModel ->
+                parameterHover(node, astModel, metadata, context)
             }
-            is VariableExpression -> globalVariableHover(node, metadata)
+            is VariableExpression -> globalVariableHover(node, metadata, context.renderProfile)
             else -> null
         }
     }
@@ -70,14 +77,16 @@ class JenkinsParameterHoverStrategy(
         key: ConstantExpression,
         astModel: GroovyAstModel,
         metadata: MergedJenkinsMetadata,
-        uri: java.net.URI,
-        reliableSource: Boolean,
+        context: HoverContext,
     ): Hover? {
         val name = key.value as? String ?: return null
-        val owned = callOwningArgumentKey(key, astModel, uri) ?: return null
-        val parameter = parametersForCall(owned, astModel, metadata, uri, reliableSource)?.get(name) ?: return null
+        val owned = callOwningArgumentKey(key, astModel, context.documentUri) ?: return null
+        val parameter = parametersForCall(owned, astModel, metadata, context.documentUri, context.reliableSource)
+            ?.get(name)
+            ?: return null
 
-        return hover(parameterMarkdown(owned.callName, parameter), key)
+        val hoverModel = buildParameterModel(owned.callName, parameter, rangeOf(key))
+        return HoverRenderer.render(hoverModel, context.renderProfile)
     }
 
     private fun parametersForCall(
@@ -157,38 +166,17 @@ class JenkinsParameterHoverStrategy(
             .firstOrNull { it is MethodCallExpression }
             ?.let { (it as MethodCallExpression).methodAsString }
 
-    private fun parameterMarkdown(callName: String, parameter: MergedParameter): String = markdown {
-        h2("Parameter `${parameter.name}` of `$callName`")
-        val required = if (parameter.required == true) " *(required)*" else ""
-        val default = parameter.defaultValue?.let { " (default: `$it`)" } ?: ""
-        text("**Type:** `${parameter.type}`$required$default")
-        parameter.description?.let(::text)
-        parameter.validValues?.takeIf { it.isNotEmpty() }?.let { values ->
-            text("**Valid values:** ${values.joinToString { "`$it`" }}")
-        }
-    }
-
-    private fun globalVariableHover(node: VariableExpression, metadata: MergedJenkinsMetadata): Hover? {
+    private fun globalVariableHover(
+        node: VariableExpression,
+        metadata: MergedJenkinsMetadata,
+        renderProfile: HoverRenderProfile,
+    ): Hover? {
         // A declared local or parameter shadows the global; only unresolved names are Jenkins globals.
         // Mid-typing, compilation can stop before scope analysis and leave accessedVariable unset; do not guess then.
         if (node.accessedVariable !is DynamicVariable) return null
         val global = metadata.getGlobalVariable(node.name) ?: return null
-        return hover(globalVariableMarkdown(global), node)
-    }
-
-    private fun globalVariableMarkdown(global: MergedGlobalVariable): String = markdown {
-        h2("Jenkins Global Variable: `${global.name}`")
-        text("**Type:** `${global.type}`")
-        (global.enrichedDescription ?: global.extractedDocumentation)?.let(::text)
-        if (global.properties.isNotEmpty()) {
-            text("**Properties:** ${global.properties.keys.sorted().joinToString { "`$it`" }}")
-        }
-        global.documentationUrl?.let { text("[Documentation]($it)") }
-    }
-
-    private fun hover(markdownContent: String, node: ASTNode): Hover = Hover().apply {
-        contents = Either.forRight(MarkupContent(MarkupKind.MARKDOWN, markdownContent))
-        range = rangeOf(node)
+        val hoverModel = buildGlobalVariableModel(global, rangeOf(node))
+        return HoverRenderer.render(hoverModel, renderProfile)
     }
 
     /** Range of [node], or null for synthetic nodes (Groovy reports -1). Groovy's end column is exclusive. */
@@ -205,3 +193,40 @@ class JenkinsParameterHoverStrategy(
         val STEP_RECEIVERS = setOf("steps")
     }
 }
+
+private fun buildParameterModel(callName: String, parameter: MergedParameter, range: Range?): HoverModel {
+    val defaultPart = parameter.defaultValue?.takeIf { it.isNotBlank() }?.let { " = $it" }.orEmpty()
+    val tags = listOfNotNull(
+        ProvenanceTag("Parameter"),
+        ProvenanceTag("Required", BadgeTone.WARNING).takeIf { parameter.required == true },
+    )
+    return HoverModel(
+        kind = HoverSymbolKind.JENKINS_PARAMETER,
+        provenance = ProvenanceHeader(container = callName, tags = tags),
+        signature = SignatureBlock(code = "${parameter.name}: ${parameter.type}$defaultPart"),
+        semanticNotes = parameter.validValues
+            ?.takeIf { it.isNotEmpty() }
+            ?.let { values -> listOf(SemanticNote("Valid values", values.joinToString(", ") { "`$it`" })) }
+            .orEmpty(),
+        documentation = parameter.description
+            ?.takeIf { it.isNotBlank() }
+            ?.let { StructuredDocumentation(summary = it) },
+        range = range,
+    )
+}
+
+private fun buildGlobalVariableModel(global: MergedGlobalVariable, range: Range?): HoverModel = HoverModel(
+    kind = HoverSymbolKind.JENKINS_GLOBAL_VARIABLE,
+    provenance = ProvenanceHeader(tags = listOf(ProvenanceTag("Jenkins Global"))),
+    signature = SignatureBlock(code = "${global.type} ${global.name}"),
+    semanticNotes = if (global.properties.isNotEmpty()) {
+        listOf(SemanticNote("Properties", global.properties.keys.sorted().joinToString(", ") { "`$it`" }))
+    } else {
+        emptyList()
+    },
+    documentation = (global.enrichedDescription ?: global.extractedDocumentation)
+        ?.takeIf { it.isNotBlank() }
+        ?.let { StructuredDocumentation(summary = it) },
+    footer = global.documentationUrl?.takeIf { it.isNotBlank() }?.let { FooterMetadata(externalDocsUrl = it) },
+    range = range,
+)

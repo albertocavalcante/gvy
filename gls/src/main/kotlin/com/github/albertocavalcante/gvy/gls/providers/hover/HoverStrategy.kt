@@ -4,6 +4,7 @@
 package com.github.albertocavalcante.gvy.gls.providers.hover
 
 import com.github.albertocavalcante.groovyparser.ast.GroovyAstModel
+import com.github.albertocavalcante.gvy.gls.providers.hover.model.HoverRenderProfile
 import org.codehaus.groovy.ast.ASTNode
 import org.codehaus.groovy.ast.ModuleNode
 import org.eclipse.lsp4j.Hover
@@ -54,6 +55,7 @@ data class HoverContext(
     val documentUri: java.net.URI,
     val astModel: GroovyAstModel? = null,
     val reliableSource: Boolean = false,
+    val renderProfile: HoverRenderProfile = HoverRenderProfile.STANDARD_MARKDOWN,
 ) {
     internal fun render(node: ASTNode): Hover? = contentGenerator.generateHover(node, moduleNode, astModel).getOrNull()
 }

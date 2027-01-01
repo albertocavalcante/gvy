@@ -70,8 +70,9 @@ class JenkinsScannedStepMetadataTest {
             .generateHover(parseCall("sh('make')"), HoverContext(null, mockk(relaxed = true), jenkinsFileUri))
 
         val value = hover?.contents?.right?.value
-        assertThat(value).contains("Jenkins Step: `sh`")
-        assertThat(value).contains("**Plugin:** workflow-durable-task-step")
+        assertThat(value).startsWith("Jenkins Step\n")
+        assertThat(value).contains("sh(")
+        assertThat(value).contains("*workflow-durable-task-step")
         assertThat(value).contains("`returnStdout`")
         assertThat(value).contains("Execute a shell script on a node.")
         assertThat(value).doesNotContain("Loaded from")

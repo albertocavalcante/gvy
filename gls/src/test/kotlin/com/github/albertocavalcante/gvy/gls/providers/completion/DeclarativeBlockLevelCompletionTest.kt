@@ -125,13 +125,15 @@ class DeclarativeBlockLevelCompletionTest {
             every { cache.getCachedWithContent(uri, any()) } answers {
                 callOriginal()?.also { (_, parse) -> pinStepLookup(parse, uri, models) }
             }
-            assertFalse(assertNotNull(endpoint.hover(params).await()).contents.right.value.contains("Jenkins Step:"))
+            assertFalse(assertNotNull(endpoint.hover(params).await()).contents.right.value.contains("Jenkins Step"))
 
             endpoint.updateConfiguration(ServerConfiguration(groovyMode = GroovyMode.JENKINS))
-            assertContains(assertNotNull(endpoint.hover(params).await()).contents.right.value, "Jenkins Step: `echo`")
+            val jenkinsHover = assertNotNull(endpoint.hover(params).await()).contents.right.value
+            assertContains(jenkinsHover, "Jenkins Step")
+            assertContains(jenkinsHover, "echo(")
 
             endpoint.updateConfiguration(ServerConfiguration(groovyMode = GroovyMode.GROOVY))
-            assertFalse(assertNotNull(endpoint.hover(params).await()).contents.right.value.contains("Jenkins Step:"))
+            assertFalse(assertNotNull(endpoint.hover(params).await()).contents.right.value.contains("Jenkins Step"))
         } finally {
             models.forEach { unmockkObject(it) }
             unmockkObject(cache)

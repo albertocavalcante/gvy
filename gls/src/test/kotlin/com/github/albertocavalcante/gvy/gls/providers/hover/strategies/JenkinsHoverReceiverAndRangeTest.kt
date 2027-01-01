@@ -160,13 +160,13 @@ class JenkinsHoverReceiverAndRangeTest {
         val classStepsShText = hoverText(classStepsCode, line = 3, character = 15)
         val classStepsParamText = hoverText(classStepsCode, line = 3, character = 20)
 
-        assertTrue(stepsShHover.contents?.right?.value?.contains("Jenkins Step: `sh`") == true)
+        assertTrue(isStepHover(stepsShHover.contents?.right?.value, "sh"))
         assertEquals(
             Range(Position(1, stepsShLine.indexOf("sh")), Position(1, stepsShLine.indexOf("sh") + 2)),
             stepsShHover.range,
         )
         assertTrue(isParameterHover(stepsParamText), "steps.sh parameter hover: $stepsParamText")
-        assertTrue(stepsDeployHover.contents?.right?.value?.contains("Jenkins Shared Library: `deploy`") == true)
+        assertTrue(isVarsHover(stepsDeployHover.contents?.right?.value, "deploy"))
         assertEquals(
             Range(
                 Position(1, stepsDeployLine.indexOf("deploy")),
@@ -174,9 +174,9 @@ class JenkinsHoverReceiverAndRangeTest {
             ),
             stepsDeployHover.range,
         )
-        assertTrue(thisShText?.contains("Jenkins Step: `sh`") == true, "this.sh hover: $thisShText")
+        assertTrue(isStepHover(thisShText, "sh"), "this.sh hover: $thisShText")
         assertTrue(isParameterHover(thisParamText), "this.sh parameter hover: $thisParamText")
-        assertTrue(classStepsShText?.contains("Jenkins Step: `sh`") == true, "class steps.sh: $classStepsShText")
+        assertTrue(isStepHover(classStepsShText, "sh"), "class steps.sh: $classStepsShText")
         assertTrue(isParameterHover(classStepsParamText), "class steps.sh param: $classStepsParamText")
     }
 
@@ -189,22 +189,18 @@ class JenkinsHoverReceiverAndRangeTest {
             hoverAt("myPipeline {\n    echo 'hi'\n    deploy()\n}", line = 0, character = 3),
         )
 
-        assertTrue(nodeHover.contents?.right?.value?.contains("Jenkins Step: `node`") == true)
+        assertTrue(isStepHover(nodeHover.contents?.right?.value, "node"))
         assertEquals(Range(Position(0, 0), Position(0, "node".length)), nodeHover.range)
 
-        assertTrue(varsHover.contents?.right?.value?.contains("Jenkins Shared Library: `myPipeline`") == true)
+        assertTrue(isVarsHover(varsHover.contents?.right?.value, "myPipeline"))
         assertEquals(Range(Position(0, 0), Position(0, "myPipeline".length)), varsHover.range)
     }
 
     @Test
     fun `vars steps sharing inherited Object or Script names keep hover unless call fits inherited overload`(): Unit =
         runBlocking {
-            val notifyArgHover = assertNotNull(
-                hoverAt("node {\n    notify('a')\n}", line = 1, character = 6),
-            )
-            val notifyNamedHover = assertNotNull(
-                hoverAt("node {\n    notify channel: 'c'\n}", line = 1, character = 6),
-            )
+            val notifyArgHover = assertNotNull(hoverAt("node {\n    notify('a')\n}", line = 1, character = 6))
+            val notifyNamedHover = assertNotNull(hoverAt("node {\n    notify channel: 'c'\n}", line = 1, character = 6))
             val evaluateTwoArgsHover = assertNotNull(
                 hoverAt("node {\n    evaluate('a', 'b')\n}", line = 1, character = 6),
             )
@@ -214,20 +210,20 @@ class JenkinsHoverReceiverAndRangeTest {
             val closurePrintText = hoverText("node {\n    print('a')\n}", line = 1, character = 6)
 
             assertTrue(
-                notifyArgHover.contents?.right?.value?.contains("Jenkins Shared Library: `notify`") == true,
+                isVarsHover(notifyArgHover.contents?.right?.value, "notify"),
                 "notify('a') should show Jenkins Shared Library hover: ${notifyArgHover.contents?.right?.value}",
             )
             assertEquals(Range(Position(1, 4), Position(1, 4 + "notify".length)), notifyArgHover.range)
 
             assertTrue(
-                notifyNamedHover.contents?.right?.value?.contains("Jenkins Shared Library: `notify`") == true,
+                isVarsHover(notifyNamedHover.contents?.right?.value, "notify"),
                 "notify channel: 'c' should show Jenkins Shared Library hover: " +
                     "${notifyNamedHover.contents?.right?.value}",
             )
             assertEquals(Range(Position(1, 4), Position(1, 4 + "notify".length)), notifyNamedHover.range)
 
             assertTrue(
-                evaluateTwoArgsHover.contents?.right?.value?.contains("Jenkins Shared Library: `evaluate`") == true,
+                isVarsHover(evaluateTwoArgsHover.contents?.right?.value, "evaluate"),
                 "evaluate('a', 'b') should show Jenkins Shared Library hover: " +
                     "${evaluateTwoArgsHover.contents?.right?.value}",
             )
@@ -262,13 +258,20 @@ class JenkinsHoverReceiverAndRangeTest {
             )
         }
 
+    private fun isStepHover(text: String?, name: String): Boolean =
+        text?.startsWith("Jenkins Step\n") == true && text.contains("$name(")
+
+    private fun isVarsHover(text: String?, name: String): Boolean =
+        text?.startsWith("Jenkins Shared Library\n") == true && text.contains("$name(")
+
     private fun isJenkinsStepOrVarsHover(text: String?): Boolean =
-        text?.contains("Jenkins Step:") == true || text?.contains("Jenkins Shared Library:") == true
+        text?.startsWith("Jenkins Step\n") == true || text?.startsWith("Jenkins Shared Library\n") == true
 
     private fun isJenkinsHover(text: String?): Boolean =
-        isJenkinsStepOrVarsHover(text) || text?.contains("Declarative ") == true
+        isJenkinsStepOrVarsHover(text) || text?.startsWith("Declarative ") == true
 
-    private fun isParameterHover(text: String?): Boolean = text?.contains("Parameter `") == true
+    private fun isParameterHover(text: String?): Boolean =
+        text?.lines()?.firstOrNull()?.contains(" · Parameter") == true
 
     private suspend fun hoverAt(content: String, line: Int, character: Int): Hover? {
         val uri = workspaceRoot.resolve("case${documents++}/Jenkinsfile").toUri().toString()

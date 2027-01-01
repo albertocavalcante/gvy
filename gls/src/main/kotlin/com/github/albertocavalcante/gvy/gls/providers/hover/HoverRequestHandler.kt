@@ -6,6 +6,7 @@ package com.github.albertocavalcante.gvy.gls.providers.hover
 import com.github.albertocavalcante.gvy.gls.compilation.CompilationResult
 import com.github.albertocavalcante.gvy.gls.compilation.CompiledDocumentSnapshot
 import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
+import com.github.albertocavalcante.gvy.gls.providers.hover.model.HoverRenderProfile
 import com.github.albertocavalcante.gvy.gls.services.DocumentProvider
 import com.github.albertocavalcante.gvy.gls.services.DocumentSnapshot
 import com.github.albertocavalcante.gvy.gls.utils.failingAsInternalError
@@ -24,11 +25,14 @@ internal class HoverRequestHandler(
     private val documents: DocumentProvider,
 ) {
     /** The hover at the position, or null when there is nothing to show there: the protocol's "no hover". */
-    suspend fun getHover(params: HoverParams): Hover? {
+    suspend fun getHover(
+        params: HoverParams,
+        renderProfile: HoverRenderProfile = HoverRenderProfile.STANDARD_MARKDOWN,
+    ): Hover? {
         currentCoroutineContext().ensureActive()
         val uri = URI.create(params.textDocument.uri)
         val input = documents.getSnapshot(uri)
-        return withSnapshot(uri, input) { compiled -> renderHover(uri, input, compiled, params) }
+        return withSnapshot(uri, input) { compiled -> renderHover(uri, input, compiled, params, renderProfile) }
     }
 
     private suspend fun renderHover(
@@ -36,10 +40,11 @@ internal class HoverRequestHandler(
         input: DocumentSnapshot?,
         compiled: CompiledDocumentSnapshot,
         params: HoverParams,
+        renderProfile: HoverRenderProfile,
     ): Hover? {
         if (input != null && compiled.sourceText != input.content) throw contentModified(uri)
         val provider = compilation.createHoverProvider()
-        val result = provider.provideHover(params.textDocument.uri, params.position, compiled)
+        val result = provider.provideHover(params.textDocument.uri, params.position, compiled, renderProfile)
         currentCoroutineContext().ensureActive()
         requireUnchanged(uri, input)
         return result?.takeIf { it.hasContent() }

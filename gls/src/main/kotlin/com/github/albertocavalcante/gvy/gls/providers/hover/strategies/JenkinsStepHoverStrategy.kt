@@ -3,7 +3,6 @@
 
 package com.github.albertocavalcante.gvy.gls.providers.hover.strategies
 
-import com.github.albertocavalcante.groovylsp.markdown.dsl.markdown
 import com.github.albertocavalcante.groovyparser.ast.GroovyAstModel
 import com.github.albertocavalcante.groovyparser.ast.ScriptCallDispatch
 import com.github.albertocavalcante.groovyparser.ast.classifyScriptCall
@@ -13,9 +12,24 @@ import com.github.albertocavalcante.gvy.gls.project.JenkinsCapabilities
 import com.github.albertocavalcante.gvy.gls.providers.completion.JenkinsStepCompletionProvider
 import com.github.albertocavalcante.gvy.gls.providers.hover.HoverContext
 import com.github.albertocavalcante.gvy.gls.providers.hover.HoverStrategy
+import com.github.albertocavalcante.gvy.gls.providers.hover.model.CodeFence
+import com.github.albertocavalcante.gvy.gls.providers.hover.model.DeprecationNotice
+import com.github.albertocavalcante.gvy.gls.providers.hover.model.DocumentedParam
+import com.github.albertocavalcante.gvy.gls.providers.hover.model.FooterMetadata
+import com.github.albertocavalcante.gvy.gls.providers.hover.model.HoverModel
+import com.github.albertocavalcante.gvy.gls.providers.hover.model.HoverRenderProfile
+import com.github.albertocavalcante.gvy.gls.providers.hover.model.HoverRenderer
+import com.github.albertocavalcante.gvy.gls.providers.hover.model.HoverSymbolKind
+import com.github.albertocavalcante.gvy.gls.providers.hover.model.ProvenanceHeader
+import com.github.albertocavalcante.gvy.gls.providers.hover.model.ProvenanceTag
+import com.github.albertocavalcante.gvy.gls.providers.hover.model.SemanticNote
+import com.github.albertocavalcante.gvy.gls.providers.hover.model.SignatureBlock
+import com.github.albertocavalcante.gvy.gls.providers.hover.model.StructuredDocumentation
 import com.github.albertocavalcante.gvy.gls.providers.jenkins.CredentialBindingSite
 import com.github.albertocavalcante.gvy.gls.providers.jenkins.credentialBindingSite
 import com.github.albertocavalcante.gvy.gls.providers.jenkins.isDeclarativeNodeAgentPath
+import com.github.albertocavalcante.gvy.jenkins.metadata.MergedDeclarativeOption
+import com.github.albertocavalcante.gvy.jenkins.metadata.MergedParameter
 import com.github.albertocavalcante.gvy.jenkins.metadata.MergedStepMetadata
 import com.github.albertocavalcante.gvy.jenkins.metadata.SymbolKind
 import com.github.albertocavalcante.gvy.jenkins.metadata.TypedParameter
@@ -27,19 +41,23 @@ import org.codehaus.groovy.ast.expr.MapEntryExpression
 import org.codehaus.groovy.ast.expr.MapExpression
 import org.codehaus.groovy.ast.expr.MethodCallExpression
 import org.eclipse.lsp4j.Hover
-import org.eclipse.lsp4j.MarkupContent
-import org.eclipse.lsp4j.MarkupKind
 import org.eclipse.lsp4j.Position
 import org.eclipse.lsp4j.Range
-import org.eclipse.lsp4j.jsonrpc.messages.Either
-import java.net.URI
+
+private const val MAX_INLINE_SIGNATURE_PARAMS = 4
+private const val MAX_OPTIONAL_IN_SIGNATURE = 3
+private const val MAX_SIGNATURE_LINE_LENGTH = 56
+private const val SIGNATURE_ENTRY_OVERHEAD = 5 // 4-space indent + trailing comma
+private const val MAX_DOCUMENTED_PARAMS = 5
+private const val MAX_OPTIONAL_DOCUMENTED_PARAMS = 4
 
 /**
  * Hover strategy for Jenkins Pipeline steps and global variables.
  *
- * Provides rich hover documentation for:
- * - Jenkins steps (echo, sh, readFile) with parameter info from metadata
- * - vars/ global variables from shared libraries with .txt documentation
+ * Provides structured 4-band hover documentation for:
+ * - Jenkins steps (echo, sh, readFile) with progressive parameter compression from metadata
+ * - Declarative Pipeline sections, directives, options, and `node` agent blocks
+ * - vars/ global variables from shared libraries with optional .txt documentation
  *
  * This strategy is only active when Jenkins mode is enabled for the file.
  */
@@ -71,7 +89,7 @@ class JenkinsStepHoverStrategy(
             ScriptCallDispatch.OTHER -> null
             ScriptCallDispatch.SCRIPT_THIS -> tryCreateScriptThisHover(stepName, node, context)
             ScriptCallDispatch.DYNAMIC_RECEIVER ->
-                tryCreateVarsGlobalVariableHover(stepName, node)
+                tryCreateVarsGlobalVariableHover(stepName, node, context.renderProfile)
                     ?: tryCreateExecutableHover(stepName, node, context)
         }
     }
@@ -83,12 +101,12 @@ class JenkinsStepHoverStrategy(
     private fun tryCreateScriptThisHover(stepName: String, node: MethodCallExpression, context: HoverContext): Hover? =
         tryCreateNodeAgentHover(stepName, node, context)
             ?: stepName.takeUnless { it == "node" }?.let { tryCreateDeclarativeHover(it, node, context) }
-            ?: tryCreateVarsGlobalVariableHover(stepName, node)
+            ?: tryCreateVarsGlobalVariableHover(stepName, node, context.renderProfile)
             ?: tryCreateExecutableHover(stepName, node, context)
 
     private fun tryCreateExecutableHover(stepName: String, node: MethodCallExpression, context: HoverContext): Hover? {
         // A structural credential candidate needs an AST; ordinary step hover still works without one.
-        val model = context.astModel ?: return tryCreateStepMetadataHover(stepName, node, context.documentUri)
+        val model = context.astModel ?: return tryCreateStepMetadataHover(stepName, node, context)
         val metadata = jenkinsCapabilities?.getAllMetadata(context.documentUri) ?: return null
         return when (
             model.credentialBindingSite(
@@ -101,9 +119,9 @@ class JenkinsStepHoverStrategy(
         ) {
             CredentialBindingSite.UNKNOWN -> null
             CredentialBindingSite.BINDING -> metadata.nestedDescribables[stepName]?.let { binding ->
-                tryCreateStepMetadataHover(stepName, node, context.documentUri, binding)
+                tryCreateStepMetadataHover(stepName, node, context, binding)
             }
-            CredentialBindingSite.NOT_BINDING -> tryCreateStepMetadataHover(stepName, node, context.documentUri)
+            CredentialBindingSite.NOT_BINDING -> tryCreateStepMetadataHover(stepName, node, context)
         }
     }
 
@@ -119,41 +137,15 @@ class JenkinsStepHoverStrategy(
             ?.getAllMetadata(context.documentUri) ?: return null
         val agent = metadata.catalogue.symbols.singleOrNull { it.kind == SymbolKind.AGENT && it.name == "node" }
         val documentationUrl = metadata.sections["node"]?.documentationUrl
-        val content = if (isAgent) {
-            nodeAgentMarkdown(agent, options, documentationUrl)
+        val range = hoverRangeOf(node.method) ?: hoverRangeOf(node)
+        val hoverModel = if (isAgent) {
+            buildNodeAgentModel(agent, options, documentationUrl, range)
         } else {
             val parameter = agent?.parameters?.singleOrNull { it.name == name }
-            nodeAgentOptionMarkdown(name, parameter, documentationUrl)
+            buildNodeAgentOptionModel(name, parameter, documentationUrl, range)
         }
-        return Hover().apply {
-            contents = Either.forRight(MarkupContent(MarkupKind.MARKDOWN, content))
-            range = hoverRangeOf(node.method) ?: hoverRangeOf(node)
-        }
+        return HoverRenderer.render(hoverModel, context.renderProfile)
     }
-
-    private fun nodeAgentMarkdown(agent: TypedSymbol?, options: Set<String>, documentationUrl: String?): String =
-        markdown {
-            h2("Declarative agent `node`")
-            agent?.documentation?.let(::text)
-            val parameters = agent?.parameters.orEmpty().associateBy { it.name }
-            h3("Options")
-            list(
-                options.map { name ->
-                    val type = parameters[name]?.type?.let { ": `$it`" }.orEmpty()
-                    "**`$name`**$type"
-                },
-            )
-            documentationUrl?.let { text("[Documentation]($it)") }
-        }
-
-    private fun nodeAgentOptionMarkdown(name: String, parameter: TypedParameter?, documentationUrl: String?): String =
-        markdown {
-            h2("Declarative agent option `$name`")
-            parameter?.type?.let { text("**Type:** `$it`") }
-            parameter?.defaultValue?.let { text("**Default:** `$it`") }
-            parameter?.documentation?.let(::text)
-            documentationUrl?.let { text("[Documentation]($it)") }
-        }
 
     /**
      * Hover for declarative options (a call directly in `options {}`) and for declarative sections and
@@ -175,55 +167,40 @@ class JenkinsStepHoverStrategy(
         // A section or directive only where its schema allows it: `stage('x') {}` inside `steps {}` is the step.
         val section = metadata.sections[name]?.takeIf { isAllowedIn(it.allowedIn, parent) }
         val directive = metadata.directives[name]?.takeIf { isAllowedIn(it.allowedIn, parent) }
-        val content = when {
-            option != null -> markdown {
-                h2("Declarative option `$name`")
-                option.documentation?.let(::text)
-                text("**Plugin:** ${option.plugin}")
-                if (option.parameters.isNotEmpty()) {
-                    h3("Parameters")
-                    list(option.parameters.map { (key, param) -> "**`$key`**: `${param.type}`" })
-                }
-            }
-            section != null -> declarativeBlockMarkdown(
-                "section",
-                name,
-                section.description,
-                section.allowedIn,
-                section.documentationUrl,
+        // Only the name: a section's call spans its whole block (`pipeline` would highlight the file).
+        val range = hoverRangeOf(node.method) ?: hoverRangeOf(node)
+        val hoverModel = when {
+            option != null -> buildDeclarativeOptionModel(name, option, range)
+            section != null -> buildDeclarativeBlockModel(
+                DeclarativeBlockSpec(
+                    kind = HoverSymbolKind.JENKINS_DECLARATIVE_SECTION,
+                    tagLabel = "Declarative Section",
+                    name = name,
+                    description = section.description,
+                    allowedIn = section.allowedIn,
+                    documentationUrl = section.documentationUrl,
+                    range = range,
+                ),
             )
-            directive != null -> declarativeBlockMarkdown(
-                "directive",
-                name,
-                directive.description,
-                directive.allowedIn,
-                directive.documentationUrl,
+            directive != null -> buildDeclarativeBlockModel(
+                DeclarativeBlockSpec(
+                    kind = HoverSymbolKind.JENKINS_DECLARATIVE_DIRECTIVE,
+                    tagLabel = "Declarative Directive",
+                    name = name,
+                    description = directive.description,
+                    allowedIn = directive.allowedIn,
+                    documentationUrl = directive.documentationUrl,
+                    range = range,
+                ),
             )
             else -> return null
         }
-        return Hover().apply {
-            contents = Either.forRight(MarkupContent(MarkupKind.MARKDOWN, content))
-            // Only the name: a section's call spans its whole block (`pipeline` would highlight the file).
-            range = hoverRangeOf(node.method) ?: hoverRangeOf(node)
-        }
+        return HoverRenderer.render(hoverModel, context.renderProfile)
     }
 
     /** `root` (only `pipeline`) means top level, outside any block. */
     private fun isAllowedIn(allowedIn: List<String>, parent: String?): Boolean =
         if (parent == null) ROOT in allowedIn else parent in allowedIn
-
-    private fun declarativeBlockMarkdown(
-        kind: String,
-        name: String,
-        description: String,
-        allowedIn: List<String>,
-        documentationUrl: String?,
-    ): String = markdown {
-        h2("Declarative $kind `$name`")
-        text(description)
-        if (allowedIn.isNotEmpty()) text("**Allowed in:** ${allowedIn.joinToString { "`$it`" }}")
-        documentationUrl?.let { text("[Documentation]($it)") }
-    }
 
     /**
      * Names of the calls whose closures contain [call], innermost first (`[options, pipeline]` for
@@ -256,37 +233,29 @@ class JenkinsStepHoverStrategy(
 
     /**
      * Try to create a hover for a vars/ global variable call.
-     * Shows the documentation from the companion .txt file if available.
+     * Shows the documentation from the companion .txt file if available; omits Band 3 when undocumented.
      */
-    private fun tryCreateVarsGlobalVariableHover(varName: String, node: MethodCallExpression): Hover? {
+    private fun tryCreateVarsGlobalVariableHover(
+        varName: String,
+        node: MethodCallExpression,
+        renderProfile: HoverRenderProfile,
+    ): Hover? {
         val globalVariables = jenkinsCapabilities?.getGlobalVariables() ?: return null
         val globalVar = globalVariables.find { it.name == varName } ?: return null
 
-        // Build hover content
-        val markdownContent = markdown {
-            h2("Jenkins Shared Library: `$varName`")
-
-            if (globalVar.documentation.isNotEmpty()) {
-                text(globalVar.documentation)
-            } else {
-                text(italic("No documentation available. Add a `vars/$varName.txt` file to provide documentation."))
-            }
-
-            text("**Source:** `${globalVar.path.fileName}`")
-        }
-
-        val markupContent = MarkupContent().apply {
-            kind = MarkupKind.MARKDOWN
-            value = markdownContent
-        }
-
-        // Only the method name: block calls like `myPipeline { ... }` span the entire block.
-        val hoverRange = hoverRangeOf(node.method) ?: hoverRangeOf(node)
-
-        return Hover().apply {
-            contents = Either.forRight(markupContent)
-            range = hoverRange
-        }
+        val hoverModel = HoverModel(
+            kind = HoverSymbolKind.JENKINS_SHARED_LIBRARY,
+            provenance = ProvenanceHeader(tags = listOf(ProvenanceTag("Jenkins Shared Library"))),
+            signature = SignatureBlock(code = "$varName(...)"),
+            documentation = globalVar.documentation
+                .trim()
+                .takeIf { it.isNotEmpty() }
+                ?.let { StructuredDocumentation(summary = it) },
+            footer = FooterMetadata(artifact = "vars/${globalVar.path.fileName}"),
+            // Only the method name: block calls like `myPipeline { ... }` span the entire block.
+            range = hoverRangeOf(node.method) ?: hoverRangeOf(node),
+        )
+        return HoverRenderer.render(hoverModel, renderProfile)
     }
 
     /**
@@ -295,49 +264,15 @@ class JenkinsStepHoverStrategy(
     private fun tryCreateStepMetadataHover(
         stepName: String,
         node: MethodCallExpression,
-        uri: URI,
+        context: HoverContext,
         binding: MergedStepMetadata? = null,
     ): Hover? {
-        val metadata = jenkinsCapabilities?.getAllMetadata(uri) ?: return null
+        val metadata = jenkinsCapabilities?.getAllMetadata(context.documentUri) ?: return null
         val stepMetadata = binding ?: JenkinsStepCompletionProvider.getStepMetadata(stepName, metadata) ?: return null
-
-        val markupContent = MarkupContent().apply {
-            kind = MarkupKind.MARKDOWN
-            value = stepMetadataMarkdown(stepName, stepMetadata)
-        }
-
         // Only the step name: block calls like `node { ... }` span the entire block.
         val hoverRange = hoverRangeOf(node.method) ?: hoverRangeOf(node)
-
-        return Hover().apply {
-            contents = Either.forRight(markupContent)
-            range = hoverRange
-        }
-    }
-
-    private fun stepMetadataMarkdown(stepName: String, stepMetadata: MergedStepMetadata): String = markdown {
-        h2("Jenkins Step: `$stepName`")
-
-        stepMetadata.documentation?.let { doc ->
-            text(doc)
-        }
-
-        stepMetadata.plugin?.let { plugin ->
-            text("**Plugin:** $plugin")
-        }
-
-        // Use namedParams instead of parameters for MergedStepMetadata
-        if (stepMetadata.namedParams.isNotEmpty()) {
-            h3("Parameters")
-            list(
-                stepMetadata.namedParams.map { (name, param) ->
-                    val required = if (param.required == true) " *(required)*" else ""
-                    val defaultVal = param.defaultValue?.let { " (default: `$it`)" } ?: ""
-                    val base = "**`$name`**: `${param.type}`$required$defaultVal"
-                    param.description?.let { desc -> "$base\n  - $desc" } ?: base
-                },
-            )
-        }
+        val hoverModel = buildStepModel(stepName, stepMetadata, hoverRange)
+        return HoverRenderer.render(hoverModel, context.renderProfile)
     }
 
     /**
@@ -361,4 +296,225 @@ class JenkinsStepHoverStrategy(
         val SCRIPTED_BODIES = setOf("script", "node")
         val STEP_RECEIVERS = setOf("steps")
     }
+}
+
+private data class DeclarativeBlockSpec(
+    val kind: HoverSymbolKind,
+    val tagLabel: String,
+    val name: String,
+    val description: String,
+    val allowedIn: List<String>,
+    val documentationUrl: String?,
+    val range: Range?,
+)
+
+private fun buildStepModel(stepName: String, stepMetadata: MergedStepMetadata, range: Range?): HoverModel {
+    val deprecation = stepMetadata.deprecation?.let { dep ->
+        val message = buildString {
+            append(dep.message.trim())
+            dep.replacement?.trim()?.takeIf { it.isNotEmpty() }?.let { replacement ->
+                if (isNotEmpty()) append(' ')
+                append("Use ${CodeFence.inlineCode(replacement)} instead.")
+            }
+        }
+        DeprecationNotice(message = message, since = dep.since.trim().takeIf { it.isNotEmpty() })
+    }
+    val footer = if (stepMetadata.plugin != null || stepMetadata.documentationUrl != null) {
+        FooterMetadata(
+            artifact = stepMetadata.plugin,
+            externalDocsUrl = stepMetadata.documentationUrl,
+        )
+    } else {
+        null
+    }
+    return HoverModel(
+        kind = HoverSymbolKind.JENKINS_STEP,
+        provenance = ProvenanceHeader(tags = listOf(ProvenanceTag("Jenkins Step"))),
+        signature = buildStepSignature(stepName, stepMetadata.namedParams, stepMetadata.positionalParams),
+        deprecation = deprecation,
+        documentation = buildStepDocumentation(stepMetadata.documentation, stepMetadata.namedParams),
+        footer = footer,
+        range = range,
+    )
+}
+
+private fun buildDeclarativeOptionModel(name: String, option: MergedDeclarativeOption, range: Range?): HoverModel =
+    HoverModel(
+        kind = HoverSymbolKind.JENKINS_DECLARATIVE_OPTION,
+        provenance = ProvenanceHeader(tags = listOf(ProvenanceTag("Declarative Option"))),
+        signature = buildStepSignature(name, option.parameters, emptyList()),
+        documentation = buildStepDocumentation(option.documentation, option.parameters),
+        footer = option.plugin.takeIf { it.isNotBlank() }?.let { FooterMetadata(artifact = it) },
+        range = range,
+    )
+
+private fun buildDeclarativeBlockModel(spec: DeclarativeBlockSpec): HoverModel = HoverModel(
+    kind = spec.kind,
+    provenance = ProvenanceHeader(tags = listOf(ProvenanceTag(spec.tagLabel))),
+    signature = SignatureBlock(code = "${spec.name} { ... }"),
+    semanticNotes = if (spec.allowedIn.isNotEmpty()) {
+        listOf(SemanticNote("Allowed in", spec.allowedIn.joinToString(", ") { "`$it`" }))
+    } else {
+        emptyList()
+    },
+    documentation = spec.description.takeIf { it.isNotBlank() }?.let { StructuredDocumentation(summary = it) },
+    footer = spec.documentationUrl?.takeIf { it.isNotBlank() }?.let { FooterMetadata(externalDocsUrl = it) },
+    range = spec.range,
+)
+
+private fun buildNodeAgentModel(
+    agent: TypedSymbol?,
+    options: Set<String>,
+    documentationUrl: String?,
+    range: Range?,
+): HoverModel {
+    val parameters = agent?.parameters.orEmpty().associateBy { it.name }
+    val documentedOptions = options.map { optionName ->
+        val parameter = parameters[optionName]
+        DocumentedParam(
+            name = optionName,
+            type = parameter?.type,
+            defaultValue = parameter?.defaultValue,
+            description = parameter?.documentation.orEmpty(),
+        )
+    }
+    return HoverModel(
+        kind = HoverSymbolKind.JENKINS_DECLARATIVE_AGENT,
+        provenance = ProvenanceHeader(tags = listOf(ProvenanceTag("Declarative Agent"))),
+        signature = SignatureBlock(code = "node { ... }", parametersElidedInSignature = true),
+        documentation = StructuredDocumentation(
+            summary = agent?.documentation.orEmpty(),
+            params = documentedOptions,
+        ),
+        footer = documentationUrl?.takeIf { it.isNotBlank() }?.let { FooterMetadata(externalDocsUrl = it) },
+        range = range,
+    )
+}
+
+private fun buildNodeAgentOptionModel(
+    name: String,
+    parameter: TypedParameter?,
+    documentationUrl: String?,
+    range: Range?,
+): HoverModel {
+    val typeSuffix = parameter?.type?.takeIf { it.isNotBlank() }?.let { ": $it" }.orEmpty()
+    val defaultSuffix = parameter?.defaultValue?.takeIf { it.isNotBlank() }?.let { " = $it" }.orEmpty()
+    return HoverModel(
+        kind = HoverSymbolKind.JENKINS_DECLARATIVE_AGENT_OPTION,
+        provenance = ProvenanceHeader(
+            container = "agent node",
+            tags = listOf(ProvenanceTag("Declarative Agent Option")),
+        ),
+        signature = SignatureBlock(code = "$name$typeSuffix$defaultSuffix"),
+        documentation = parameter?.documentation
+            ?.takeIf { it.isNotBlank() }
+            ?.let { StructuredDocumentation(summary = it) },
+        footer = documentationUrl?.takeIf { it.isNotBlank() }?.let { FooterMetadata(externalDocsUrl = it) },
+        range = range,
+    )
+}
+
+private fun buildStepSignature(
+    stepName: String,
+    namedParams: Map<String, MergedParameter>,
+    positionalParams: List<String>,
+): SignatureBlock {
+    if (namedParams.isEmpty()) {
+        val code = formatPositionalSignature(stepName, positionalParams)
+        return SignatureBlock(code = code, parametersElidedInSignature = false)
+    }
+
+    val requiredParams = namedParams.values.filter { it.required == true }
+    // Keep unknown requiredness (`null`, e.g. GDSL positional params) distinct from explicit optional (`false`).
+    val unspecifiedParams = namedParams.values.filter { it.required == null }
+    val optionalParams = namedParams.values.filter { it.required == false }
+    val shouldElide = namedParams.size > MAX_INLINE_SIGNATURE_PARAMS &&
+        optionalParams.size > MAX_OPTIONAL_IN_SIGNATURE
+    val shownParams = if (shouldElide) {
+        requiredParams + unspecifiedParams + optionalParams.take(MAX_OPTIONAL_IN_SIGNATURE)
+    } else {
+        requiredParams + unspecifiedParams + optionalParams
+    }
+    val omittedOptionalCount = if (shouldElide) optionalParams.size - MAX_OPTIONAL_IN_SIGNATURE else 0
+    val formattedPairs = shownParams.map(::formatSignatureNamedParam)
+    val formatted = formattedPairs.map { it.first }
+    val anyEntryTruncated = formattedPairs.any { it.second }
+
+    val singleLine = "$stepName(${formatted.joinToString(", ")})"
+    if (omittedOptionalCount == 0 && singleLine.length <= MAX_SIGNATURE_LINE_LENGTH) {
+        return SignatureBlock(code = singleLine, parametersElidedInSignature = anyEntryTruncated)
+    }
+
+    val lines = buildList {
+        formatted.forEachIndexed { index, entry ->
+            val trailingComma = if (index < formatted.lastIndex || omittedOptionalCount > 0) "," else ""
+            add("    $entry$trailingComma")
+        }
+        if (omittedOptionalCount > 0) {
+            val noun = if (omittedOptionalCount == 1) "parameter" else "parameters"
+            add("    // +$omittedOptionalCount optional $noun")
+        }
+    }
+    return SignatureBlock(
+        code = "$stepName(\n${lines.joinToString("\n")}\n)",
+        parametersElidedInSignature = omittedOptionalCount > 0 || anyEntryTruncated,
+    )
+}
+
+private fun formatPositionalSignature(stepName: String, positionalParams: List<String>): String {
+    if (positionalParams.isEmpty()) return "$stepName()"
+    val singleLine = "$stepName(${positionalParams.joinToString(", ")})"
+    if (singleLine.length <= MAX_SIGNATURE_LINE_LENGTH) return singleLine
+    val bounded = positionalParams.map { truncateSignatureEntry(it).first }
+    return "$stepName(\n${bounded.joinToString(",\n") { "    $it" }}\n)"
+}
+
+private fun formatSignatureNamedParam(param: MergedParameter): Pair<String, Boolean> {
+    val prefix = "${param.name}: ${param.type}"
+    val defaultValue = param.defaultValue?.takeIf { it.isNotBlank() }
+    val full = if (defaultValue != null) "$prefix = $defaultValue" else prefix
+    return truncateSignatureEntry(full)
+}
+
+private fun truncateSignatureEntry(entry: String): Pair<String, Boolean> {
+    // Reserve 4-space indentation + trailing comma so every wrapped line stays within MAX_SIGNATURE_LINE_LENGTH.
+    val maxEntryLength = MAX_SIGNATURE_LINE_LENGTH - SIGNATURE_ENTRY_OVERHEAD
+    if (entry.length <= maxEntryLength) return entry to false
+    return "${entry.take((maxEntryLength - 1).coerceAtLeast(1)).trimEnd()}…" to true
+}
+
+private fun buildStepDocumentation(
+    documentation: String?,
+    namedParams: Map<String, MergedParameter>,
+): StructuredDocumentation? {
+    val requiredParams = namedParams.values.filter { it.required == true }
+    val optionalParams = namedParams.values.filter { it.required != true }
+    val displayedParams = if (namedParams.size <= MAX_DOCUMENTED_PARAMS) {
+        requiredParams + optionalParams
+    } else {
+        val chosenRequired = requiredParams.take(MAX_DOCUMENTED_PARAMS)
+        val optionalBudget = (MAX_DOCUMENTED_PARAMS - chosenRequired.size)
+            .coerceAtMost(MAX_OPTIONAL_DOCUMENTED_PARAMS)
+        chosenRequired + optionalParams.take(optionalBudget)
+    }
+    val omittedCount = (namedParams.size - displayedParams.size).coerceAtLeast(0)
+
+    val summary = documentation?.trim().orEmpty()
+    if (summary.isEmpty() && displayedParams.isEmpty() && omittedCount == 0) {
+        return null
+    }
+    return StructuredDocumentation(
+        summary = summary,
+        params = displayedParams.map { param ->
+            DocumentedParam(
+                name = param.name,
+                type = param.type,
+                defaultValue = param.defaultValue,
+                required = param.required == true,
+                validValues = param.validValues.orEmpty(),
+                description = param.description.orEmpty(),
+            )
+        },
+        omittedParamCount = omittedCount,
+    )
 }
