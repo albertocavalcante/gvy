@@ -4,6 +4,9 @@
 package com.github.albertocavalcante.gvy.gls.providers.hover
 
 import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
+import com.github.albertocavalcante.gvy.gls.providers.hover.model.HoverModel
+import com.github.albertocavalcante.gvy.gls.providers.hover.model.HoverSymbolKind
+import com.github.albertocavalcante.gvy.gls.providers.hover.model.SignatureBlock
 import com.github.albertocavalcante.gvy.gls.providers.hover.strategies.ClassDeclarationHoverStrategy
 import com.github.albertocavalcante.gvy.gls.providers.hover.strategies.ClosureHoverStrategy
 import com.github.albertocavalcante.gvy.gls.providers.hover.strategies.ConstructorCallHoverStrategy
@@ -20,11 +23,7 @@ import com.github.albertocavalcante.gvy.gls.services.DocumentProvider
 import com.github.albertocavalcante.gvy.semantics.native.GroovySemantics
 import kotlinx.coroutines.test.runTest
 import org.codehaus.groovy.ast.ASTNode
-import org.eclipse.lsp4j.Hover
-import org.eclipse.lsp4j.MarkupContent
-import org.eclipse.lsp4j.MarkupKind
 import org.eclipse.lsp4j.Position
-import org.eclipse.lsp4j.jsonrpc.messages.Either
 import org.junit.jupiter.api.Test
 import java.net.URI
 import kotlin.test.assertEquals
@@ -116,7 +115,7 @@ class HoverStrategyWiringTest {
 
         assertNotNull(first)
         assertNotNull(second)
-        assertEquals("injected", first.contents.right.value)
+        assertEquals("```groovy\ninjected\n```", first.contents.right.value)
         assertTrue(recording.handled >= 2, "Injected strategy should serve both requests, served ${recording.handled}")
     }
 
@@ -126,11 +125,12 @@ class HoverStrategyWiringTest {
 
         override fun canHandle(node: ASTNode): Boolean = true
 
-        override fun generateHover(node: ASTNode, context: HoverContext): Hover {
+        override fun generateHover(node: ASTNode, context: HoverContext): HoverModel {
             handled++
-            return Hover().apply {
-                contents = Either.forRight(MarkupContent(MarkupKind.MARKDOWN, "injected"))
-            }
+            return HoverModel(
+                kind = HoverSymbolKind.EXPRESSION_FALLBACK,
+                signature = SignatureBlock("injected"),
+            )
         }
     }
 }

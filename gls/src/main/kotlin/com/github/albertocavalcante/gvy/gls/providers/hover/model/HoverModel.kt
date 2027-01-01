@@ -9,6 +9,29 @@ import org.eclipse.lsp4j.Range
  * Compiler-free semantic classification for a hover card.
  */
 enum class HoverSymbolKind {
+    // Groovy declarations & expressions
+    CLASS,
+    INTERFACE,
+    ENUM,
+    TRAIT,
+    ANNOTATION_TYPE,
+    METHOD,
+    EXTENSION_METHOD,
+    CONSTRUCTOR,
+    PROPERTY,
+    FIELD,
+    ENUM_CONSTANT,
+    PARAMETER,
+    LOCAL_VARIABLE,
+    CLOSURE,
+    OPERATOR,
+    IMPORT,
+    PACKAGE,
+    LITERAL_CONTEXTUAL,
+    PRIMITIVE_TYPE,
+    EXPRESSION_FALLBACK,
+
+    // Jenkins DSL & pipeline symbols
     JENKINS_STEP,
     JENKINS_SHARED_LIBRARY,
     JENKINS_DECLARATIVE_SECTION,

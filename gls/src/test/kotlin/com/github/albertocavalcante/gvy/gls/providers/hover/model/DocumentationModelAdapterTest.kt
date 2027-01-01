@@ -1,0 +1,178 @@
+// SPDX-FileCopyrightText: 2026 Alberto Cavalcante and the gvy contributors
+// SPDX-License-Identifier: Apache-2.0
+
+package com.github.albertocavalcante.gvy.gls.providers.hover.model
+
+import com.github.albertocavalcante.gvy.gls.documentation.Documentation
+import org.junit.jupiter.api.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+class DocumentationModelAdapterTest {
+
+    @Test
+    fun `empty documentation adapts to empty parts and leaves HoverModel unchanged`() {
+        val adapted = DocumentationModelAdapter.adapt(Documentation.EMPTY)
+
+        assertNull(adapted.deprecation)
+        assertNull(adapted.documentation)
+        assertNull(adapted.footer)
+
+        val base = HoverModel(
+            kind = HoverSymbolKind.METHOD,
+            signature = SignatureBlock("void ping()"),
+        )
+        assertEquals(base, base.withDocumentation(Documentation.EMPTY))
+    }
+
+    @Test
+    fun `deduplicates summary when description starts with summary prefix`() {
+        val doc = Documentation(
+            summary = "Adds two numbers",
+            description = "Adds two numbers. Handles overflow safely.",
+        )
+
+        val adapted = DocumentationModelAdapter.adapt(doc)
+        val structured = assertNotNull(adapted.documentation)
+
+        assertEquals("Adds two numbers. Handles overflow safely.", structured.summary)
+        assertNull(structured.body)
+    }
+
+    @Test
+    fun `keeps summary and body separate when description does not repeat summary`() {
+        val doc = Documentation(
+            summary = "Computes the hash using {@code SHA-256}.",
+            description = "See {@link java.security.MessageDigest#getInstance(String)} for details.",
+        )
+
+        val adapted = DocumentationModelAdapter.adapt(doc)
+        val structured = assertNotNull(adapted.documentation)
+
+        assertEquals("Computes the hash using `SHA-256`.", structured.summary)
+        assertEquals("See `MessageDigest.getInstance(String)` for details.", structured.body)
+    }
+
+    @Test
+    fun `maps params, returns, throws, see, deprecated, since, and author into structured bands`() {
+        val doc = Documentation(
+            summary = "Formats a greeting.",
+            params = linkedMapOf(
+                "name" to "the target {@code String}",
+                "loud" to "whether to uppercase",
+            ),
+            returnDoc = "the formatted message",
+            throws = linkedMapOf("IllegalArgumentException" to "when {@code name} is blank"),
+            see = listOf("{@link #greetAll(List)}"),
+            deprecated = "Use {@link #formatGreeting(String)} instead.",
+            since = "1.2",
+            author = "Ada Lovelace",
+        )
+
+        val adapted = DocumentationModelAdapter.adapt(doc)
+
+        assertEquals(DeprecationNotice("Use `formatGreeting(String)` instead."), adapted.deprecation)
+        val structured = assertNotNull(adapted.documentation)
+        assertEquals("Formats a greeting.", structured.summary)
+        assertEquals(
+            listOf(
+                DocumentedParam(name = "name", description = "the target `String`"),
+                DocumentedParam(name = "loud", description = "whether to uppercase"),
+            ),
+            structured.params,
+        )
+        assertEquals("the formatted message", structured.returns)
+        assertEquals(
+            listOf(DocumentedThrows("IllegalArgumentException", "when `name` is blank")),
+            structured.throws,
+        )
+        assertEquals(listOf("`greetAll(List)`"), structured.seeAlso)
+        assertEquals(FooterMetadata(since = "1.2", author = "Ada Lovelace"), adapted.footer)
+    }
+
+    @Test
+    fun `withDocumentation merges cleanly into existing model and renders without tables or warning emoji`() {
+        val base = HoverModel(
+            kind = HoverSymbolKind.CLASS,
+            provenance = ProvenanceHeader(container = "com.example"),
+            signature = SignatureBlock("class Greeter"),
+            footer = FooterMetadata(memberSummary = "2 methods · 1 field"),
+        )
+        val doc = Documentation(
+            summary = "Formats greetings.",
+            params = linkedMapOf("a" to "first", "b" to "second"),
+            deprecated = "Use ModernGreeter.",
+            since = "2.0",
+            author = "Grace Hopper",
+        )
+
+        val merged = base.withDocumentation(doc)
+        val rendered = HoverRenderer.render(merged, HoverRenderProfile.STANDARD_MARKDOWN).contents.right.value
+
+        assertTrue(rendered.contains("> **Deprecated**: Use ModernGreeter."), rendered)
+        assertFalse(rendered.contains("⚠"), rendered)
+        assertTrue(rendered.contains("- `a` — first"), rendered)
+        assertTrue(rendered.contains("- `b` — second"), rendered)
+        assertFalse(rendered.contains("| Name |"), "Must not render Markdown parameter table:\n$rendered")
+        assertTrue(rendered.contains("*2 methods · 1 field · Since 2.0 · Author: Grace Hopper*"), rendered)
+        assertFalse(rendered.contains("---\n\n*2 methods"), "Never emit --- before Band 4:\n$rendered")
+    }
+
+    @Test
+    fun `deduplicates ellipsis-truncated summary and filters blank param, throws, and empty rendered tags`() {
+        val longDescription = "Processes incoming billing events across distributed partitions " +
+            "and writes durable audit records to storage."
+        val truncatedSummary = longDescription.take(100) + "..."
+        val doc = Documentation(
+            summary = truncatedSummary,
+            description = longDescription,
+            params = linkedMapOf("   " to "ignored", " id " to "record id"),
+            returnDoc = "{@literal }",
+            throws = linkedMapOf("" to "ignored", " IOException " to "on disk error"),
+            since = "{@literal }",
+            author = "   ",
+        )
+
+        val adapted = DocumentationModelAdapter.adapt(doc)
+        val structured = assertNotNull(adapted.documentation)
+
+        assertEquals(longDescription, structured.summary)
+        assertNull(structured.body)
+        assertEquals(listOf(DocumentedParam(name = "id", description = "record id")), structured.params)
+        assertNull(structured.returns)
+        assertEquals(
+            listOf(DocumentedThrows(exception = "IOException", description = "on disk error")),
+            structured.throws,
+        )
+        assertNull(adapted.footer)
+    }
+
+    @Test
+    fun `merge helpers preserve incoming omittedParamCount and externalDocsLabel when existing fields are blank`() {
+        val existingDoc =
+            StructuredDocumentation(summary = "Existing summary", params = emptyList(), omittedParamCount = 0)
+        val incomingDoc = StructuredDocumentation(
+            summary = "Incoming summary",
+            params = listOf(DocumentedParam("a", description = "first")),
+            omittedParamCount = 3,
+        )
+        val mergedDoc = assertNotNull(mergeStructuredDocumentation(existingDoc, incomingDoc))
+        assertEquals("Existing summary", mergedDoc.summary)
+        assertEquals(1, mergedDoc.params.size)
+        assertEquals(3, mergedDoc.omittedParamCount)
+
+        val existingFooter = FooterMetadata(since = "   ", externalDocsUrl = "   ", externalDocsLabel = "Default")
+        val incomingFooter = FooterMetadata(
+            since = "2.0",
+            externalDocsUrl = "https://example.com/api",
+            externalDocsLabel = "API Reference",
+        )
+        val mergedFooter = assertNotNull(mergeFooterMetadata(existingFooter, incomingFooter))
+        assertEquals("2.0", mergedFooter.since)
+        assertEquals("https://example.com/api", mergedFooter.externalDocsUrl)
+        assertEquals("API Reference", mergedFooter.externalDocsLabel)
+    }
+}

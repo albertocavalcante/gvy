@@ -4,23 +4,19 @@
 package com.github.albertocavalcante.gvy.gls.providers.hover
 
 import com.github.albertocavalcante.groovyparser.ast.GroovyAstModel
-import com.github.albertocavalcante.gvy.gls.providers.hover.model.HoverRenderProfile
+import com.github.albertocavalcante.gvy.gls.providers.hover.model.HoverModel
 import org.codehaus.groovy.ast.ASTNode
 import org.codehaus.groovy.ast.ModuleNode
-import org.eclipse.lsp4j.Hover
 
 /**
  * Strategy interface for generating hover information for specific AST node types.
  *
  * Each strategy is responsible for:
  * 1. Determining if it can handle a given node type
- * 2. Generating appropriate hover content for that node
+ * 2. Generating a compiler-free [HoverModel] for that node
  *
- * This pattern allows for:
- * - Clear separation of concerns
- * - Easy addition of new node type handlers
- * - Testable individual strategies
- * - Prioritization of strategies via ordering
+ * Strategies never emit LSP [org.eclipse.lsp4j.Hover] or raw Markdown strings directly;
+ * [HoverProvider] renders the final enriched [HoverModel] once at the provider boundary.
  */
 interface HoverStrategy {
     /**
@@ -32,22 +28,24 @@ interface HoverStrategy {
     fun canHandle(node: ASTNode): Boolean
 
     /**
-     * Generates hover information for the given node.
+     * Generates a structured hover model for the given node.
      *
      * @param node The AST node to generate hover for
      * @param context Additional context needed for hover generation
-     * @return Hover information, or null if unable to generate
+     * @return Structured [HoverModel], or null if unable to generate
      */
-    fun generateHover(node: ASTNode, context: HoverContext): Hover?
+    fun generateHover(node: ASTNode, context: HoverContext): HoverModel?
 }
 
 /**
  * Context information needed for hover generation.
  *
  * @property moduleNode The module containing the node (if available)
- * @property contentGenerator The service for generating hover content
+ * @property contentGenerator The service for generating hover models
  * @property documentUri The URI of the document containing the node
  * @property astModel Parent/child index of the document, when available (needed to see a node's context)
+ * @property reliableSource Whether the parsed source was clean and non-degraded
+ * @property sourceText Full source text of the document, when available (for contextual literal inspection)
  */
 data class HoverContext(
     val moduleNode: ModuleNode?,
@@ -55,7 +53,8 @@ data class HoverContext(
     val documentUri: java.net.URI,
     val astModel: GroovyAstModel? = null,
     val reliableSource: Boolean = false,
-    val renderProfile: HoverRenderProfile = HoverRenderProfile.STANDARD_MARKDOWN,
+    val sourceText: String? = null,
 ) {
-    internal fun render(node: ASTNode): Hover? = contentGenerator.generateHover(node, moduleNode, astModel).getOrNull()
+    internal fun render(node: ASTNode): HoverModel? =
+        contentGenerator.generateHoverModel(node, moduleNode, astModel, sourceText)
 }

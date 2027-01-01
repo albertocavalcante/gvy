@@ -470,7 +470,7 @@ Each rule has fixtures in `src/test/resources/<rule-name>/` (`regex-in-function-
 `jdk-atomics/`, `stdlib-atomics/`, `test-function-return-type/`, `coroutine-test-body/`, `class-hierarchy-copy/`,
 `groovy-compiler-import/`, `not-null-assertion/`, `test-tautology/`, `implicit-platform-charset/`,
 `run-blocking-in-production/`, `swallowed-cancellation-in-suspend/`, `unclosed-directory-stream/`,
-`global-scope-usage/`). Each `// FLAG` line in `violations.kt.fixture` must be reported and `compliant.kt.fixture` must
+`global-scope-usage/`, `hover-boundary/`). Each `// FLAG` line in `violations.kt.fixture` must be reported and `compliant.kt.fixture` must
 stay silent; add a case to the fixture before changing the rule. `RuleFixtures.kt` holds the shared helpers that read
 and check them.
 
@@ -528,6 +528,24 @@ background work and shutdown races. Inject a structured `CoroutineScope` or make
 are read by PSI segment through `PsiNames.kt`, and an explicit import of a same-named `GlobalScope` symbol from another
 package suppresses the unqualified spelling. Test and benchmark source sets are excluded in `tools/lint/detekt.yml`, no
 baseline entries are permitted, and `@file:Suppress("GlobalScopeUsage")` is forbidden by the CI guard.
+
+## `HoverBoundary`
+
+Enforces the hover architecture guardrails (#3491):
+
+- In `com.github.albertocavalcante.gvy.gls.providers.hover.strategies` (and subpackages), reports imports or qualified
+  references to `org.eclipse.lsp4j.Hover`, `org.eclipse.lsp4j.MarkupContent`,
+  `com.github.albertocavalcante.groovylsp.markdown.dsl.MarkdownBuilder`, and
+  `com.github.albertocavalcante.groovylsp.markdown.dsl.markdown` (including wildcard imports of the Markdown DSL
+  package). Hover strategies must return `HoverModel?` and leave rendering to `HoverProvider`.
+- In `com.github.albertocavalcante.gvy.gls.providers.hover` (and subpackages), reports `Class.forName(...)`,
+  `.getTypeClass()`, `.typeClass`, `ClassHelper.make` / `makeWithoutCaching` / `makeCached` called with a class
+  reference (`::class.java`, `.javaClass`, or `Class.forName(...)`), static member imports of those functions, and
+  callable references (`::getTypeClass`, `::typeClass`, `Class::forName`, `ClassHelper::make*`). Use
+  `ClassFileClassNodes` or `ClassHelper.make(String)` instead so hover never loads or initializes user classes.
+
+Names and aliases are read by PSI segment through `PsiNames.kt`. Test and benchmark source sets are excluded in
+`tools/lint/detekt.yml`, and no baseline entries or unsanctioned suppressions are permitted.
 
 ## No Bazel target
 

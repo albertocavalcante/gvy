@@ -8,24 +8,24 @@ import com.github.albertocavalcante.gvy.gls.providers.hover.HoverContentGenerato
 import com.github.albertocavalcante.gvy.gls.providers.hover.HoverProvider
 import com.github.albertocavalcante.gvy.gls.services.DocumentProvider
 import com.github.albertocavalcante.gvy.semantics.native.GroovySemantics
-import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.test.runTest
 import org.eclipse.lsp4j.MarkupKind
 import org.eclipse.lsp4j.Position
 import org.junit.jupiter.api.Test
 import java.net.URI
+import kotlin.test.assertContains
+import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
-import kotlin.test.assertTrue
+import kotlin.test.assertNull
 
 /**
- * Tests for LiteralHoverStrategy.
+ * Tests for contextual literal hover behavior via [LiteralHoverStrategy].
  *
- * LiteralHoverStrategy handles hover information for literal expressions,
- * showing type information for strings, numbers, booleans, lists, and maps.
+ * Plain literals stay quiet (return null), while contextual literals (hex/binary/octal integers,
+ * Unicode escapes, slashy/dollar-slashy regexes, and GString map keys) surface useful cards.
  */
 class LiteralHoverStrategyTest {
 
-    private val logger = KotlinLogging.logger {}
     private val compilationService = GroovyCompilationService()
     private val documentProvider = DocumentProvider()
 
@@ -35,253 +35,145 @@ class LiteralHoverStrategyTest {
     private val contentGenerator = HoverContentGenerator(semantics)
     private val hoverProvider = HoverProvider(compilationService, documentProvider, contentGenerator)
 
-    @Test
-    fun `hover on string literal shows String type`(): Unit = runTest {
-        val groovyCode = """
-            def message = "Hello, World!"
-            println message
-        """.trimIndent()
-
-        val uri = URI.create("file:///string-literal-test.groovy")
-        compilationService.compile(uri, groovyCode)
-
-        // Hover on string literal
-        val hover = hoverProvider.provideHover(uri.toString(), Position(0, 16)) // Inside "Hello, World!"
-
-        if (hover != null) {
-            val content = hover.contents.right
-            logger.info { "String literal hover: ${content.value}" }
-
-            assertTrue(content.kind == MarkupKind.MARKDOWN)
-            assertTrue(
-                content.value.contains("String") || content.value.contains("Hello"),
-                "Expected String literal information. Actual: ${content.value}",
-            )
-        }
+    private suspend fun hoverAt(name: String, code: String, position: Position) = run {
+        val uri = URI.create("file:///$name.groovy")
+        documentProvider.put(uri, code)
+        compilationService.compile(uri, code)
+        hoverProvider.provideHover(uri.toString(), position)
     }
 
     @Test
-    fun `hover on integer literal shows Integer type`(): Unit = runTest {
-        val groovyCode = """
-            def count = 42
-            def doubled = count * 2
-        """.trimIndent()
-
-        val uri = URI.create("file:///integer-literal-test.groovy")
-        compilationService.compile(uri, groovyCode)
-
-        // Hover on integer literal
-        val hover = hoverProvider.provideHover(uri.toString(), Position(0, 13)) // On "42"
-
-        if (hover != null) {
-            val content = hover.contents.right
-            logger.info { "Integer literal hover: ${content.value}" }
-
-            assertTrue(
-                content.value.contains("Integer") || content.value.contains("int") || content.value.contains("42"),
-                "Expected Integer literal information. Actual: ${content.value}",
-            )
-        }
+    fun `plain string, integer, decimal, boolean, null, list, map, and GString literals return null`(): Unit = runTest {
+        assertNull(hoverAt("plain-string", "def message = \"Hello, World!\"", Position(0, 18)))
+        assertNull(hoverAt("plain-int", "def count = 42", Position(0, 13)))
+        assertNull(hoverAt("plain-decimal", "def pi = 3.14159", Position(0, 11)))
+        assertNull(hoverAt("plain-bool-true", "def enabled = true", Position(0, 15)))
+        assertNull(hoverAt("plain-bool-false", "def disabled = false", Position(0, 16)))
+        assertNull(hoverAt("plain-null", "def nothing = null", Position(0, 15)))
+        assertNull(hoverAt("plain-list", "def numbers = [1, 2, 3]", Position(0, 15)))
+        assertNull(hoverAt("plain-map", "def person = [name: \"Alice\"]", Position(0, 14)))
+        assertNull(hoverAt("plain-gstring", "def name = 'Alice'\ndef g = \"Hello \${name}!\"", Position(1, 10)))
     }
 
     @Test
-    fun `hover on decimal literal shows BigDecimal type`(): Unit = runTest {
-        val groovyCode = """
-            def pi = 3.14159
-            def calculated = pi * 2
-        """.trimIndent()
+    fun `hex, binary, and octal integer literals surface base-converted values`(): Unit = runTest {
+        val hex = assertNotNull(hoverAt("hex-lit", "def mask = 0xFF", Position(0, 12)))
+        assertEquals(MarkupKind.MARKDOWN, hex.contents.right.kind)
+        assertContains(hex.contents.right.value, "hex literal")
+        assertContains(hex.contents.right.value, "0xFF")
+        assertContains(hex.contents.right.value, "255")
 
-        val uri = URI.create("file:///decimal-literal-test.groovy")
-        compilationService.compile(uri, groovyCode)
+        val bin = assertNotNull(hoverAt("bin-lit", "def bits = 0b1010", Position(0, 12)))
+        assertContains(bin.contents.right.value, "binary literal")
+        assertContains(bin.contents.right.value, "0b1010")
+        assertContains(bin.contents.right.value, "10")
+        assertContains(bin.contents.right.value, "0xA")
 
-        // Hover on decimal literal
-        val hover = hoverProvider.provideHover(uri.toString(), Position(0, 10)) // On "3.14159"
-
-        if (hover != null) {
-            val content = hover.contents.right
-            logger.info { "Decimal literal hover: ${content.value}" }
-
-            assertTrue(
-                content.value.contains("BigDecimal") || content.value.contains("Double") ||
-                    content.value.contains("3.14"),
-                "Expected decimal literal information. Actual: ${content.value}",
-            )
-        }
+        val oct = assertNotNull(hoverAt("oct-lit", "def mode = 0755", Position(0, 12)))
+        assertContains(oct.contents.right.value, "octal literal")
+        assertContains(oct.contents.right.value, "0755")
+        assertContains(oct.contents.right.value, "493")
     }
 
     @Test
-    fun `hover on boolean literal shows Boolean type`(): Unit = runTest {
-        val groovyCode = """
-            def enabled = true
-            def disabled = false
-        """.trimIndent()
+    fun `string literal with Unicode escape decodes code points`(): Unit = runTest {
+        val code = """def word = "caf\u00E9""""
+        val hover = assertNotNull(hoverAt("unicode-lit", code, Position(0, 15)))
 
-        val uri = URI.create("file:///boolean-literal-test.groovy")
-        compilationService.compile(uri, groovyCode)
-
-        // Hover on true
-        val trueHover = hoverProvider.provideHover(uri.toString(), Position(0, 15)) // On "true"
-
-        if (trueHover != null) {
-            val content = trueHover.contents.right
-            logger.info { "Boolean (true) literal hover: ${content.value}" }
-
-            assertTrue(
-                content.value.contains(
-                    "Boolean",
-                ) || content.value.contains("boolean") || content.value.contains("true"),
-                "Expected Boolean literal information. Actual: ${content.value}",
-            )
-        }
-
-        // Hover on false
-        val falseHover = hoverProvider.provideHover(uri.toString(), Position(1, 16)) // On "false"
-
-        if (falseHover != null) {
-            val content = falseHover.contents.right
-            logger.info { "Boolean (false) literal hover: ${content.value}" }
-
-            assertTrue(
-                content.value.contains("Boolean") || content.value.contains("boolean") ||
-                    content.value.contains("false"),
-                "Expected Boolean literal information. Actual: ${content.value}",
-            )
-        }
+        assertContains(hover.contents.right.value, "unicode escape")
+        assertContains(hover.contents.right.value, "U+00E9")
+        assertContains(hover.contents.right.value, "é")
     }
 
     @Test
-    fun `hover on list literal shows List type`(): Unit = runTest {
-        val groovyCode = """
-            def numbers = [1, 2, 3, 4, 5]
-            def mixed = ['a', 1, true]
-        """.trimIndent()
+    fun `slashy and dollar-slashy regex literals surface regex literal card`(): Unit = runTest {
+        val slashy = assertNotNull(hoverAt("slashy-lit", """def p = /\d+/""", Position(0, 10)))
+        assertContains(slashy.contents.right.value, "regex literal")
+        assertContains(slashy.contents.right.value, """/\d+/""")
 
-        val uri = URI.create("file:///list-literal-test.groovy")
-        compilationService.compile(uri, groovyCode)
-
-        val hover = assertNotNull(
-            hoverProvider.provideHover(uri.toString(), Position(0, 15)),
-            "Expected hover on list literal or element",
-        )
-        assertTrue(hover.contents.right.value.isNotBlank())
+        val dollarSlashy = assertNotNull(hoverAt("dollar-slashy-lit", """def p = $/a/b/$""", Position(0, 11)))
+        assertContains(dollarSlashy.contents.right.value, "regex literal")
+        assertContains(dollarSlashy.contents.right.value, """$/a/b/$""")
     }
 
     @Test
-    fun `hover on map literal shows Map type`(): Unit = runTest {
-        val groovyCode = """
-            def person = [name: "Alice", age: 30]
-            def empty = [:]
-        """.trimIndent()
+    fun `GString map key surfaces equality hazard warning`(): Unit = runTest {
+        val code = "def k = 'id'\ndef m = [\"key_\$k\": 1]"
+        val hover = assertNotNull(hoverAt("gstring-key", code, Position(1, 10)))
 
-        val uri = URI.create("file:///map-literal-test.groovy")
-        compilationService.compile(uri, groovyCode)
-
-        val hover = assertNotNull(
-            hoverProvider.provideHover(uri.toString(), Position(0, 15)),
-            "Expected hover on map literal or entry",
-        )
-        assertTrue(hover.contents.right.value.isNotBlank())
+        assertContains(hover.contents.right.value, "GString map key")
+        assertContains(hover.contents.right.value, ".toString()")
     }
 
     @Test
-    fun `hover on null literal shows null type`(): Unit = runTest {
-        val groovyCode = """
-            def nothing = null
-            if (nothing == null) {
-                println "It's null"
-            }
-        """.trimIndent()
+    fun `zero is not treated as octal while negative and underscored radix literals are supported`(): Unit = runTest {
+        assertNull(hoverAt("plain-zero", "def z = 0", Position(0, 8)))
+        assertNull(hoverAt("plain-zero-long", "def z = 0L", Position(0, 8)))
 
-        val uri = URI.create("file:///null-literal-test.groovy")
-        compilationService.compile(uri, groovyCode)
+        val negHex = assertNotNull(hoverAt("neg-hex", "def n = -0xFF", Position(0, 10)))
+        assertContains(negHex.contents.right.value, "hex literal")
+        assertContains(negHex.contents.right.value, "-255")
 
-        // Hover on null
-        val hover = hoverProvider.provideHover(uri.toString(), Position(0, 15)) // On "null"
+        val negBin = assertNotNull(hoverAt("neg-bin", "def n = -0b1010", Position(0, 11)))
+        assertContains(negBin.contents.right.value, "binary literal")
+        assertContains(negBin.contents.right.value, "-10")
 
-        if (hover != null) {
-            val content = hover.contents.right
-            logger.info { "Null literal hover: ${content.value}" }
+        val negOct = assertNotNull(hoverAt("neg-oct", "def n = -0755", Position(0, 10)))
+        assertContains(negOct.contents.right.value, "octal literal")
+        assertContains(negOct.contents.right.value, "-493")
 
-            assertTrue(
-                content.value.contains("null") || content.value.contains("Constant"),
-                "Expected null literal information. Actual: ${content.value}",
+        val underscored = assertNotNull(hoverAt("underscore-hex", "def u = 0xFF_FF", Position(0, 10)))
+        assertContains(underscored.contents.right.value, "hex literal")
+        assertContains(underscored.contents.right.value, "65535")
+    }
+
+    @Test
+    fun `emoji before hex literal on the same line slices accurately using code points`(): Unit = runTest {
+        val code = """def icon = "🚀"; def mask = 0xFF"""
+        val hover = assertNotNull(hoverAt("emoji-hex", code, Position(0, code.indexOf("0xFF") + 1)))
+
+        assertContains(hover.contents.right.value, "hex literal")
+        assertContains(hover.contents.right.value, "0xFF")
+        assertContains(hover.contents.right.value, "255")
+    }
+
+    @Test
+    fun `interpolated hex literal inside GString and map key shows hex card instead of being swallowed`(): Unit =
+        runTest {
+            val plainGString = """def s = "mask=${'$'}{0xFF}""""
+            val plainHex = assertNotNull(
+                hoverAt("gstring-interp-hex", plainGString, Position(0, plainGString.indexOf("0xFF") + 1)),
             )
+            assertContains(plainHex.contents.right.value, "hex literal")
+            assertContains(plainHex.contents.right.value, "255")
+
+            val mapKeyGString = """def m = ["k_${'$'}{0xFF}": 1]"""
+            val mapKeyHex = assertNotNull(
+                hoverAt("gstring-key-interp-hex", mapKeyGString, Position(0, mapKeyGString.indexOf("0xFF") + 1)),
+            )
+            assertContains(mapKeyHex.contents.right.value, "hex literal")
+            assertContains(mapKeyHex.contents.right.value, "255")
         }
+
+    @Test
+    fun `backtick unicode escape uses safe inline code span and escaped backslash-u is ignored`(): Unit = runTest {
+        val backtickCode = """def bt = "\u0060""""
+        val backtickHover = assertNotNull(hoverAt("unicode-backtick", backtickCode, Position(0, 12)))
+        assertContains(backtickHover.contents.right.value, "unicode escape")
+        assertContains(backtickHover.contents.right.value, "`` ` ``")
+        assertContains(backtickHover.contents.right.value, "U+0060")
+
+        val escapedBackslash = """def raw = '\\u0041'"""
+        assertNull(hoverAt("escaped-backslash-u", escapedBackslash, Position(0, 13)))
     }
 
     @Test
-    fun `hover on GString literal shows GString type`(): Unit = runTest {
-        val groovyCode = """
-            def name = "Alice"
-            def greeting = "Hello, ${'$'}name!"
-        """.trimIndent()
+    fun `multi-line slashy regex longer than 256 chars is still detected as regex literal`(): Unit = runTest {
+        val longBody = "a".repeat(280)
+        val code = "def r = /\n$longBody\n/"
+        val hover = assertNotNull(hoverAt("long-multiline-regex", code, Position(1, 10)))
 
-        val uri = URI.create("file:///gstring-literal-test.groovy")
-        compilationService.compile(uri, groovyCode)
-
-        // Hover on GString
-        val hover = hoverProvider.provideHover(uri.toString(), Position(1, 20)) // Inside GString
-
-        if (hover != null) {
-            val content = hover.contents.right
-            logger.info { "GString literal hover: ${content.value}" }
-
-            assertTrue(
-                content.value.contains(
-                    "GString",
-                ) || content.value.contains("String") || content.value.contains("Hello"),
-                "Expected GString literal information. Actual: ${content.value}",
-            )
-        }
-    }
-
-    @Test
-    fun `hover on long literal shows Long type`(): Unit = runTest {
-        val groovyCode = """
-            def bigNumber = 9999999999L
-            def calculated = bigNumber + 1
-        """.trimIndent()
-
-        val uri = URI.create("file:///long-literal-test.groovy")
-        compilationService.compile(uri, groovyCode)
-
-        // Hover on long literal
-        val hover = hoverProvider.provideHover(uri.toString(), Position(0, 17)) // On "9999999999L"
-
-        if (hover != null) {
-            val content = hover.contents.right
-            logger.info { "Long literal hover: ${content.value}" }
-
-            assertTrue(
-                content.value.contains("Long") || content.value.contains("long") || content.value.contains("999"),
-                "Expected Long literal information. Actual: ${content.value}",
-            )
-        }
-    }
-
-    @Test
-    fun `hover on character literal shows Character type`(): Unit = runTest {
-        val groovyCode = """
-            def letter = 'A' as char
-            println letter
-        """.trimIndent()
-
-        val uri = URI.create("file:///char-literal-test.groovy")
-        compilationService.compile(uri, groovyCode)
-
-        // Hover on character literal
-        val hover = hoverProvider.provideHover(uri.toString(), Position(0, 15)) // On 'A'
-
-        if (hover != null) {
-            val content = hover.contents.right
-            logger.info { "Character literal hover: ${content.value}" }
-
-            // Note: In Groovy, single-quoted strings are actually Strings, not chars
-            // unless explicitly cast. So we accept either String or Character
-            assertTrue(
-                content.value.contains("String") || content.value.contains("Character") || content.value.contains("A"),
-                "Expected character/string literal information. Actual: ${content.value}",
-            )
-        }
+        assertContains(hover.contents.right.value, "regex literal")
+        assertContains(hover.contents.right.value, "…")
     }
 }

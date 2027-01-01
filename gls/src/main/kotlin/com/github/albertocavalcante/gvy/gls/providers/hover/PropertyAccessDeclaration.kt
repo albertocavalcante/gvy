@@ -9,6 +9,12 @@ import com.github.albertocavalcante.groovyparser.ast.enclosingClass
 import com.github.albertocavalcante.groovyparser.ast.findFieldSafe
 import com.github.albertocavalcante.groovyparser.ast.resolveToDefinition
 import com.github.albertocavalcante.gvy.gls.documentation.SignatureFormatter
+import com.github.albertocavalcante.gvy.gls.providers.hover.model.BadgeTone
+import com.github.albertocavalcante.gvy.gls.providers.hover.model.HoverModel
+import com.github.albertocavalcante.gvy.gls.providers.hover.model.HoverSymbolKind
+import com.github.albertocavalcante.gvy.gls.providers.hover.model.ProvenanceHeader
+import com.github.albertocavalcante.gvy.gls.providers.hover.model.ProvenanceTag
+import com.github.albertocavalcante.gvy.gls.providers.hover.model.SignatureBlock
 import com.github.albertocavalcante.gvy.semantics.native.displayName
 import org.codehaus.groovy.ast.AnnotatedNode
 import org.codehaus.groovy.ast.FieldNode
@@ -16,10 +22,6 @@ import org.codehaus.groovy.ast.PropertyNode
 import org.codehaus.groovy.ast.expr.ClassExpression
 import org.codehaus.groovy.ast.expr.PropertyExpression
 import org.codehaus.groovy.ast.expr.VariableExpression
-import org.eclipse.lsp4j.Hover
-import org.eclipse.lsp4j.MarkupContent
-import org.eclipse.lsp4j.MarkupKind
-import org.eclipse.lsp4j.jsonrpc.messages.Either
 import java.lang.reflect.Modifier
 
 /**
@@ -40,6 +42,40 @@ internal fun propertyDeclaration(
     }
 }.getOrNull()
 
+/**
+ * Builds one unified [HoverModel] for a [PropertyExpression] whose target [declared] resolved to a
+ * [PropertyNode] or [FieldNode] (including enum constants), preserving safe/spread access tags.
+ */
+internal fun buildResolvedPropertyHoverModel(access: PropertyExpression, declared: AnnotatedNode): HoverModel {
+    val isEnumConstant = declared is FieldNode && (declared.modifiers and ENUM_CONSTANT_FLAG) != 0
+    val kind = when {
+        isEnumConstant -> HoverSymbolKind.ENUM_CONSTANT
+        declared is FieldNode -> HoverSymbolKind.FIELD
+        else -> HoverSymbolKind.PROPERTY
+    }
+    val owner = when (declared) {
+        is PropertyNode -> declared.declaringClass
+        is FieldNode -> declared.declaringClass ?: declared.owner
+        else -> null
+    }
+    val safeNavigation = access.isSafe && !access.isSpreadSafe
+    val tags = listOfNotNull(
+        ProvenanceTag("safe (?.)", BadgeTone.MUTED).takeIf { safeNavigation },
+        ProvenanceTag("spread (*.)", BadgeTone.MUTED).takeIf { access.isSpreadSafe },
+    ).take(ProvenanceHeader.MAX_PROVENANCE_TAGS)
+    val container = owner?.ownerContainerName()
+    val provenance = if (container != null || tags.isNotEmpty()) {
+        ProvenanceHeader(container = container, tags = tags)
+    } else {
+        null
+    }
+    return HoverModel(
+        kind = kind,
+        provenance = provenance,
+        signature = SignatureBlock(code = declared.declarationLine() ?: access.displayArgument()),
+    )
+}
+
 /** `Owner.NAME`: the static member of the class the receiver names. An instance member is not read this way. */
 private fun PropertyExpression.staticMember(): AnnotatedNode? {
     val owner = (objectExpression as? ClassExpression)?.type?.redirect() ?: return null
@@ -48,8 +84,8 @@ private fun PropertyExpression.staticMember(): AnnotatedNode? {
 }
 
 /**
- * The declaration as written, on one line: a property has no visibility of its own, a field shows its modifiers and
- * an enum constant only its type and name. Initial values are left out; null for any other node.
+ * The declaration as written, on one line: a property has no visibility of its own, a field shows its minimal
+ * modifiers and an enum constant only its type and name. Initial values are left out; null for any other node.
  */
 internal fun AnnotatedNode.declarationLine(): String? = when (this) {
     is PropertyNode -> listOfNotNull(
@@ -62,37 +98,10 @@ internal fun AnnotatedNode.declarationLine(): String? = when (this) {
     else -> null
 }
 
-private fun FieldNode.fieldDeclarationLine(): String = if ((modifiers and ENUM_CONSTANT) != 0) {
+private fun FieldNode.fieldDeclarationLine(): String = if ((modifiers and ENUM_CONSTANT_FLAG) != 0) {
     "${type.displayName()} $name"
 } else {
-    SignatureFormatter.formatField(this, SignatureFormatter.Options(showDefaultValues = false))
-}
-
-/** `ACC_ENUM`, the flag the compiler sets on the field of an enum constant. */
-private const val ENUM_CONSTANT = 0x4000
-
-/**
- * The hover for a resolved [declaration]: the declaration, then its [documentation] (Markdown, may be blank), then
- * a rule and this hover's own syntax summary. Unchanged when it has no Markdown content.
- */
-internal fun Hover.ledBy(declaration: String, documentation: String): Hover {
-    val syntax = contents.right?.value ?: return this
-    val described = this
-    val content = leadWithDeclaration(declaration, documentation, syntax)
-    return Hover().apply {
-        contents = Either.forRight(MarkupContent(MarkupKind.MARKDOWN, content))
-        range = described.range
-    }
-}
-
-/**
- * [syntax] led by the [declaration] it describes (a fenced block) and its [documentation] (Markdown, may be blank),
- * with a rule between them. The blank line before the rule keeps it from turning the text above into a heading.
- */
-internal fun leadWithDeclaration(declaration: String, documentation: String, syntax: String): String = buildString {
-    append("```groovy\n").append(declaration).append("\n```")
-    if (documentation.isNotBlank()) append("\n\n").append(documentation)
-    append("\n\n---\n\n").append(syntax)
+    SignatureFormatter.formatField(this, HOVER_SIGNATURE_OPTIONS.copy(showDefaultValues = false))
 }
 
 /**

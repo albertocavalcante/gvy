@@ -6,8 +6,9 @@ package com.github.albertocavalcante.gvy.gls.providers.hover
 import com.github.albertocavalcante.groovyparser.ast.GroovyAstModel
 import com.github.albertocavalcante.groovyparser.ast.methodsSafe
 import com.github.albertocavalcante.gvy.gls.documentation.DocExtractor
-import com.github.albertocavalcante.gvy.gls.documentation.DocFormatter
+import com.github.albertocavalcante.gvy.gls.documentation.Documentation
 import com.github.albertocavalcante.gvy.gls.documentation.SignatureFormatter
+import com.github.albertocavalcante.gvy.gls.providers.hover.model.DocumentationModelAdapter
 import com.github.albertocavalcante.gvy.gls.providers.inferCallReceiver
 import com.github.albertocavalcante.gvy.gls.services.ClasspathService
 import com.github.albertocavalcante.gvy.gls.services.GdkExtensionMethod
@@ -42,7 +43,9 @@ class MethodCallMetadataResolver(
         val signature: String,
         val declaringClass: String,
         val returnType: String,
-        val documentation: String?,
+        val documentation: String? = null,
+        val isExtension: Boolean = false,
+        val documentationModel: Documentation? = null,
     )
 
     fun resolveMethodCall(
@@ -188,25 +191,35 @@ class MethodCallMetadataResolver(
             classpathService.loadClass(type.name)?.let(ClassFileClassNodes::of)?.plainNodeReference
         }
 
-    private fun GdkExtensionMethod.toMethodMetadata(): MethodMetadata = MethodMetadata(
-        signature = "$returnType $name(${displayParameterTypes.mapIndexed { index, type ->
+    private fun GdkExtensionMethod.toMethodMetadata(): MethodMetadata {
+        val formattedParams = displayParameterTypes.mapIndexed { index, type ->
             "$type ${parameterNames.getOrNull(index) ?: "arg$index"}"
-        }.joinToString(", ")})",
-        declaringClass = originClass,
-        returnType = returnType,
-        // The index fills `doc` with a label for completion; it is not documentation of the method.
-        documentation = null,
-    )
+        }
+        return MethodMetadata(
+            signature = formatSignatureLine("$returnType $name", formattedParams),
+            declaringClass = originClass,
+            returnType = returnType,
+            // The index fills `doc` with a label for completion; it is not documentation of the method.
+            documentation = null,
+            isExtension = true,
+            documentationModel = null,
+        )
+    }
 
-    private fun ReflectedMethod.toMethodMetadata(): MethodMetadata = MethodMetadata(
-        signature = "$returnType $name(${displayParameters.mapIndexed { index, type ->
+    private fun ReflectedMethod.toMethodMetadata(): MethodMetadata {
+        val formattedParams = displayParameters.mapIndexed { index, type ->
             "$type ${parameterNames.getOrNull(index) ?: "arg$index"}"
-        }.joinToString(", ")})",
-        declaringClass = declaringClass,
-        returnType = returnType,
-        // The reflected `doc` is a label for completion, not documentation of the method.
-        documentation = null,
-    )
+        }
+        return MethodMetadata(
+            signature = formatSignatureLine("$returnType $name", formattedParams),
+            declaringClass = declaringClass,
+            returnType = returnType,
+            // The reflected `doc` is a label for completion, not documentation of the method.
+            documentation = null,
+            isExtension = false,
+            documentationModel = null,
+        )
+    }
 }
 
 internal fun MethodNode.toHoverMetadata(): MethodCallMetadataResolver.MethodMetadata {
@@ -216,16 +229,26 @@ internal fun MethodNode.toHoverMetadata(): MethodCallMetadataResolver.MethodMeta
     // Public is the default in Groovy and reads as noise; every other modifier is part of the declaration.
     val declared = if (isInstanceExtension) modifiers and Modifier.STATIC.inv() else modifiers
     // On a method the volatile and transient bits are ACC_BRIDGE and ACC_VARARGS, which are not modifiers.
-    val displayModifiers = declared and (Modifier.PUBLIC or METHOD_FLAG_BITS).inv()
+    val displayModifiers = declared and (Modifier.PUBLIC or METHOD_SYNTHETIC_FLAG_BITS).inv()
+    val doc = DocExtractor.extractAttachedDocumentation(declaration).takeUnless { it.isEmpty() }
     return MethodCallMetadataResolver.MethodMetadata(
-        SignatureFormatter.formatMethod(this, displayModifiers = displayModifiers),
-        declaration.declaringClass?.name ?: "unknown",
-        returnType.name,
-        DocFormatter.formatAsMarkdown(DocExtractor.extractAttachedDocumentation(declaration)).takeIf {
-            it.isNotBlank()
-        },
+        signature = SignatureFormatter.formatMethod(
+            this,
+            HOVER_SIGNATURE_OPTIONS,
+            displayModifiers = displayModifiers,
+        ),
+        declaringClass = declaration.declaringClass?.name ?: "unknown",
+        returnType = returnType.name,
+        documentation = doc?.let(DocumentationModelAdapter::renderSummaryText),
+        isExtension = extension != null,
+        documentationModel = doc,
     )
 }
 
-/** `ACC_BRIDGE` (0x40) and `ACC_VARARGS` (0x80): they share their bits with `volatile` and `transient`. */
-private const val METHOD_FLAG_BITS = Modifier.VOLATILE or Modifier.TRANSIENT
+private fun formatSignatureLine(prefix: String, formattedParams: List<String>): String {
+    val singleLine = "$prefix(${formattedParams.joinToString(", ")})"
+    if (singleLine.length <= HOVER_SIGNATURE_MAX_LINE_LENGTH || formattedParams.size <= 1) {
+        return singleLine
+    }
+    return "$prefix(\n${formattedParams.joinToString(",\n") { "    $it" }}\n)"
+}

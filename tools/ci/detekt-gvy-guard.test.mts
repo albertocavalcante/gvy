@@ -78,6 +78,9 @@ const unclosedDirectoryStreamPermanent = [
 const globalScopeUsagePermanent = [
   '**/src/test/**', '**/src/commonTest/**', '**/src/jvmTest/**', '**/src/jmh/**',
 ];
+const hoverBoundaryPermanent = [
+  '**/src/test/**', '**/src/commonTest/**', '**/src/jvmTest/**', '**/src/jmh/**',
+];
 // Ratchet ceilings for existing GroovyCompilerImport baseline entries per module (#2880, #2881). Counts may only
 // shrink; when a module reaches 0, drop its entry here so it can never regress.
 const groovyCompilerImportBaselineCeilings: Record<string, number> = {
@@ -89,8 +92,9 @@ const groovyCompilerImportBaselineCeilings: Record<string, number> = {
   'ext/testing/detekt-baseline.xml': 7,
   'fmt/detekt-baseline.xml': 5,
   // Ratcheted after removing stale baseline imports in DependencyGraph, DocumentHighlightProvider (#3401),
-  // WorkspaceCompiler, retiring gls/engine (NativeParserAdapter), and retiring SemanticTypeResolver.
-  'gls/detekt-baseline.xml': 646,
+  // WorkspaceCompiler, retiring gls/engine (NativeParserAdapter), retiring SemanticTypeResolver, and PR 2 hover
+  // renderer cleanup (#3491).
+  'gls/detekt-baseline.xml': 644,
   'indexer/core/detekt-baseline.xml': 8,
   'jenkins/detekt-baseline.xml': 15,
   'parser/api/detekt-baseline.xml': 35,
@@ -108,7 +112,7 @@ const unbaselined = [
   'VolatileProperty', 'JdkAtomics', 'StdlibAtomics', 'RegexInFunctionBody', 'TestFunctionReturnType',
   'CoroutineTestBody', 'ClassHierarchyCopy', 'NotNullAssertion', 'TestTautology',
   'ImplicitPlatformCharset', 'RunBlockingInProduction', 'SwallowedCancellationInSuspend',
-  'UnclosedDirectoryStream', 'GlobalScopeUsage',
+  'UnclosedDirectoryStream', 'GlobalScopeUsage', 'HoverBoundary',
 ];
 // Guard concurrency (#2474), test function (#2507) and hierarchy (#2390) rules against these suppression IDs:
 // the rule ID, alone or after the rule set's ID, the rule set's ID itself, or all rules. Case is ignored, which covers
@@ -368,6 +372,13 @@ test('GlobalScopeUsage is active and excludes only test and benchmark sources', 
   assert.deepEqual([...excludes].sort(), [...globalScopeUsagePermanent].sort(), message);
 });
 
+test('HoverBoundary is active and excludes only test and benchmark sources', () => {
+  const { excludes } = configured('HoverBoundary');
+  const message = 'HoverBoundary excludes only test and benchmark sources. Return HoverModel? from hover strategies ' +
+    'and avoid class loading in production hover code instead of widening excludes (#3491)';
+  assert.deepEqual([...excludes].sort(), [...hoverBoundaryPermanent].sort(), message);
+});
+
 test('JdkAtomics is active and excludes only its permanent patterns, each naming a module', () => {
   const { excludes } = configured('JdkAtomics');
   const message = 'JdkAtomics excludes exactly tests, :common:concurrent and the separately published modules. ' +
@@ -600,6 +611,7 @@ test('the suppression reader takes the IDs of annotations in code, as detekt rea
     'SwallowedCancellationInSuspend', 'gvy:SwallowedCancellationInSuspend',
     'UnclosedDirectoryStream', 'gvy:UnclosedDirectoryStream',
     'GlobalScopeUsage', 'gvy:GlobalScopeUsage',
+    'HoverBoundary', 'gvy:HoverBoundary',
   ];
   for (const id of silencing) {
     assert.match(id, guardedSuppression);

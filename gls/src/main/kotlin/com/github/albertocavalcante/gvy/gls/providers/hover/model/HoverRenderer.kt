@@ -385,7 +385,9 @@ private fun formatExternalDocsLink(url: String?, label: String, profile: HoverRe
     return if (profile == HoverRenderProfile.PLAIN_TEXT) {
         "$cleanLabel ($trimmedUrl)"
     } else {
-        val safeLabel = cleanLabel.replace("[", "\\[").replace("]", "\\]").replace("*", "\\*")
+        val safeLabel = CodeFence.sanitizeBand1Markdown(cleanLabel)
+            .replace("[", "\\[")
+            .replace("]", "\\]")
         val escapedUrl = trimmedUrl.replace("(", "%28").replace(")", "%29")
         "[$safeLabel]($escapedUrl)"
     }

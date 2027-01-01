@@ -85,7 +85,7 @@ class HoverProviderTypesAndPropertiesTest {
     }
 
     @Test
-    fun `the inferred type row keeps what the initialiser adds to the declared type`(): Unit = runTest {
+    fun `the inferred note keeps only what the initialiser adds to the declared type`(): Unit = runTest {
         val code = """
             class Animal {}
             class Dog extends Animal {}
@@ -108,14 +108,14 @@ class HoverProviderTypesAndPropertiesTest {
                 Position(line, code.lines()[line].indexOf(" $name = ") + 1),
             ).orEmpty()
         }
-        fun String.declarationAndRow() = substringAfter("```groovy\n").substringBefore("\n```") to
-            substringAfter("**Inferred Type**: ").substringBefore("\n")
+        fun String.declarationAndInferred() = substringAfter("```groovy\n").substringBefore("\n```") to
+            if ("**Inferred:** " in this) substringAfter("**Inferred:** ").substringBefore("\n") else null
 
-        assertEquals("Object o" to "String", hover("o").declarationAndRow())
-        assertEquals("Animal a" to "Dog", hover("a").declarationAndRow())
-        assertEquals("Color c" to "Color", hover("c").declarationAndRow(), "an initialiser that cannot be typed")
-        assertEquals("Dog none" to "Dog", hover("none").declarationAndRow(), "a null initialiser")
-        assertEquals("Dog later" to "Dog", hover("later").declarationAndRow(), "a dynamic initialiser")
+        assertEquals("Object o" to "`String`", hover("o").declarationAndInferred())
+        assertEquals("Animal a" to "`Dog`", hover("a").declarationAndInferred())
+        assertEquals("Color c" to null, hover("c").declarationAndInferred(), "no redundant note when same/untyped")
+        assertEquals("Dog none" to null, hover("none").declarationAndInferred(), "a null initialiser adds nothing")
+        assertEquals("Dog later" to null, hover("later").declarationAndInferred(), "a dynamic initialiser adds nothing")
     }
 
     @Test
@@ -146,16 +146,16 @@ class HoverProviderTypesAndPropertiesTest {
             val column = code.lines()[line].indexOf(access) + access.indexOf('.') + 1
             return hoverValue("PropertyDeclaration", code, Position(line, column)).orEmpty()
         }
-        fun String.declaration() = if (startsWith("```groovy\n")) firstBlock() else ""
 
-        assertEquals("String name", hover("return pet.name").declaration())
-        assertTrue(hover("return pet.name").contains("```\n\nThe display name.\n\n---\n\n### Property Access"))
-        assertEquals("static final int MAX", hover("Animal.MAX").declaration())
-        assertEquals("String name", hover("dog.name").declaration(), "inherited property, not its private field")
-        assertEquals("protected int legs", hover("pet.legs").declaration(), "a field shows its modifiers")
-        assertEquals("", hover("other.name").declaration(), "unknown receiver")
+        val petName = hover("return pet.name")
+        assertEquals("Animal\n\n```groovy\nString name\n```\n\n---\n\nThe display name.", petName)
+        assertEquals("static final int MAX", hover("Animal.MAX").firstBlock())
+        assertEquals("String name", hover("dog.name").firstBlock(), "inherited property, not its private field")
+        assertEquals("protected int legs", hover("pet.legs").firstBlock(), "a field shows its modifiers")
+        assertEquals("def name", hover("other.name").firstBlock(), "unknown receiver stays dynamic")
+        assertTrue("dynamic" in hover("other.name"), hover("other.name"))
         assertFalse(hover("other.name").contains("About the"), hover("other.name"))
-        assertEquals("", hover("Animal.name").declaration(), "an instance property is not read from the class")
+        assertEquals("def name", hover("Animal.name").firstBlock(), "an instance property is not read from the class")
     }
 
     private val leadCode = """
@@ -186,32 +186,30 @@ class HoverProviderTypesAndPropertiesTest {
     private fun String.firstBlock() = substringAfter("```groovy\n").substringBefore("\n```")
 
     @Test
-    fun `a typed property access leads with its declaration, then documentation, then the syntax`(): Unit = runTest {
+    fun `a typed property access renders one unified card with provenance, declaration, and docs`(): Unit = runTest {
         val named = leadHover("dog.name")
-        assertEquals("String name", named.firstBlock(), named)
-        assertTrue(named.indexOf("The display name.") in 0 until named.indexOf("Property Access"), named)
-        assertTrue(named.contains("\n\n---\n\n### Property Access"), named)
+        assertEquals("Animal\n\n```groovy\nString name\n```\n\n---\n\nThe display name.", named)
+        assertFalse(named.contains("### Property Access"), named)
         assertFalse(named.contains("**Declaration**"), named)
     }
 
     @Test
-    fun `a static field access leads with its declaration`(): Unit = runTest {
+    fun `a static field access renders its declaration and declaring class`(): Unit = runTest {
         val hover = leadHover("Animal.MAX")
-        assertEquals("static final int MAX", hover.firstBlock(), hover)
+        assertEquals("Animal\n\n```groovy\nstatic final int MAX\n```", hover)
     }
 
     @Test
-    fun `an enum constant access leads with its declaration without modifiers`(): Unit = runTest {
+    fun `an enum constant access renders its declaration without modifiers`(): Unit = runTest {
         val hover = leadHover("Color.RED")
-        assertEquals("Color RED", hover.firstBlock(), hover)
+        assertEquals("Color\n\n```groovy\nColor RED\n```", hover)
     }
 
     @Test
-    fun `a property read through this leads with its declaration and names the enclosing class`(): Unit = runTest {
+    fun `a property read through this names the declaring class and includes its documentation`(): Unit = runTest {
         val hover = leadHover("this.name")
-        assertEquals("String name", hover.firstBlock(), hover)
-        assertTrue(hover.indexOf("The display name.") in 0 until hover.indexOf("Property Access"), hover)
-        assertTrue("**Object Type**: Animal" in hover && "**Object Type**: def" !in hover, hover)
+        assertEquals("Animal\n\n```groovy\nString name\n```\n\n---\n\nThe display name.", hover)
+        assertFalse("def" in hover, hover)
     }
 
     private suspend fun hoverAt(name: String, code: String, line: Int, marker: String): String {
@@ -223,15 +221,14 @@ class HoverProviderTypesAndPropertiesTest {
     fun `this means the class it is written in when classes share a line`(): Unit = runTest {
         val code = "class A { String y }; class B { String y; String f() { return this.y } }"
         val hover = hoverAt("SameLine", code, 0, "this.y")
-        assertEquals("String y", hover.firstBlock(), hover)
-        assertTrue("**Object Type**: B" in hover, hover)
+        assertEquals("B\n\n```groovy\nString y\n```", hover)
     }
 
     @Test
     fun `this in an inner class names the inner class`(): Unit = runTest {
         val code = "class O { String x\n  class I { String x; String g() { return this.x } } }"
         val hover = hoverAt("InnerThis", code, 1, "this.x")
-        assertTrue("**Object Type**: O.I" in hover, hover)
+        assertEquals("O.I\n\n```groovy\nString x\n```", hover)
     }
 
     @Test
@@ -239,15 +236,15 @@ class HoverProviderTypesAndPropertiesTest {
         val code = "class Outer {\n  void run() { new Runnable() { void run() { println this.foo } } }\n}"
         val hover = hoverAt("AnonThis", code, 1, "this.foo")
         assertFalse(hover.contains("$"), hover)
-        assertFalse("**Object Type**: Outer" in hover, hover)
+        assertFalse("Outer" in hover, hover)
     }
 
     @Test
-    fun `an unresolved property access keeps the syntax card first`(): Unit = runTest {
+    fun `an unresolved property access renders calm dynamic card`(): Unit = runTest {
         val hover = leadHover("other.name")
-        assertTrue(hover.startsWith("### Property Access"), hover)
+        assertEquals("dynamic\n\n```groovy\ndef name\n```", hover)
         assertFalse(hover.contains("Declaration"), hover)
-        assertFalse("**Object Type**: Dog" in hover, hover)
+        assertFalse("Dog" in hover, hover)
     }
 
     @Test
@@ -313,8 +310,7 @@ class HoverProviderTypesAndPropertiesTest {
         assertEquals("Integer boxed", use("boxed"), "a boxed declaration stays boxed")
         val operator = code.lines()[7].indexOf("+")
         val operands = hoverValue("PrimitiveUses", code, Position(7, operator)).orEmpty()
-        assertTrue("**Left Type**: int\n" in operands, operands)
-        assertTrue(operands.trimEnd().endsWith("**Right Type**: double"), operands)
+        assertEquals("operator\n\n```groovy\nint + double\n```", operands)
 
         // Parameters and fields have their own cards and already showed primitives; these guard that.
         assertEquals("int step", use("step"), "parameter")
@@ -391,7 +387,8 @@ class HoverProviderTypesAndPropertiesTest {
         val pick = hoverValue("BoundedBox", code, Position(1, 40)).orEmpty()
 
         assertTrue("class Box<T extends Number>" in box, box)
-        assertTrue("public <K extends Comparable<K>> " in pick, pick)
+        assertTrue("<K extends Comparable<K>> K pick(" in pick, pick)
+        assertFalse("public <K" in pick, pick)
         assertTrue("List<K> options" in pick && "Map<String, List<T>> index" in pick, pick)
     }
 
@@ -413,13 +410,13 @@ class HoverProviderTypesAndPropertiesTest {
 
         assertEquals(
             listOf(
-                "public <K extends Comparable<K>> K pick(K first, T[] rest, List<K> options)",
+                "<K extends Comparable<K>> K pick( K first, T[] rest, List<K> options )",
                 "K first",
                 "T[] rest",
                 "K chosen",
                 "K chosen",
                 "private T held",
-                "public <U> U plain(U value)",
+                "<U> U plain(U value)",
             ),
             listOf(
                 card(2, "pick"),
@@ -448,9 +445,9 @@ class HoverProviderTypesAndPropertiesTest {
         val superCall = hoverValue("SuperCall", code, Position(4, code.lines()[4].indexOf("super") + 2)).orEmpty()
         val thisCall = hoverValue("SuperCall", code, Position(5, code.lines()[5].indexOf("this") + 2)).orEmpty()
 
-        assertTrue("super(name)" in superCall && "**Class**: Animal" in superCall, superCall)
+        assertEquals("Animal · super constructor\n\n```groovy\nsuper(name)\n```", superCall)
         assertFalse("Object" in superCall, superCall)
-        assertTrue("this('Rex')" in thisCall && "**Class**: Dog" in thisCall, thisCall)
+        assertEquals("Dog · this constructor\n\n```groovy\nthis('Rex')\n```", thisCall)
         assertFalse("Object" in thisCall, thisCall)
     }
 
@@ -463,7 +460,7 @@ class HoverProviderTypesAndPropertiesTest {
 
     private fun assertMethodCallHover(value: String?, method: String) {
         assertNotNull(value)
-        assertTrue(value.contains("### Method Call") && value.contains("**Method**: $method"), value)
+        assertTrue(value.contains("$method("), value)
         assertFalse(value.contains("def this"), value)
     }
 }

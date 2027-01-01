@@ -28,4 +28,9 @@ class LiteralHoverStrategy :
         GStringExpression::class,
         ListExpression::class,
         MapExpression::class,
-    )
+    ) {
+    internal companion object {
+        fun isLiteralNode(node: Any): Boolean =
+            node is ConstantExpression || node is GStringExpression || node is ListExpression || node is MapExpression
+    }
+}

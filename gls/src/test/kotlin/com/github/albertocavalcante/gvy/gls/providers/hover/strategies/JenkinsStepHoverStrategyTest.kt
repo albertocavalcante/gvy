@@ -8,6 +8,7 @@ import com.github.albertocavalcante.gvy.gls.config.ModeResolver
 import com.github.albertocavalcante.gvy.gls.project.JenkinsCapabilities
 import com.github.albertocavalcante.gvy.gls.providers.hover.HoverContext
 import com.github.albertocavalcante.gvy.gls.providers.hover.model.HoverRenderProfile
+import com.github.albertocavalcante.gvy.gls.providers.hover.model.HoverRenderer
 import com.github.albertocavalcante.gvy.jenkins.GlobalVariable
 import com.github.albertocavalcante.gvy.jenkins.metadata.MergedJenkinsMetadata
 import com.github.albertocavalcante.gvy.jenkins.metadata.MergedParameter
@@ -19,9 +20,11 @@ import com.github.albertocavalcante.nativeapi.ParseRequest
 import io.mockk.every
 import io.mockk.mockk
 import org.assertj.core.api.Assertions.assertThat
+import org.codehaus.groovy.ast.ASTNode
 import org.codehaus.groovy.ast.expr.MethodCallExpression
 import org.codehaus.groovy.ast.expr.VariableExpression
 import org.codehaus.groovy.ast.stmt.ExpressionStatement
+import org.eclipse.lsp4j.Hover
 import org.eclipse.lsp4j.MarkupKind
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -55,6 +58,12 @@ class JenkinsStepHoverStrategyTest {
         )
     }
 
+    private fun renderHover(
+        node: ASTNode,
+        ctx: HoverContext = context,
+        profile: HoverRenderProfile = HoverRenderProfile.STANDARD_MARKDOWN,
+    ): Hover? = strategy.generateHover(node, ctx)?.let { HoverRenderer.render(it, profile) }
+
     @Test
     fun `canHandle returns true for MethodCallExpression with jenkinsCapabilities`() {
         val node = mockk<MethodCallExpression>()
@@ -82,7 +91,7 @@ class JenkinsStepHoverStrategyTest {
         val node = createMethodCallExpression("echo")
         every { modeResolver.isJenkinsModeEnabled(jenkinsFileUri) } returns false
 
-        val result = strategy.generateHover(node, context)
+        val result = renderHover(node, context)
 
         assertThat(result).isNull()
     }
@@ -92,7 +101,7 @@ class JenkinsStepHoverStrategyTest {
         val node = mockk<VariableExpression>()
         every { modeResolver.isJenkinsModeEnabled(jenkinsFileUri) } returns true
 
-        val result = strategy.generateHover(node, context)
+        val result = renderHover(node, context)
 
         assertThat(result).isNull()
     }
@@ -103,7 +112,7 @@ class JenkinsStepHoverStrategyTest {
         every { node.methodAsString } returns null
         every { modeResolver.isJenkinsModeEnabled(jenkinsFileUri) } returns true
 
-        val result = strategy.generateHover(node, context)
+        val result = renderHover(node, context)
 
         assertThat(result).isNull()
     }
@@ -121,7 +130,7 @@ class JenkinsStepHoverStrategyTest {
         every { modeResolver.isJenkinsModeEnabled(jenkinsFileUri) } returns true
         every { jenkinsCapabilities.getGlobalVariables() } returns listOf(globalVar)
 
-        val result = strategy.generateHover(node, context)
+        val result = renderHover(node, context)
 
         assertThat(result).isNotNull()
         val markupContent = result!!.contents.right
@@ -153,7 +162,7 @@ class JenkinsStepHoverStrategyTest {
         every { modeResolver.isJenkinsModeEnabled(jenkinsFileUri) } returns true
         every { jenkinsCapabilities.getGlobalVariables() } returns listOf(globalVar)
 
-        val result = strategy.generateHover(node, context)
+        val result = renderHover(node, context)
 
         assertThat(result).isNotNull()
         val markupContent = result!!.contents.right
@@ -190,7 +199,7 @@ class JenkinsStepHoverStrategyTest {
         every { jenkinsCapabilities.getGlobalVariables() } returns emptyList()
         every { jenkinsCapabilities.getAllMetadata(any()) } returns metadata
 
-        val result = strategy.generateHover(node, context)
+        val result = renderHover(node, context)
 
         assertThat(result).isNotNull()
         val markupContent = result!!.contents.right
@@ -239,7 +248,7 @@ class JenkinsStepHoverStrategyTest {
         every { jenkinsCapabilities.getGlobalVariables() } returns emptyList()
         every { jenkinsCapabilities.getAllMetadata(any()) } returns metadata
 
-        val result = strategy.generateHover(node, context)
+        val result = renderHover(node, context)
 
         assertThat(result).isNotNull()
         val markupContent = result!!.contents.right
@@ -259,7 +268,7 @@ class JenkinsStepHoverStrategyTest {
         every { jenkinsCapabilities.getAllMetadata(any()) } returns
             createMockMetadata("echo", "Prints a message.", null, emptyMap())
 
-        val range = strategy.generateHover(node, context)!!.range
+        val range = requireNotNull(strategy.generateHover(node, context)?.range)
 
         assertThat(range.start.character).isEqualTo(0)
         assertThat(range.end.character).isEqualTo("echo".length)
@@ -279,7 +288,7 @@ class JenkinsStepHoverStrategyTest {
             ),
         )
 
-        val range = strategy.generateHover(node, context)!!.range
+        val range = requireNotNull(strategy.generateHover(node, context)?.range)
 
         assertThat(range.start.character).isEqualTo(0)
         assertThat(range.end.character).isEqualTo("myCustomStep".length)
@@ -342,7 +351,7 @@ class JenkinsStepHoverStrategyTest {
         every { jenkinsCapabilities.getGlobalVariables() } returns emptyList()
         every { jenkinsCapabilities.getAllMetadata(any()) } returns metadata
 
-        val result = strategy.generateHover(node, context)
+        val result = renderHover(node, context)
 
         assertThat(result).isNull()
     }
@@ -355,7 +364,7 @@ class JenkinsStepHoverStrategyTest {
         every { jenkinsCapabilities.getGlobalVariables() } returns emptyList()
         every { jenkinsCapabilities.getAllMetadata(any()) } returns null
 
-        val result = strategy.generateHover(node, context)
+        val result = renderHover(node, context)
 
         assertThat(result).isNull()
     }
@@ -380,7 +389,7 @@ class JenkinsStepHoverStrategyTest {
         every { jenkinsCapabilities.getGlobalVariables() } returns listOf(globalVar)
         every { jenkinsCapabilities.getAllMetadata(any()) } returns metadata
 
-        val result = strategy.generateHover(node, context)
+        val result = renderHover(node, context)
 
         assertThat(result).isNotNull()
         val markupContent = result!!.contents.right
@@ -415,7 +424,7 @@ class JenkinsStepHoverStrategyTest {
         every { jenkinsCapabilities.getGlobalVariables() } returns emptyList()
         every { jenkinsCapabilities.getAllMetadata(any()) } returns metadata
 
-        val result = strategy.generateHover(node, context)
+        val result = renderHover(node, context)
 
         assertThat(result).isNotNull()
         val markupContent = result!!.contents.right
@@ -439,7 +448,7 @@ class JenkinsStepHoverStrategyTest {
         every { jenkinsCapabilities.getGlobalVariables() } returns emptyList()
         every { jenkinsCapabilities.getAllMetadata(any()) } returns metadata
 
-        val result = strategy.generateHover(node, context)
+        val result = renderHover(node, context)
 
         assertThat(result).isNotNull()
         val markupContent = result!!.contents.right
@@ -496,7 +505,7 @@ class JenkinsStepHoverStrategyTest {
         every { jenkinsCapabilities.getGlobalVariables() } returns emptyList()
         every { jenkinsCapabilities.getAllMetadata(any()) } returns metadata
 
-        val result = strategy.generateHover(node, contextForGroovyFile)
+        val result = renderHover(node, contextForGroovyFile)
 
         // Should show Jenkins step hover when mode is explicitly JENKINS
         assertThat(result).isNotNull()
@@ -538,7 +547,7 @@ class JenkinsStepHoverStrategyTest {
         every { jenkinsCapabilities.getGlobalVariables() } returns emptyList()
         every { jenkinsCapabilities.getAllMetadata(any()) } returns metadata
 
-        val result = requireNotNull(strategy.generateHover(node, context))
+        val result = requireNotNull(renderHover(node, context))
         val value = result.contents.right.value
         val signatureBlock = value.substringAfter("```groovy\n").substringBefore("\n```")
         // Signature shows 2 required params first + 3 optional params + elision comment for remaining 6 optional params
@@ -567,10 +576,7 @@ class JenkinsStepHoverStrategyTest {
 
         // PLAIN_TEXT profile strips all markdown cleanly
         val plainHover = requireNotNull(
-            strategy.generateHover(
-                node,
-                context.copy(renderProfile = HoverRenderProfile.PLAIN_TEXT),
-            ),
+            renderHover(node, context, HoverRenderProfile.PLAIN_TEXT),
         )
         assertThat(plainHover.contents.right.kind).isEqualTo(MarkupKind.PLAINTEXT)
         assertThat(plainHover.contents.right.value).doesNotContain("```")
@@ -593,7 +599,7 @@ class JenkinsStepHoverStrategyTest {
         every { jenkinsCapabilities.getGlobalVariables() } returns emptyList()
         every { jenkinsCapabilities.getAllMetadata(any()) } returns metadata
 
-        val value = requireNotNull(strategy.generateHover(node, context)).contents.right.value
+        val value = requireNotNull(renderHover(node, context)).contents.right.value
         assertThat(value).contains("// +1 optional parameter\n")
         assertThat(value).doesNotContain("optional parameters")
         assertThat(value).contains("- `opt4` (`String = d`) — Fourth")
@@ -615,7 +621,7 @@ class JenkinsStepHoverStrategyTest {
         every { jenkinsCapabilities.getGlobalVariables() } returns emptyList()
         every { jenkinsCapabilities.getAllMetadata(any()) } returns metadata
 
-        val value = requireNotNull(strategy.generateHover(node, context)).contents.right.value
+        val value = requireNotNull(renderHover(node, context)).contents.right.value
         val signatureBlock = value.substringAfter("```groovy\n").substringBefore("\n```")
         assertThat(signatureBlock).contains("p1: String", "p2: String", "p3: String", "p4: String", "p5: String")
         assertThat(signatureBlock).doesNotContain("optional")
@@ -633,7 +639,7 @@ class JenkinsStepHoverStrategyTest {
         every { jenkinsCapabilities.getGlobalVariables() } returns emptyList()
         every { jenkinsCapabilities.getAllMetadata(any()) } returns metadata
 
-        val value = requireNotNull(strategy.generateHover(node, context)).contents.right.value
+        val value = requireNotNull(renderHover(node, context)).contents.right.value
         val signatureBlock = value.substringAfter("```groovy\n").substringBefore("\n```")
         assertThat(signatureBlock.lines().all { it.length <= 56 }).isTrue()
         assertThat(signatureBlock).contains("…")

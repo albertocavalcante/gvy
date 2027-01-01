@@ -3,15 +3,21 @@
 
 package com.github.albertocavalcante.gvy.gls.providers.hover
 
-import com.github.albertocavalcante.groovylsp.markdown.dsl.MarkdownBuilder
 import com.github.albertocavalcante.groovyparser.ast.GroovyAstModel
 import com.github.albertocavalcante.groovyparser.ast.isDynamic
 import com.github.albertocavalcante.gvy.gls.documentation.SignatureFormatter
+import com.github.albertocavalcante.gvy.gls.providers.hover.model.BadgeTone
+import com.github.albertocavalcante.gvy.gls.providers.hover.model.CodeFence
+import com.github.albertocavalcante.gvy.gls.providers.hover.model.HoverModel
+import com.github.albertocavalcante.gvy.gls.providers.hover.model.HoverSymbolKind
+import com.github.albertocavalcante.gvy.gls.providers.hover.model.ProvenanceHeader
+import com.github.albertocavalcante.gvy.gls.providers.hover.model.ProvenanceTag
+import com.github.albertocavalcante.gvy.gls.providers.hover.model.SemanticNote
+import com.github.albertocavalcante.gvy.gls.providers.hover.model.SignatureBlock
 import com.github.albertocavalcante.gvy.semantics.SemanticType
 import com.github.albertocavalcante.gvy.semantics.SemanticTypeFormatter
 import com.github.albertocavalcante.gvy.semantics.native.GroovySemantics
 import com.github.albertocavalcante.gvy.semantics.native.displayName
-import com.github.albertocavalcante.gvy.semantics.native.displayType
 import com.github.albertocavalcante.gvy.semantics.toSemanticType
 import org.codehaus.groovy.ast.ClassHelper
 import org.codehaus.groovy.ast.ClassNode
@@ -22,29 +28,35 @@ import org.codehaus.groovy.ast.expr.ConstantExpression
 import org.codehaus.groovy.ast.expr.DeclarationExpression
 import org.codehaus.groovy.ast.expr.Expression
 import org.codehaus.groovy.ast.expr.GStringExpression
-import org.codehaus.groovy.ast.expr.ListExpression
 import org.codehaus.groovy.ast.expr.MapExpression
 import org.codehaus.groovy.ast.expr.PropertyExpression
 import org.codehaus.groovy.ast.expr.VariableExpression
+import java.math.BigInteger
+
+private val HEX_LITERAL_REGEX = Regex("""^[-+]?0[xX][0-9a-fA-F_]+[lLgGiI]?$""")
+private val BINARY_LITERAL_REGEX = Regex("""^[-+]?0[bB][01_]+[lLgGiI]?$""")
+private val OCTAL_LITERAL_REGEX = Regex("""^[-+]?0[0-7_]*[0-7][0-7_]*[lLgGiI]?$""")
+private val UNICODE_ESCAPE_REGEX = Regex("""\\u([0-9a-fA-F]{4})""")
+
+private const val MAX_UNICODE_DECODED_ITEMS = 4
+private const val RADIX_HEX = 16
+private const val RADIX_BINARY = 2
 
 /**
- * Renders expression nodes to markdown hover content.
+ * Renders expression nodes into structured [HoverModel] cards.
  */
 internal object ExpressionNodeRenderer {
-    // Display limits for collection literals in hover content
-    private const val MAX_LIST_ELEMENTS_FULL_DISPLAY = 5
-    private const val MAX_LIST_ELEMENTS_PREVIEW = 3
-    private const val MAX_MAP_ENTRIES_FULL_DISPLAY = 3
-    private const val MAX_MAP_ENTRIES_PREVIEW = 2
 
-    fun MarkdownBuilder.renderVariableExpression(
+    fun renderVariableExpression(
         node: VariableExpression,
         moduleNode: ModuleNode?,
         semantics: GroovySemantics,
-    ) {
+    ): HoverModel {
         if (!node.type.isDynamic() || node.declaresObject()) {
-            code("groovy") { "${SignatureFormatter.formatType(node.writtenType())} ${node.name}" }
-            return
+            return HoverModel(
+                kind = HoverSymbolKind.LOCAL_VARIABLE,
+                signature = SignatureBlock("${SignatureFormatter.formatType(node.writtenType())} ${node.name}"),
+            )
         }
 
         val type = if (moduleNode != null) {
@@ -52,228 +64,272 @@ internal object ExpressionNodeRenderer {
         } else {
             node.type.toSemanticType()
         }
-        val displayType = SemanticTypeFormatter.formatForDeclaration(type)
-        code("groovy") { "$displayType ${node.name}" }
-        val description = SemanticTypeFormatter.formatForHover(type)
-        if (type !is SemanticType.Dynamic && description != displayType) {
-            keyValue("Inferred Type" to description)
-        }
+        return buildDynamicLocalModel(node.name, type)
     }
 
-    private fun VariableExpression.declaresObject(): Boolean {
-        // An unbound Object-shaped expression alone is also how Groovy represents dynamic reads.
-        val binding = accessedVariable ?: return false
-        return !binding.isDynamicTyped && binding.originType.name == "java.lang.Object"
-    }
-
-    fun MarkdownBuilder.renderDeclarationExpression(
+    fun renderDeclarationExpression(
         node: DeclarationExpression,
         moduleNode: ModuleNode?,
         semantics: GroovySemantics,
-    ) {
+    ): HoverModel {
         val varExpr = node.leftExpression as? VariableExpression
         val name = varExpr?.name ?: "unknown"
 
         val inferred = if (moduleNode != null) {
             semantics.resolveType(node.rightExpression, moduleNode)
         } else {
-            node.leftExpression.type.toSemanticType()
+            (varExpr?.writtenType() ?: node.leftExpression.type).toSemanticType()
         }
         // A type written in the declaration is the variable's type; only `def` is inferred from the initialiser.
         val declared = varExpr?.takeUnless { it.isDynamicTyped }?.originType?.toSemanticType()
-        val type = declared ?: inferred
+        if (declared == null) {
+            return buildDynamicLocalModel(name, inferred)
+        }
+
         // `Object` reads as dynamic to the resolver, but the user wrote it.
         val displayType = when {
-            varExpr?.declaresObject() == true -> "Object"
+            varExpr.declaresObject() -> "Object"
             // What was written, with its type arguments; the semantic type of a declaration carries none.
-            varExpr != null && declared != null -> SignatureFormatter.formatType(varExpr.originType)
-            else -> SemanticTypeFormatter.formatForDeclaration(type)
+            else -> SignatureFormatter.formatType(varExpr.originType)
         }
-        // The initialiser can say more than the declaration (`Animal a = new Dog()`), unless its type says nothing.
-        val inferredOrDeclared = inferred.takeIf { declared == null || it.isInformative() } ?: type
-
-        section("Variable Declaration") {
-            code("groovy") { "$displayType $name" }
-            keyValue(
-                "Inferred Type" to SemanticTypeFormatter.formatForHover(inferredOrDeclared),
-                "Name" to name,
-                "Initial Value" to node.rightExpression.text,
-            )
+        val inferredDisplay = SemanticTypeFormatter.formatForHover(inferred)
+        val notes = if (inferred.isInformative() && inferredDisplay != displayType) {
+            listOf(SemanticNote("Inferred", CodeFence.inlineCode(inferredDisplay)))
+        } else {
+            emptyList()
         }
+        return HoverModel(
+            kind = HoverSymbolKind.LOCAL_VARIABLE,
+            signature = SignatureBlock("$displayType $name"),
+            semanticNotes = notes,
+        )
     }
 
-    fun MarkdownBuilder.renderPropertyExpression(
+    fun renderPropertyExpression(
         node: PropertyExpression,
         moduleNode: ModuleNode?,
         semantics: GroovySemantics,
         model: GroovyAstModel?,
-    ) {
+    ): HoverModel {
         val propertyName = node.propertyAsString ?: node.property.text
-        val objectExpr = node.objectExpression
         val objectType = thisReceiverType(node, model)
-            ?: propertyExpressionType(objectExpr, moduleNode, semantics)
-            ?: "def"
+            ?: propertyExpressionType(node.objectExpression, moduleNode, semantics)
+        val propertyType = propertyExpressionType(node, moduleNode, semantics)
 
         // The parser also marks a spread (`*.`) as safe; only a written `?.` is a safe navigation.
         val safeNavigation = node.isSafe && !node.isSpreadSafe
+        val container = objectType?.takeUnless { it == "def" }
+        val tags = listOfNotNull(
+            ProvenanceTag("dynamic", BadgeTone.WARNING).takeIf { propertyType == null },
+            ProvenanceTag("safe (?.)", BadgeTone.MUTED).takeIf { safeNavigation },
+            ProvenanceTag("spread (*.)", BadgeTone.MUTED).takeIf { node.isSpreadSafe },
+        ).take(ProvenanceHeader.MAX_PROVENANCE_TAGS)
+        val provenance = if (container != null || tags.isNotEmpty()) {
+            ProvenanceHeader(container = container, tags = tags)
+        } else {
+            null
+        }
+        return HoverModel(
+            kind = HoverSymbolKind.PROPERTY,
+            provenance = provenance,
+            signature = SignatureBlock("${propertyType ?: "def"} $propertyName"),
+        )
+    }
 
-        section("Property Access") {
-            code("groovy") { node.displayArgument() }
-            keyValue(
-                listOfNotNull(
-                    "Property" to propertyName,
-                    "Object Type" to objectType,
-                    // `?.` is unusual enough to call out; a plain `.` needs no row.
-                    ("Safe Navigation" to "true").takeIf { safeNavigation },
+    fun renderBinaryExpression(node: BinaryExpression): HoverModel {
+        val leftType = node.leftExpression.writtenType().displayName()
+        val rightType = node.rightExpression.writtenType().displayName()
+        return HoverModel(
+            kind = HoverSymbolKind.OPERATOR,
+            provenance = ProvenanceHeader(tags = listOf(ProvenanceTag("operator", BadgeTone.MUTED))),
+            signature = SignatureBlock("$leftType ${node.operation.text} $rightType"),
+        )
+    }
+
+    fun renderClosureExpression(node: ClosureExpression): HoverModel {
+        val signature = when {
+            node.parameters == null -> "{ it -> ... }"
+            node.parameters.isEmpty() -> "{ -> ... }"
+            else -> {
+                val formatted = node.parameters.joinToString(", ") {
+                    SignatureFormatter.formatParameter(it, HOVER_SIGNATURE_OPTIONS)
+                }
+                "{ $formatted -> ... }"
+            }
+        }
+        return HoverModel(
+            kind = HoverSymbolKind.CLOSURE,
+            provenance = ProvenanceHeader(tags = listOf(ProvenanceTag("closure", BadgeTone.TYPE_ACCENT))),
+            signature = SignatureBlock(signature),
+        )
+    }
+
+    fun renderConstantExpression(node: ConstantExpression, model: GroovyAstModel?, sourceText: String?): HoverModel? {
+        val parentGString = model?.getParent(node) as? GStringExpression
+        if (parentGString != null && parentGString.strings.any { it === node }) {
+            return renderGStringExpression(parentGString, model)
+        }
+        val slice = extractLiteralSourceSlice(
+            sourceText = sourceText,
+            startLine = node.lineNumber,
+            startCol = node.columnNumber,
+            endLine = node.lastLineNumber,
+            endCol = node.lastColumnNumber,
+        ) ?: return null
+        return when (val value = node.value) {
+            is Number -> renderContextualNumberLiteral(node, value, slice.preview)
+            is String -> renderContextualStringLiteral(slice)
+            else -> null
+        }
+    }
+
+    fun renderGStringExpression(node: GStringExpression, model: GroovyAstModel?): HoverModel? {
+        if (!isGStringMapKey(node, model)) return null
+        return HoverModel(
+            kind = HoverSymbolKind.LITERAL_CONTEXTUAL,
+            provenance = ProvenanceHeader(tags = listOf(ProvenanceTag("GString map key", BadgeTone.WARNING))),
+            signature = SignatureBlock(node.displayArgument()),
+            semanticNotes = listOf(
+                SemanticNote(
+                    label = "Hazard",
+                    value = "GString keys do not equal String keys in Map lookups; " +
+                        "call `.toString()` if looking up by String.",
                 ),
-            )
+            ),
+        )
+    }
+}
 
-            val propertyType = propertyExpressionType(node, moduleNode, semantics)
-            if (propertyType != null) {
-                keyValue("Property Type" to propertyType)
-            }
-        }
+private fun buildDynamicLocalModel(name: String, type: SemanticType): HoverModel {
+    val displayType = SemanticTypeFormatter.formatForDeclaration(type)
+    if (type.isInformative() && displayType != "def") {
+        return HoverModel(
+            kind = HoverSymbolKind.LOCAL_VARIABLE,
+            provenance = ProvenanceHeader(
+                container = "local",
+                tags = listOf(ProvenanceTag("inferred", BadgeTone.TYPE_ACCENT)),
+            ),
+            signature = SignatureBlock("$displayType $name"),
+        )
+    }
+    val description = SemanticTypeFormatter.formatForHover(type)
+    val notes = if (type !is SemanticType.Dynamic && type !is SemanticType.Unknown && description != displayType) {
+        listOf(SemanticNote("Inferred", CodeFence.inlineCode(description)))
+    } else {
+        emptyList()
+    }
+    return HoverModel(
+        kind = HoverSymbolKind.LOCAL_VARIABLE,
+        provenance = ProvenanceHeader(
+            container = "local",
+            tags = listOf(ProvenanceTag("dynamic", BadgeTone.WARNING)),
+        ),
+        signature = SignatureBlock("def $name"),
+        semanticNotes = notes,
+    )
+}
+
+private fun VariableExpression.declaresObject(): Boolean {
+    // An unbound Object-shaped expression alone is also how Groovy represents dynamic reads.
+    val binding = accessedVariable ?: return false
+    return !binding.isDynamicTyped && binding.originType.name == "java.lang.Object"
+}
+
+private fun propertyExpressionType(
+    expression: Expression,
+    moduleNode: ModuleNode?,
+    semantics: GroovySemantics,
+): String? {
+    if (!ClassHelper.isDynamicTyped(expression.type)) {
+        return expression.type.displayName()
+    }
+    if (moduleNode == null) {
+        return null
     }
 
-    private fun propertyExpressionType(
-        expression: Expression,
-        moduleNode: ModuleNode?,
-        semantics: GroovySemantics,
-    ): String? {
-        if (!ClassHelper.isDynamicTyped(expression.type)) {
-            return expression.type.displayName()
-        }
-        if (moduleNode == null) {
-            return null
-        }
+    return when (val type = semantics.resolveType(expression, moduleNode)) {
+        is SemanticType.Dynamic, is SemanticType.Unknown, is SemanticType.Null -> null
+        else -> SemanticTypeFormatter.formatForHover(type)
+    }
+}
 
-        return when (val type = semantics.resolveType(expression, moduleNode)) {
-            is SemanticType.Dynamic, is SemanticType.Unknown, is SemanticType.Null -> null
-            else -> SemanticTypeFormatter.formatForHover(type)
-        }
+private fun renderContextualNumberLiteral(node: ConstantExpression, value: Number, rawSource: String): HoverModel? {
+    val integral = when (value) {
+        is BigInteger -> value
+        is Byte, is Short, is Int, is Long -> BigInteger.valueOf(value.toLong())
+        else -> return null
+    }
+    val (tagLabel, formattedValue) = when {
+        HEX_LITERAL_REGEX.matches(rawSource) ->
+            "hex literal" to "$integral · ${formatSignedRadix(integral, "0b", RADIX_BINARY)}"
+        BINARY_LITERAL_REGEX.matches(rawSource) ->
+            "binary literal" to "$integral · ${formatSignedRadix(integral, "0x", RADIX_HEX)}"
+        OCTAL_LITERAL_REGEX.matches(rawSource) ->
+            "octal literal" to "$integral · ${formatSignedRadix(integral, "0x", RADIX_HEX)}"
+        else -> return null
+    }
+    return HoverModel(
+        kind = HoverSymbolKind.LITERAL_CONTEXTUAL,
+        provenance = ProvenanceHeader(tags = listOf(ProvenanceTag(tagLabel, BadgeTone.MUTED))),
+        signature = SignatureBlock("${node.type.displayName()} $rawSource"),
+        semanticNotes = listOf(SemanticNote("Value", formattedValue)),
+    )
+}
+
+private fun formatSignedRadix(value: BigInteger, prefix: String, radix: Int): String {
+    val sign = if (value.signum() < 0) "-" else ""
+    val digits = value.abs().toString(radix).uppercase()
+    return "$sign$prefix$digits"
+}
+
+private fun renderContextualStringLiteral(slice: SourceSlice): HoverModel? {
+    if (slice.isSlashyRegex || slice.isDollarSlashyRegex) {
+        return HoverModel(
+            kind = HoverSymbolKind.LITERAL_CONTEXTUAL,
+            provenance = ProvenanceHeader(tags = listOf(ProvenanceTag("regex literal", BadgeTone.TYPE_ACCENT))),
+            signature = SignatureBlock(slice.preview),
+        )
     }
 
-    fun MarkdownBuilder.renderBinaryExpression(node: BinaryExpression) {
-        section("Binary Expression") {
-            code("groovy") { node.operation.text }
-            keyValue(
-                "Operator" to node.operation.text,
-                "Left Type" to node.leftExpression.writtenType().displayName(),
-                "Right Type" to node.rightExpression.writtenType().displayName(),
-            )
+    val escapes = UNICODE_ESCAPE_REGEX.findAll(slice.preview)
+        .filter { !hasOddPrecedingBackslashes(slice.preview, it.range.first) }
+        .map { it.groupValues[1].uppercase() }
+        .distinct()
+        .take(MAX_UNICODE_DECODED_ITEMS)
+        .toList()
+    if (escapes.isEmpty()) return null
+
+    val decoded = escapes.joinToString(", ") { hex ->
+        val codePoint = hex.toInt(RADIX_HEX)
+        val char = codePoint.toChar()
+        if (Character.isISOControl(codePoint)) {
+            "`\\u$hex` (U+$hex)"
+        } else {
+            "`\\u$hex` → ${CodeFence.inlineCode(char.toString())} (U+$hex)"
         }
     }
+    return HoverModel(
+        kind = HoverSymbolKind.LITERAL_CONTEXTUAL,
+        provenance = ProvenanceHeader(tags = listOf(ProvenanceTag("unicode escape", BadgeTone.MUTED))),
+        signature = SignatureBlock(slice.preview),
+        semanticNotes = listOf(SemanticNote("Decoded", decoded)),
+    )
+}
 
-    fun MarkdownBuilder.renderClosureExpression(node: ClosureExpression) {
-        section("Closure") {
-            code("groovy") { "{ ${node.parametersString()} -> ... }" }
-            val variablesInScope = node.variableScope
-                ?.declaredVariables
-                ?.keys
-                ?.joinToString(", ")
-                ?: ""
-            keyValue(
-                "Parameters" to node.parametersString(),
-                "Variables in Scope" to variablesInScope,
-            )
-        }
+private fun hasOddPrecedingBackslashes(text: String, index: Int): Boolean {
+    var count = 0
+    var i = index - 1
+    while (i >= 0 && text[i] == '\\') {
+        count++
+        i--
     }
+    return count % 2 == 1
+}
 
-    fun MarkdownBuilder.renderListExpression(node: ListExpression) {
-        val elementCount = node.expressions.size
-        val listType = node.type.displayName()
-
-        section("List Literal") {
-            code("groovy") {
-                if (elementCount <= MAX_LIST_ELEMENTS_FULL_DISPLAY) {
-                    "[${node.expressions.joinToString(", ") { it.text }}]"
-                } else {
-                    "[${node.expressions.take(MAX_LIST_ELEMENTS_PREVIEW).joinToString(", ") { it.text }}, ...]"
-                }
-            }
-            keyValue(
-                "Type" to listType,
-                "Size" to elementCount.toString(),
-            )
-
-            if (elementCount > 0) {
-                val elementTypes = node.expressions
-                    .map { it.type.displayName() }
-                    .distinct()
-                    .joinToString(", ")
-                keyValue("Element Types" to elementTypes)
-            }
-        }
-    }
-
-    fun MarkdownBuilder.renderMapExpression(node: MapExpression) {
-        val entryCount = node.mapEntryExpressions.size
-        val mapType = node.type.displayName()
-
-        section("Map Literal") {
-            code("groovy") {
-                if (entryCount == 0) {
-                    "[:]"
-                } else if (entryCount <= MAX_MAP_ENTRIES_FULL_DISPLAY) {
-                    "[${node.mapEntryExpressions.joinToString(", ") {
-                        "${it.keyExpression.text}: ${it.valueExpression.text}"
-                    }}]"
-                } else {
-                    "[${node.mapEntryExpressions.take(MAX_MAP_ENTRIES_PREVIEW).joinToString(", ") {
-                        "${it.keyExpression.text}: ${it.valueExpression.text}"
-                    }}, ...]"
-                }
-            }
-            keyValue(
-                "Type" to mapType,
-                "Size" to entryCount.toString(),
-            )
-
-            if (entryCount > 0) {
-                val keyTypes = node.mapEntryExpressions
-                    .map { it.keyExpression.type.displayName() }
-                    .distinct()
-                    .joinToString(", ")
-                val valueTypes = node.mapEntryExpressions
-                    .map { it.valueExpression.type.displayName() }
-                    .distinct()
-                    .joinToString(", ")
-
-                keyValue(
-                    "Key Types" to keyTypes,
-                    "Value Types" to valueTypes,
-                )
-            }
-        }
-    }
-
-    fun MarkdownBuilder.renderConstantExpression(node: ConstantExpression) {
-        val typeDescription = when (node.type.name) {
-            "java.lang.String" -> "String literal"
-            "java.lang.Integer", "int" -> "Integer literal"
-            "java.lang.Double", "double" -> "Double literal"
-            "java.lang.Boolean", "boolean" -> "Boolean literal"
-            else -> "Constant"
-        }
-
-        section(typeDescription) {
-            code("groovy") { node.displayArgument() }
-            keyValue(
-                "Value" to (node.value?.toString() ?: "null"),
-                "Type" to node.type.displayName(),
-            )
-        }
-    }
-
-    fun MarkdownBuilder.renderGStringExpression(node: GStringExpression) {
-        section("GString") {
-            code("groovy") { node.displayArgument() }
-            text("Interpolated string expression")
-        }
-    }
-
-    private fun ClosureExpression.parametersString(): String =
-        parameters?.joinToString(", ") { "${it.displayType()} ${it.name}" } ?: ""
+private fun isGStringMapKey(node: GStringExpression, model: GroovyAstModel?): Boolean {
+    val parent = model?.getParent(node) ?: return false
+    val map = parent as? MapExpression ?: (model.getParent(parent) as? MapExpression) ?: return false
+    return map.mapEntryExpressions.any { it.keyExpression === node }
 }
 
 /** Whether the type names something: not unknown, dynamic or `null`, in any of its parts. */

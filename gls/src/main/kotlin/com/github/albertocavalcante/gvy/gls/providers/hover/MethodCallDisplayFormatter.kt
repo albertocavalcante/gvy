@@ -3,9 +3,14 @@
 
 package com.github.albertocavalcante.gvy.gls.providers.hover
 
-import com.github.albertocavalcante.groovylsp.markdown.dsl.MarkdownBuilder
-import com.github.albertocavalcante.groovylsp.markdown.dsl.markdown
 import com.github.albertocavalcante.groovyparser.ast.GroovyAstModel
+import com.github.albertocavalcante.gvy.gls.providers.hover.model.BadgeTone
+import com.github.albertocavalcante.gvy.gls.providers.hover.model.HoverModel
+import com.github.albertocavalcante.gvy.gls.providers.hover.model.HoverSymbolKind
+import com.github.albertocavalcante.gvy.gls.providers.hover.model.ProvenanceHeader
+import com.github.albertocavalcante.gvy.gls.providers.hover.model.ProvenanceTag
+import com.github.albertocavalcante.gvy.gls.providers.hover.model.SignatureBlock
+import com.github.albertocavalcante.gvy.gls.providers.hover.model.withDocumentation
 import com.github.albertocavalcante.gvy.semantics.native.displayName
 import org.codehaus.groovy.ast.ClassNode
 import org.codehaus.groovy.ast.MethodNode
@@ -17,22 +22,45 @@ import org.codehaus.groovy.ast.expr.MethodCallExpression
 import org.codehaus.groovy.ast.expr.TupleExpression
 
 /**
- * Provides display formatting for method calls and constructor calls.
+ * Builds structured [HoverModel] cards for method calls and constructor calls.
  */
 internal object MethodCallDisplayFormatter {
 
-    fun MarkdownBuilder.renderMethodCallExpression(
+    fun renderMethodCallExpression(
         node: MethodCallExpression,
         moduleNode: ModuleNode?,
         methodCallMetadataResolver: MethodCallMetadataResolver?,
         model: GroovyAstModel?,
-    ) {
+    ): HoverModel {
+        val methodTarget = node.methodTarget ?: node.getNodeMetaData<Any>("targetMethod") as? MethodNode
+        val metadata = methodTarget?.toHoverMetadata()
+            ?: methodCallMetadataResolver?.resolveMethodCall(node, moduleNode, model)
+
+        if (metadata != null) {
+            val container = metadata.declaringClass.takeUnless { it.isBlank() || it == "unknown" }
+            val tags = if (metadata.isExtension) {
+                listOf(ProvenanceTag("GDK", BadgeTone.ORIGIN_PILL))
+            } else {
+                emptyList()
+            }
+            val provenance = if (container != null || tags.isNotEmpty()) {
+                ProvenanceHeader(container = container, tags = tags)
+            } else {
+                null
+            }
+            val base = HoverModel(
+                kind = if (metadata.isExtension) HoverSymbolKind.EXTENSION_METHOD else HoverSymbolKind.METHOD,
+                provenance = provenance,
+                signature = SignatureBlock(code = metadata.signature),
+            )
+            return metadata.documentationModel?.let { base.withDocumentation(it) } ?: base
+        }
+
         val methodName = node.displayMethodName()
         val receiver = node.displayReceiver()
         val arguments = node.displayArguments()
         val callOperator = node.displayCallOperator()
-
-        val signature = buildString {
+        val callSignature = buildString {
             if (!node.isImplicitThis) {
                 append(receiver)
                 append(callOperator)
@@ -42,58 +70,50 @@ internal object MethodCallDisplayFormatter {
             append(arguments)
             append(")")
         }
-
-        val methodTarget = node.methodTarget ?: node.getNodeMetaData<Any>("targetMethod") as? MethodNode
-        val metadata = methodTarget?.toHoverMetadata()
-            ?: methodCallMetadataResolver?.resolveMethodCall(node, moduleNode, model)
-
-        val card = markdown {
-            section("Method Call") {
-                code("groovy") { signature }
-                keyValue(
-                    listOfNotNull(
-                        "Method" to methodName,
-                        "Receiver" to receiver,
-                        "Arguments" to arguments.ifBlank { "none" },
-                        metadata?.let { "Owner" to it.declaringClass },
-                    ),
-                )
-            }
+        val receiverContainer = if (node.isImplicitThis) {
+            null
+        } else {
+            receiver.takeUnless { it == "this" || it.isBlank() }
         }
-        // A call whose target resolved is described by that target first, as a property access is.
-        markdown(metadata?.let { leadWithDeclaration(it.signature, it.documentation.orEmpty(), card) } ?: card)
+        return HoverModel(
+            kind = HoverSymbolKind.METHOD,
+            provenance = ProvenanceHeader(
+                container = receiverContainer,
+                tags = listOf(ProvenanceTag("dynamic", BadgeTone.WARNING)),
+            ),
+            signature = SignatureBlock(code = callSignature),
+        )
     }
 
-    fun MarkdownBuilder.renderConstructorCallExpression(node: ConstructorCallExpression, model: GroovyAstModel?) {
+    fun renderConstructorCallExpression(node: ConstructorCallExpression, model: GroovyAstModel?): HoverModel {
         val constructed = node.constructedClass(model)
         val className = constructed.displayName()
         val arguments = displayConstructorArguments(node)
         val callee = when {
             node.isSuperCall -> "super"
             node.isThisCall -> "this"
-            else -> "new $className"
+            else -> className
         }
-
-        section("Constructor Call") {
-            code("groovy") { "$callee($arguments)" }
-            keyValue(
-                "Class" to className,
-                "Arguments" to arguments.ifBlank { "none" },
-            )
-
-            // Show if it's a special call (this() or super())
-            if (node.isSuperCall) {
-                keyValue("Type" to "super() call")
-            } else if (node.isThisCall) {
-                keyValue("Type" to "this() call")
-            }
-
-            // Show full class name if different from simple name
-            val fullClassName = constructed.name
-            if (fullClassName != className) {
-                keyValue("Full Name" to fullClassName)
-            }
+        val container = if (node.isSuperCall || node.isThisCall) {
+            constructed.ownerContainerName()
+        } else {
+            constructed.packageName?.takeIf { it.isNotBlank() }
         }
+        val tags = listOfNotNull(
+            ProvenanceTag("super constructor", BadgeTone.MUTED).takeIf { node.isSuperCall },
+            ProvenanceTag("this constructor", BadgeTone.MUTED).takeIf { node.isThisCall },
+            ProvenanceTag("anonymous class", BadgeTone.MUTED).takeIf { node.isUsingAnonymousInnerClass },
+        )
+        val provenance = if (container != null || tags.isNotEmpty()) {
+            ProvenanceHeader(container = container, tags = tags)
+        } else {
+            null
+        }
+        return HoverModel(
+            kind = HoverSymbolKind.CONSTRUCTOR,
+            provenance = provenance,
+            signature = SignatureBlock(code = "$callee($arguments)"),
+        )
     }
 
     /**
@@ -101,6 +121,11 @@ internal object MethodCallDisplayFormatter {
      * they construct the enclosing class's superclass and the enclosing class.
      */
     private fun ConstructorCallExpression.constructedClass(model: GroovyAstModel?): ClassNode {
+        if (isUsingAnonymousInnerClass) {
+            return type.unresolvedSuperClass?.takeIf { it.name != "java.lang.Object" }
+                ?: type.interfaces.firstOrNull()
+                ?: type
+        }
         if (!isSpecialCall) return type
         val enclosing = generateSequence(model?.getParent(this)) { model?.getParent(it) }
             .filterIsInstance<ClassNode>()
@@ -127,8 +152,8 @@ internal object MethodCallDisplayFormatter {
     }
 
     fun MethodCallExpression.displayCallOperator(): String = when {
-        isSafe -> "?."
         isSpreadSafe -> "*."
+        isSafe -> "?."
         else -> "."
     }
 

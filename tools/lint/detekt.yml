@@ -237,6 +237,15 @@ gvy:
     - '**/src/commonTest/**'
     - '**/src/jvmTest/**'
     - '**/src/jmh/**'
+  HoverBoundary:
+    active: true
+    excludes:
+    # Permanent: tests and benchmarks may construct LSP Hover fixtures or ClassHelper.make(Foo::class.java).
+    # Production hover strategies must return HoverModel? and hover code must avoid class loading (#3491).
+    - '**/src/test/**'
+    - '**/src/commonTest/**'
+    - '**/src/jvmTest/**'
+    - '**/src/jmh/**'
 naming:
   active: true
   ClassNaming:

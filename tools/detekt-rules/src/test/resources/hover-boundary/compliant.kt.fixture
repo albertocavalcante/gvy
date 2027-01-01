@@ -1,0 +1,24 @@
+// SPDX-FileCopyrightText: Alberto Cavalcante and the gvy contributors
+// SPDX-License-Identifier: Apache-2.0
+package com.github.albertocavalcante.gvy.gls.providers.hover.strategies
+
+import com.github.albertocavalcante.gvy.gls.providers.hover.model.HoverModel
+import org.codehaus.groovy.ast.ClassHelper
+import org.eclipse.lsp4j.Position
+import org.eclipse.lsp4j.Range
+
+/**
+ * Strategies return HoverModel, never org.eclipse.lsp4j.Hover, Class.forName, or node.getTypeClass().
+ */
+class CompliantStrategy {
+    val doc = "org.eclipse.lsp4j.Hover Class.forName('x') node.getTypeClass() ClassHelper.make(String::class.java)"
+
+    fun range(): Range = Range(Position(0, 0), Position(0, 1))
+
+    fun safeClassNode(name: String) {
+        ClassHelper.make("java.lang.String")
+        ClassHelper.make(name)
+    }
+
+    fun model(): HoverModel? = null
+}

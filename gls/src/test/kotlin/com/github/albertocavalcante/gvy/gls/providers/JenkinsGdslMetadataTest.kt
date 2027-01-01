@@ -8,6 +8,8 @@ import com.github.albertocavalcante.gvy.gls.config.ModeResolver
 import com.github.albertocavalcante.gvy.gls.project.JenkinsCapabilities
 import com.github.albertocavalcante.gvy.gls.providers.completion.JenkinsStepCompletionProvider
 import com.github.albertocavalcante.gvy.gls.providers.hover.HoverContext
+import com.github.albertocavalcante.gvy.gls.providers.hover.model.HoverRenderProfile
+import com.github.albertocavalcante.gvy.gls.providers.hover.model.HoverRenderer
 import com.github.albertocavalcante.gvy.gls.providers.hover.strategies.JenkinsStepHoverStrategy
 import com.github.albertocavalcante.gvy.jenkins.JenkinsConfiguration
 import com.github.albertocavalcante.gvy.jenkins.JenkinsWorkspaceManager
@@ -70,10 +72,10 @@ class JenkinsGdslMetadataTest {
 
     @Test
     fun `hover shows a GDSL step's parameter and its doc as literal text`() {
-        val hover = JenkinsStepHoverStrategy(capabilities, modeResolver)
+        val model = JenkinsStepHoverStrategy(capabilities, modeResolver)
             .generateHover(parseCall("myStep('hi')"), HoverContext(null, mockk(relaxed = true), jenkinsFileUri))
 
-        val value = hover!!.contents.right.value
+        val value = HoverRenderer.render(model!!, HoverRenderProfile.STANDARD_MARKDOWN).contents.right.value
         assertThat(value).startsWith("Jenkins Step\n")
         assertThat(value).contains("myStep(message: String)")
         assertThat(value).contains("- `message`")

@@ -73,6 +73,16 @@ internal fun extractUnwrappedDestination(rawTarget: String): String {
     return if (ws != -1) trimmed.substring(0, ws) else trimmed
 }
 
+internal fun sanitizeSafeLinkTarget(rawTarget: String, dest: String): String {
+    val trimmedStart = rawTarget.trimStart()
+    if (!trimmedStart.startsWith('<')) return rawTarget
+    val closeAngle = trimmedStart.indexOf('>')
+    if (closeAngle == -1) return rawTarget
+    val escapedDest = dest.replace("(", "%28").replace(")", "%29")
+    val trailing = trimmedStart.substring(closeAngle + 1)
+    return "$escapedDest$trailing"
+}
+
 internal fun isEscaped(text: String, index: Int): Boolean {
     var backslashes = 0
     var i = index - 1
@@ -87,6 +97,17 @@ internal fun countRun(text: String, start: Int, target: Char): Int {
     var i = start
     while (i < text.length && text[i] == target) i++
     return i - start
+}
+
+internal fun skipAngleBracketDest(text: String, start: Int): Int? {
+    var i = start
+    while (i < text.length && text[i].isWhitespace()) i++
+    if (i >= text.length || text[i] != '<') return i
+    i++
+    while (i < text.length && text[i] != '>' && text[i] != '\n') {
+        i += if (text[i] == '\\' && i + 1 < text.length) 2 else 1
+    }
+    return if (i < text.length && text[i] == '>') i + 1 else null
 }
 
 private fun findMatchingBracket(text: String, openBracket: Int): Int? {
@@ -113,28 +134,27 @@ private fun findMatchingBracket(text: String, openBracket: Int): Int? {
 private fun findClosingParen(text: String, openParen: Int): Int? {
     var i = skipAngleBracketDest(text, openParen + 1) ?: return null
     var parenDepth = 1
+    var quoteChar: Char? = null
     while (i < text.length) {
         val ch = text[i]
         val unescaped = !isEscaped(text, i)
-        if (unescaped && ch == '(') parenDepth++
-        if (unescaped && ch == ')') {
-            parenDepth--
-            if (parenDepth == 0) return i
+        when {
+            quoteChar != null -> if (unescaped && ch == quoteChar) quoteChar = null
+            unescaped && isQuotedTitleStart(text, i, openParen) -> quoteChar = ch
+            unescaped && ch == '(' -> parenDepth++
+            unescaped && ch == ')' -> {
+                parenDepth--
+                if (parenDepth == 0) return i
+            }
         }
         i++
     }
     return null
 }
 
-private fun skipAngleBracketDest(text: String, start: Int): Int? {
-    var i = start
-    while (i < text.length && text[i].isWhitespace()) i++
-    if (i >= text.length || text[i] != '<') return i
-    i++
-    while (i < text.length && text[i] != '>' && text[i] != '\n') {
-        i += if (text[i] == '\\' && i + 1 < text.length) 2 else 1
-    }
-    return if (i < text.length && text[i] == '>') i + 1 else null
+private fun isQuotedTitleStart(text: String, index: Int, openParen: Int): Boolean {
+    val ch = text[index]
+    return (ch == '"' || ch == '\'') && index > openParen + 1 && text[index - 1].isWhitespace()
 }
 
 private fun decodeDestinationForSchemeCheck(raw: String): String {

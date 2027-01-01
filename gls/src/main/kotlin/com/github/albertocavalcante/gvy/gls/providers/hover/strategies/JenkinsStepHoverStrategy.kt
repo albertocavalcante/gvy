@@ -17,8 +17,6 @@ import com.github.albertocavalcante.gvy.gls.providers.hover.model.DeprecationNot
 import com.github.albertocavalcante.gvy.gls.providers.hover.model.DocumentedParam
 import com.github.albertocavalcante.gvy.gls.providers.hover.model.FooterMetadata
 import com.github.albertocavalcante.gvy.gls.providers.hover.model.HoverModel
-import com.github.albertocavalcante.gvy.gls.providers.hover.model.HoverRenderProfile
-import com.github.albertocavalcante.gvy.gls.providers.hover.model.HoverRenderer
 import com.github.albertocavalcante.gvy.gls.providers.hover.model.HoverSymbolKind
 import com.github.albertocavalcante.gvy.gls.providers.hover.model.ProvenanceHeader
 import com.github.albertocavalcante.gvy.gls.providers.hover.model.ProvenanceTag
@@ -40,7 +38,6 @@ import org.codehaus.groovy.ast.expr.ClosureExpression
 import org.codehaus.groovy.ast.expr.MapEntryExpression
 import org.codehaus.groovy.ast.expr.MapExpression
 import org.codehaus.groovy.ast.expr.MethodCallExpression
-import org.eclipse.lsp4j.Hover
 import org.eclipse.lsp4j.Position
 import org.eclipse.lsp4j.Range
 
@@ -71,13 +68,13 @@ class JenkinsStepHoverStrategy(
         return jenkinsCapabilities != null
     }
 
-    override fun generateHover(node: ASTNode, context: HoverContext): Hover? {
+    override fun generateHover(node: ASTNode, context: HoverContext): HoverModel? {
         if (node !is MethodCallExpression) return null
         if (!modeResolver.isJenkinsModeEnabled(context.documentUri)) return null
         return generateStepCallHover(node, context)
     }
 
-    private fun generateStepCallHover(node: MethodCallExpression, context: HoverContext): Hover? {
+    private fun generateStepCallHover(node: MethodCallExpression, context: HoverContext): HoverModel? {
         val stepName = node.methodAsString ?: return null
         val dispatch = classifyScriptCall(
             call = node,
@@ -89,7 +86,7 @@ class JenkinsStepHoverStrategy(
             ScriptCallDispatch.OTHER -> null
             ScriptCallDispatch.SCRIPT_THIS -> tryCreateScriptThisHover(stepName, node, context)
             ScriptCallDispatch.DYNAMIC_RECEIVER ->
-                tryCreateVarsGlobalVariableHover(stepName, node, context.renderProfile)
+                tryCreateVarsGlobalVariableHover(stepName, node)
                     ?: tryCreateExecutableHover(stepName, node, context)
         }
     }
@@ -98,13 +95,20 @@ class JenkinsStepHoverStrategy(
      * Declarative constructs and vars/ globals take precedence over executable steps.
      * Node also names a scripted step, so its Declarative hover requires the direct-call proof.
      */
-    private fun tryCreateScriptThisHover(stepName: String, node: MethodCallExpression, context: HoverContext): Hover? =
-        tryCreateNodeAgentHover(stepName, node, context)
-            ?: stepName.takeUnless { it == "node" }?.let { tryCreateDeclarativeHover(it, node, context) }
-            ?: tryCreateVarsGlobalVariableHover(stepName, node, context.renderProfile)
-            ?: tryCreateExecutableHover(stepName, node, context)
+    private fun tryCreateScriptThisHover(
+        stepName: String,
+        node: MethodCallExpression,
+        context: HoverContext,
+    ): HoverModel? = tryCreateNodeAgentHover(stepName, node, context)
+        ?: stepName.takeUnless { it == "node" }?.let { tryCreateDeclarativeHover(it, node, context) }
+        ?: tryCreateVarsGlobalVariableHover(stepName, node)
+        ?: tryCreateExecutableHover(stepName, node, context)
 
-    private fun tryCreateExecutableHover(stepName: String, node: MethodCallExpression, context: HoverContext): Hover? {
+    private fun tryCreateExecutableHover(
+        stepName: String,
+        node: MethodCallExpression,
+        context: HoverContext,
+    ): HoverModel? {
         // A structural credential candidate needs an AST; ordinary step hover still works without one.
         val model = context.astModel ?: return tryCreateStepMetadataHover(stepName, node, context)
         val metadata = jenkinsCapabilities?.getAllMetadata(context.documentUri) ?: return null
@@ -125,7 +129,7 @@ class JenkinsStepHoverStrategy(
         }
     }
 
-    private fun tryCreateNodeAgentHover(name: String, node: MethodCallExpression, context: HoverContext): Hover? {
+    private fun tryCreateNodeAgentHover(name: String, node: MethodCallExpression, context: HoverContext): HoverModel? {
         val options = DeclarativePipelineSchema.getStatementInstructions("node")
         val path = context.astModel
             ?.takeIf { name == "node" || name in options }
@@ -138,20 +142,23 @@ class JenkinsStepHoverStrategy(
         val agent = metadata.catalogue.symbols.singleOrNull { it.kind == SymbolKind.AGENT && it.name == "node" }
         val documentationUrl = metadata.sections["node"]?.documentationUrl
         val range = hoverRangeOf(node.method) ?: hoverRangeOf(node)
-        val hoverModel = if (isAgent) {
+        return if (isAgent) {
             buildNodeAgentModel(agent, options, documentationUrl, range)
         } else {
             val parameter = agent?.parameters?.singleOrNull { it.name == name }
             buildNodeAgentOptionModel(name, parameter, documentationUrl, range)
         }
-        return HoverRenderer.render(hoverModel, context.renderProfile)
     }
 
     /**
      * Hover for declarative options (a call directly in `options {}`) and for declarative sections and
      * directives (`pipeline`, `agent`, `stages`, `options`, `when`, ...), from the bundled enrichment.
      */
-    private fun tryCreateDeclarativeHover(name: String, node: MethodCallExpression, context: HoverContext): Hover? {
+    private fun tryCreateDeclarativeHover(
+        name: String,
+        node: MethodCallExpression,
+        context: HoverContext,
+    ): HoverModel? {
         val metadata = jenkinsCapabilities?.getAllMetadata(context.documentUri) ?: return null
         val astModel = context.astModel ?: return null
         val enclosing = enclosingCallNames(node, astModel)
@@ -169,7 +176,7 @@ class JenkinsStepHoverStrategy(
         val directive = metadata.directives[name]?.takeIf { isAllowedIn(it.allowedIn, parent) }
         // Only the name: a section's call spans its whole block (`pipeline` would highlight the file).
         val range = hoverRangeOf(node.method) ?: hoverRangeOf(node)
-        val hoverModel = when {
+        return when {
             option != null -> buildDeclarativeOptionModel(name, option, range)
             section != null -> buildDeclarativeBlockModel(
                 DeclarativeBlockSpec(
@@ -193,9 +200,8 @@ class JenkinsStepHoverStrategy(
                     range = range,
                 ),
             )
-            else -> return null
+            else -> null
         }
-        return HoverRenderer.render(hoverModel, context.renderProfile)
     }
 
     /** `root` (only `pipeline`) means top level, outside any block. */
@@ -235,15 +241,11 @@ class JenkinsStepHoverStrategy(
      * Try to create a hover for a vars/ global variable call.
      * Shows the documentation from the companion .txt file if available; omits Band 3 when undocumented.
      */
-    private fun tryCreateVarsGlobalVariableHover(
-        varName: String,
-        node: MethodCallExpression,
-        renderProfile: HoverRenderProfile,
-    ): Hover? {
+    private fun tryCreateVarsGlobalVariableHover(varName: String, node: MethodCallExpression): HoverModel? {
         val globalVariables = jenkinsCapabilities?.getGlobalVariables() ?: return null
         val globalVar = globalVariables.find { it.name == varName } ?: return null
 
-        val hoverModel = HoverModel(
+        return HoverModel(
             kind = HoverSymbolKind.JENKINS_SHARED_LIBRARY,
             provenance = ProvenanceHeader(tags = listOf(ProvenanceTag("Jenkins Shared Library"))),
             signature = SignatureBlock(code = "$varName(...)"),
@@ -255,7 +257,6 @@ class JenkinsStepHoverStrategy(
             // Only the method name: block calls like `myPipeline { ... }` span the entire block.
             range = hoverRangeOf(node.method) ?: hoverRangeOf(node),
         )
-        return HoverRenderer.render(hoverModel, renderProfile)
     }
 
     /**
@@ -266,13 +267,12 @@ class JenkinsStepHoverStrategy(
         node: MethodCallExpression,
         context: HoverContext,
         binding: MergedStepMetadata? = null,
-    ): Hover? {
+    ): HoverModel? {
         val metadata = jenkinsCapabilities?.getAllMetadata(context.documentUri) ?: return null
         val stepMetadata = binding ?: JenkinsStepCompletionProvider.getStepMetadata(stepName, metadata) ?: return null
         // Only the step name: block calls like `node { ... }` span the entire block.
         val hoverRange = hoverRangeOf(node.method) ?: hoverRangeOf(node)
-        val hoverModel = buildStepModel(stepName, stepMetadata, hoverRange)
-        return HoverRenderer.render(hoverModel, context.renderProfile)
+        return buildStepModel(stepName, stepMetadata, hoverRange)
     }
 
     /**
@@ -353,7 +353,7 @@ private fun buildDeclarativeBlockModel(spec: DeclarativeBlockSpec): HoverModel =
     provenance = ProvenanceHeader(tags = listOf(ProvenanceTag(spec.tagLabel))),
     signature = SignatureBlock(code = "${spec.name} { ... }"),
     semanticNotes = if (spec.allowedIn.isNotEmpty()) {
-        listOf(SemanticNote("Allowed in", spec.allowedIn.joinToString(", ") { "`$it`" }))
+        listOf(SemanticNote("Allowed in", spec.allowedIn.joinToString(", ") { CodeFence.inlineCode(it) }))
     } else {
         emptyList()
     },
