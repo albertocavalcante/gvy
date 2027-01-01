@@ -33,6 +33,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assumptions
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import org.junit.jupiter.api.fail
 import org.junit.jupiter.api.io.TempDir
 import java.net.StandardProtocolFamily
 import java.net.UnixDomainSocketAddress
@@ -315,7 +316,7 @@ class BspHardeningTest {
     }
 
     private fun awaitReaderInSocketChannelRead(readerThread: Thread) {
-        val deadlineNanos = System.nanoTime() + TimeUnit.SECONDS.toNanos(1)
+        val deadlineNanos = System.nanoTime() + TimeUnit.SECONDS.toNanos(2)
         while (System.nanoTime() < deadlineNanos) {
             val inRead = readerThread.stackTrace.any { frame ->
                 frame.methodName == "read" && frame.className.contains("SocketChannel")
@@ -323,5 +324,6 @@ class BspHardeningTest {
             if (inRead) return
             TimeUnit.MILLISECONDS.sleep(10)
         }
+        fail("Reader thread did not enter SocketChannel.read within 2 seconds")
     }
 }

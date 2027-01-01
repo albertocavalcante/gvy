@@ -384,6 +384,50 @@ class GroovyWorkspaceServiceTest {
         verify(exactly = 1) { textDocumentService.reloadCodeNarcRulesets() }
     }
 
+    @Test
+    fun `didChangeWatchedFiles reloads CodeNarc when explicitly configured propertiesFile changes`() {
+        val src = Files.createDirectories(tempDir.resolve("src"))
+        val customProperties = src.resolve("custom_codenarc.properties")
+        val customGroovy = src.resolve("custom_codenarc.groovy")
+        val textDocumentService = mockk<GroovyTextDocumentService>(relaxed = true)
+        val compilationService = GroovyCompilationService()
+        compilationService.updateWorkspaceModel(tempDir, emptyList(), listOf(src))
+        val service = GroovyWorkspaceService(
+            compilationService = compilationService,
+            symbolIndexer = compilationService.symbolIndexingService,
+            coroutineScope = testScope,
+            textDocumentService = textDocumentService,
+        )
+        service.initializeConfiguration(mapOf("groovy.codenarc.propertiesFile" to "src/custom_codenarc.properties"))
+
+        listOf(FileChangeType.Created, FileChangeType.Changed, FileChangeType.Deleted).forEach { changeType ->
+            service.didChangeWatchedFiles(
+                DidChangeWatchedFilesParams(listOf(FileEvent(customProperties.toUri().toString(), changeType))),
+            )
+        }
+        verify(exactly = 3) { textDocumentService.reloadCodeNarcRulesets() }
+        verify(exactly = 3) { textDocumentService.rerunDiagnosticsOnOpenFiles() }
+
+        // Unrelated Groovy file with a codenarc-like suffix still routes as source, not CodeNarc config.
+        service.didChangeWatchedFiles(
+            DidChangeWatchedFilesParams(listOf(FileEvent(customGroovy.toUri().toString(), FileChangeType.Changed))),
+        )
+        verify(exactly = 3) { textDocumentService.reloadCodeNarcRulesets() }
+
+        // Absolute file: URI configuration also matches watched changes.
+        val externalProperties = tempDir.resolve("external-rules.properties")
+        service.initializeConfiguration(
+            mapOf("groovy.codenarc.propertiesFile" to externalProperties.toUri().toString()),
+        )
+        service.didChangeWatchedFiles(
+            DidChangeWatchedFilesParams(
+                listOf(FileEvent(externalProperties.toUri().toString(), FileChangeType.Changed)),
+            ),
+        )
+        verify(exactly = 4) { textDocumentService.reloadCodeNarcRulesets() }
+        verify(exactly = 4) { textDocumentService.rerunDiagnosticsOnOpenFiles() }
+    }
+
     private companion object {
         const val REINDEX_TIMEOUT_MS = 5_000L
     }

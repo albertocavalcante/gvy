@@ -22,6 +22,7 @@ import org.junit.jupiter.api.assertThrows
 import java.io.BufferedInputStream
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.Closeable
 import java.io.IOException
 import java.io.OutputStream
 import java.net.InetAddress
@@ -105,11 +106,15 @@ class SocketLifecycleAndExportTest {
                     assertTrue(sawEof, "Client ${index + 1} should observe EOF after sending exit")
                 }
             } finally {
-                openSockets.forEach { runCatching { it.close() } }
-                runCatching { serverSocket.close() }
+                openSockets.forEach(::closeQuietly)
+                closeQuietly(serverSocket)
                 serverThread.join(10_000)
             }
         }
+    }
+
+    private fun closeQuietly(closeable: Closeable) {
+        runCatching { closeable.close() }.let {}
     }
 
     private fun writeLspMessage(output: OutputStream, json: String) {
