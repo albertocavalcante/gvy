@@ -308,7 +308,7 @@ main() {
     # Extract globals reference with validation
     log_info "Extracting globals reference..."
     local globals_content
-    globals_content=$(curl -s "http://localhost:${JENKINS_PORT}/pipeline-syntax/globals" || true)
+    globals_content=$(curl -s "http://localhost:${JENKINS_PORT}/pipeline-syntax/globals") || globals_content=""
 
     # Check if globals is actual HTML content (should contain <html or <!DOCTYPE)
     if [[ "${globals_content}" == *"<html"* ]] || [[ "${globals_content}" == *"<!DOCTYPE"* ]]; then
@@ -337,7 +337,11 @@ main() {
     property_count=$(count_matches "property(name:" "${output_dir}/gdsl-output.groovy")
 
     # Create deterministic extraction metadata (used by the converter + audit trail)
+    # sha256_file uses explicit return codes rather than relying on set -e.
+    # shellcheck disable=SC2311
     PLUGINS_MANIFEST_SHA256=$(sha256_file "${SCRIPT_DIR}/plugins.txt")
+    # sha256_file uses explicit return codes rather than relying on set -e.
+    # shellcheck disable=SC2311
     GDSL_SHA256=$(sha256_file "${output_dir}/gdsl-output.groovy")
     EXTRACTED_AT="${EXTRACTED_AT:-1970-01-01T00:00:00Z}"
 
