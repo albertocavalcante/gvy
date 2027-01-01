@@ -28,6 +28,8 @@ describe("extension activation", () => {
       }),
       executeCommand: sinon.stub().resolves(),
       registerCommands: sinon.stub().returns([]),
+      setDocsPanelProvider: sinon.stub(),
+      registerWebviewViewProvider: sinon.stub().returns({ dispose: () => {} }),
       onDidOpenTextDocument: sinon.stub(),
       findFiles: sinon.stub().resolves([]),
       initializeClient: sinon.stub(),
@@ -43,6 +45,7 @@ describe("extension activation", () => {
       window: {
         createOutputChannel: stubs.createOutputChannel,
         showErrorMessage: sinon.stub(),
+        registerWebviewViewProvider: stubs.registerWebviewViewProvider,
       },
       commands: { executeCommand: stubs.executeCommand },
       workspace: {
@@ -84,6 +87,8 @@ describe("extension activation", () => {
         registerCommands: stubs.registerCommands,
         initializeUpdateService: stubs.initializeUpdateService,
         setServerOutputChannel: () => {},
+        setDocsPanelProvider: stubs.setDocsPanelProvider,
+        GROOVY_DOCS_PANEL_VIEW_ID: "groovy.docsPanel",
       },
       "./configuration/watcher": {
         setupConfigurationWatcher: () => disposable,
@@ -122,6 +127,11 @@ describe("extension activation", () => {
         },
       },
       "./features/ast/AstProvider": { registerAstFeatures: () => {} },
+      "./features/hover/docsPanel": {
+        GroovyDocsPanelProvider: class {
+          dispose() {}
+        },
+      },
     });
     return { ext, stubs, documentListener };
   }
@@ -147,6 +157,11 @@ describe("extension activation", () => {
       stubs.registerDependencyFeatures.calledOnce,
       "dependency view commands",
     );
+    assert.ok(
+      stubs.registerWebviewViewProvider.calledOnceWith("groovy.docsPanel"),
+      "docs panel webview view",
+    );
+    assert.ok(stubs.setDocsPanelProvider.calledOnce, "docs panel command wire");
     assert.ok(stubs.initializeUpdateService.calledOnce, "update service");
     assert.ok(
       !stubs.executeCommand.calledWith("setContext", "groovy.hasProject", true),

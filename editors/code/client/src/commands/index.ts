@@ -28,8 +28,10 @@ import {
   NAVIGATE_TO_SUPER_METHOD_COMMAND,
   NAVIGATE_TO_TYPE_DEFINITION_COMMAND,
   RETRY_DEPENDENCY_RESOLUTION,
+  SHOW_DOCS_PANEL_COMMAND,
   SHOW_EXPRESSION_TYPE_COMMAND,
 } from "./constants";
+import type { GroovyDocsPanelProvider } from "../features/hover/docsPanel";
 import {
   executeFindImplementationsAtLocation,
   executeFindReferencesAtLocation,
@@ -47,10 +49,13 @@ export {
   FIND_IMPLEMENTATIONS_AT_LOCATION_COMMAND,
   FIND_REFERENCES_AT_LOCATION_COMMAND,
   SHOW_EXPRESSION_TYPE_COMMAND,
+  GROOVY_DOCS_PANEL_VIEW_ID,
+  SHOW_DOCS_PANEL_COMMAND,
 } from "./constants";
 
 let updateService: UpdateService | null = null;
 let serverOutputChannel: import("vscode").OutputChannel | null = null;
+let docsPanelProvider: GroovyDocsPanelProvider | null = null;
 
 const LEGACY_VERSION_COMMAND = "groovy.version";
 
@@ -96,6 +101,15 @@ export function setServerOutputChannel(
 ): void {
   serverOutputChannel = channel;
   getStatusBarManager()?.setOutputChannel(channel);
+}
+
+/**
+ * Sets the docked documentation panel provider used by `groovy.showDocsPanel`.
+ */
+export function setDocsPanelProvider(
+  provider: GroovyDocsPanelProvider | null,
+): void {
+  docsPanelProvider = provider;
 }
 
 /**
@@ -328,6 +342,18 @@ export function registerCommands(
       }),
   );
   disposables.push(showExpressionTypeCommand);
+
+  // Register docked documentation panel command (literal kept for manifest.test.ts regex check)
+  const showDocsPanelCommand = commands.registerCommand(
+    "groovy.showDocsPanel" satisfies typeof SHOW_DOCS_PANEL_COMMAND,
+    async (args?: unknown) => {
+      if (!docsPanelProvider) {
+        return false;
+      }
+      return docsPanelProvider.showCommand(args);
+    },
+  );
+  disposables.push(showDocsPanelCommand);
 
   // Register Java-related commands (configureJava, addFoojayResolver)
   registerJavaCommands(context);

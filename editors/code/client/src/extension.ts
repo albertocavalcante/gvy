@@ -26,6 +26,8 @@ import {
   registerCommands,
   initializeUpdateService,
   setServerOutputChannel,
+  setDocsPanelProvider,
+  GROOVY_DOCS_PANEL_VIEW_ID,
 } from "./commands";
 import { setupConfigurationWatcher } from "./configuration/watcher";
 import {
@@ -47,6 +49,7 @@ import {
 import { TestFeature } from "./features/testing/TestFeature";
 import { registerFileExecution } from "./features/fileExecution";
 import { registerAstFeatures } from "./features/ast/AstProvider";
+import { GroovyDocsPanelProvider } from "./features/hover/docsPanel";
 
 let clientDiagnostics: ClientDiagnosticSink | undefined;
 
@@ -120,6 +123,25 @@ export async function activate(context: vscode.ExtensionContext) {
   context.subscriptions.push({ dispose: () => disposeLanguageStatusManager() });
 
   registerCommands(context, requestInitialStart);
+  const docsPanelProvider = new GroovyDocsPanelProvider({
+    window: vscode.window,
+    workspace: vscode.workspace,
+    commands: vscode.commands,
+    env: vscode.env,
+    Uri: vscode.Uri,
+    getClient,
+    requestInitialStart,
+    createCancellationTokenSource: () => new vscode.CancellationTokenSource(),
+  });
+  setDocsPanelProvider(docsPanelProvider);
+  context.subscriptions.push(
+    docsPanelProvider,
+    { dispose: () => setDocsPanelProvider(null) },
+    vscode.window.registerWebviewViewProvider(
+      GROOVY_DOCS_PANEL_VIEW_ID,
+      docsPanelProvider,
+    ),
+  );
   registerFileExecution(context, requestInitialStart);
   context.subscriptions.push(setupConfigurationWatcher());
 

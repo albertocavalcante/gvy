@@ -9,7 +9,7 @@ These entries come from extension manifests. Manifest declarations alone cannot 
 
 ## Current checkout
 
-Contributes SHA-256 `6ee5d9f090f6b3e62e5d4b456eba223453364e84f22b4c73ffa3f7148e969dcc`.
+Contributes SHA-256 `8f656e496054c0a618108b12c20a4f38417ed9f67174ed74aaafcdff6d285975`.
 
 For each setting, the first observed tag is the earliest inspected source manifest at `editors/code/package.json`. It
 can predate working runtime support. The example shows JSON for settings.json. Replace sample paths with actual paths. A

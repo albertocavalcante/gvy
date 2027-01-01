@@ -14,6 +14,7 @@ import {
   NAVIGATE_TO_LOCATION_COMMAND,
   NAVIGATE_TO_SUPER_METHOD_COMMAND,
   NAVIGATE_TO_TYPE_DEFINITION_COMMAND,
+  SHOW_DOCS_PANEL_COMMAND,
 } from "../../commands/constants";
 import { normalizeUriForComparison, toProtocolUri } from "../../server/uri";
 
@@ -27,6 +28,7 @@ export const BASE_HOVER_COMMAND_IDS = Object.freeze([
   NAVIGATE_TO_SUPER_METHOD_COMMAND,
   FIND_IMPLEMENTATIONS_AT_LOCATION_COMMAND,
   FIND_REFERENCES_AT_LOCATION_COMMAND,
+  SHOW_DOCS_PANEL_COMMAND,
   "groovy.test.run",
   "groovy.test.runWithCoverage",
   "groovy.runFile",
@@ -248,6 +250,9 @@ export function resolveActiveHoverCommands(
       }
       if (id === FIND_REFERENCES_AT_LOCATION_COMMAND) {
         return allowReferences;
+      }
+      if (id === SHOW_DOCS_PANEL_COMMAND) {
+        return true;
       }
       return false;
     }),
@@ -737,7 +742,10 @@ export function isStructuredHoverResponse(
 
 const SAFE_FENCE_LANGUAGE_PATTERN = /^[a-zA-Z0-9_+-]+$/;
 
-function wrapDynamicCodeFence(code: string, rawLanguage: string): string {
+export function wrapDynamicCodeFence(
+  code: string,
+  rawLanguage: string,
+): string {
   const language = SAFE_FENCE_LANGUAGE_PATTERN.test(rawLanguage)
     ? rawLanguage
     : "";
@@ -977,7 +985,7 @@ export function isolateHoverTrust<
     : null;
 }
 
-function isCancellationOrContentModified(error: unknown): boolean {
+export function isCancellationOrContentModified(error: unknown): boolean {
   if (error instanceof ResponseError) {
     return (
       error.code === LSPErrorCodes.RequestCancelled ||
