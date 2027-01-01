@@ -139,14 +139,9 @@ class LspCommand internal constructor(
         logWithoutTrustSource(trustFromClient)
         try {
             bindServerSocket(port, host).use { serverSocket ->
-                val clientExecutor = createSocketClientExecutor()
-                val shutdownHook = addShutdownHook(serverSocket)
                 try {
-                    logger.info { "Listening on ${serverSocket.inetAddress}:${serverSocket.localPort}..." }
-                    acceptConnections(serverSocket, clientExecutor)
+                    serveSocket(serverSocket)
                 } finally {
-                    removeShutdownHookQuietly(shutdownHook)
-                    shutdownExecutor(clientExecutor)
                     GradleConnectionPool.shutdown()
                 }
             }
@@ -159,6 +154,18 @@ class LspCommand internal constructor(
                 }
             }
             throw ProgramResult(1)
+        }
+    }
+
+    internal fun serveSocket(serverSocket: ServerSocket) {
+        val clientExecutor = createSocketClientExecutor()
+        val shutdownHook = addShutdownHook(serverSocket)
+        try {
+            logger.info { "Listening on ${serverSocket.inetAddress}:${serverSocket.localPort}..." }
+            acceptConnections(serverSocket, clientExecutor)
+        } finally {
+            removeShutdownHookQuietly(shutdownHook)
+            shutdownExecutor(clientExecutor)
         }
     }
 
@@ -231,7 +238,12 @@ class LspCommand internal constructor(
                 try {
                     socket.use {
                         try {
-                            startServer(it.getInputStream(), it.getOutputStream(), exitJvmOnExit = false)
+                            startServer(
+                                it.getInputStream(),
+                                it.getOutputStream(),
+                                exitJvmOnExit = false,
+                                onExit = { runCatching { it.close() }.let {} },
+                            )
                         } catch (e: IOException) {
                             logger.error(e) { "Error handling client connection" }
                         }
@@ -246,7 +258,12 @@ class LspCommand internal constructor(
         }
     }
 
-    internal fun startServer(input: InputStream, output: OutputStream, exitJvmOnExit: Boolean = true) {
+    internal fun startServer(
+        input: InputStream,
+        output: OutputStream,
+        exitJvmOnExit: Boolean = true,
+        onExit: () -> Unit = {},
+    ) {
         // In socket mode one JVM serves many clients, so a client's `exit` or `shutdown` must not end the
         // process or tear down process-global pools shared by other sessions.
         val server = if (exitJvmOnExit) {
@@ -257,7 +274,7 @@ class LspCommand internal constructor(
             )
         } else {
             GroovyLanguageServer(
-                exitProcess = {},
+                exitProcess = { onExit() },
                 bspEnabled = useBsp,
                 trustFromClient = useTrustFromClient,
                 shutdownSharedPools = false,

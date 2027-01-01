@@ -5,6 +5,7 @@ package com.github.albertocavalcante.gvy.gls.sources
 
 import com.github.albertocavalcante.gvy.build.SourceArtifactResolver
 import io.mockk.every
+import io.mockk.mockk
 import io.mockk.spyk
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.runBlocking
@@ -748,6 +749,100 @@ class SourceNavigationServiceTest {
                     ioExecutor.shutdownNow()
                 }
             }
+    }
+
+    @Nested
+    inner class DeriveCoordinatesTest {
+
+        private fun simulatedWindowsPath(windowsPathString: String): Path {
+            val segments = windowsPathString.split('\\').filter { it.isNotEmpty() && !it.endsWith(":") }
+            val segmentPaths = segments.map { segment ->
+                mockk<Path> {
+                    every { this@mockk.toString() } returns segment
+                }
+            }
+            return mockk<Path> {
+                every { this@mockk.toString() } returns windowsPathString
+                every { normalize() } returns this
+                every { fileName } returns segmentPaths.last()
+                every { iterator() } answers { segmentPaths.toMutableList().iterator() }
+            }
+        }
+
+        @Test
+        fun `derives coordinates from Windows m2 repository path with backslash separators`() {
+            val service = SourceNavigationService()
+            val winPath = simulatedWindowsPath(
+                "C:\\Users\\dev\\.m2\\repository\\org\\apache\\groovy\\groovy\\4.0.15\\groovy-4.0.15.jar",
+            )
+
+            val coords = service.deriveCoordinates(winPath)
+
+            assertEquals(
+                SourceNavigationService.MavenCoordinates("org.apache.groovy", "groovy", "4.0.15"),
+                coords,
+            )
+        }
+
+        @Test
+        fun `derives coordinates from Windows gradle caches path with backslash separators`() {
+            val service = SourceNavigationService()
+            val winPath = simulatedWindowsPath(
+                "C:\\Users\\dev\\.gradle\\caches\\modules-2\\files-2.1\\" +
+                    "org.apache.groovy\\groovy\\4.0.15\\abc123\\groovy-4.0.15.jar",
+            )
+
+            val coords = service.deriveCoordinates(winPath)
+
+            assertEquals(
+                SourceNavigationService.MavenCoordinates("org.apache.groovy", "groovy", "4.0.15"),
+                coords,
+            )
+        }
+
+        @Test
+        fun `derives coordinates from POSIX m2 and gradle cache paths`() {
+            val service = SourceNavigationService()
+            val m2Path = Path.of(
+                "/home/dev/.m2/repository/org/apache/groovy/groovy/4.0.15/groovy-4.0.15.jar",
+            )
+            val gradlePath = Path.of(
+                "/home/dev/.gradle/caches/modules-2/files-2.1/org.apache.groovy/groovy/4.0.15/hash/groovy-4.0.15.jar",
+            )
+
+            assertEquals(
+                SourceNavigationService.MavenCoordinates("org.apache.groovy", "groovy", "4.0.15"),
+                service.deriveCoordinates(m2Path),
+            )
+            assertEquals(
+                SourceNavigationService.MavenCoordinates("org.apache.groovy", "groovy", "4.0.15"),
+                service.deriveCoordinates(gradlePath),
+            )
+        }
+
+        @Test
+        fun `derives coordinates when group contains repository or caches segment`() {
+            val service = SourceNavigationService()
+            val m2Path = Path.of(
+                "/home/dev/.m2/repository/com/example/caches/my-lib/2.1.0/my-lib-2.1.0.jar",
+            )
+
+            assertEquals(
+                SourceNavigationService.MavenCoordinates("com.example.caches", "my-lib", "2.1.0"),
+                service.deriveCoordinates(m2Path),
+            )
+        }
+
+        @Test
+        fun `falls back to filename coordinates outside Maven and Gradle repositories`() {
+            val service = SourceNavigationService()
+            val winPath = simulatedWindowsPath("C:\\libs\\demo-1.2.3.jar")
+
+            assertEquals(
+                SourceNavigationService.MavenCoordinates("demo", "demo", "1.2.3"),
+                service.deriveCoordinates(winPath),
+            )
+        }
     }
 
     private fun createMinimalJar(path: Path) {

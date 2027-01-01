@@ -374,11 +374,11 @@ class GroovyWorkspaceService(
     private fun List<FileEvent>.pathsOf(type: FileChangeType): List<Path> =
         filter { it.type == type }.mapNotNull { filePath(it.uri) }
 
-    private enum class FileType(val suffixes: List<String>) {
-        CODENARC(listOf(".codenarc", "codenarc.xml", "codenarc.groovy", "codenarc.properties")),
-        GDSL(listOf(".gdsl")),
+    internal enum class FileType(val exactNames: Set<String> = emptySet(), val suffixes: List<String> = emptyList()) {
+        CODENARC(exactNames = setOf(".codenarc", "codenarc.xml", "codenarc.groovy", "codenarc.properties")),
+        GDSL(suffixes = listOf(".gdsl")),
         BUILD(
-            listOf(
+            exactNames = setOf(
                 "build.gradle",
                 "build.gradle.kts",
                 "settings.gradle",
@@ -387,19 +387,32 @@ class GroovyWorkspaceService(
                 "gradle.properties",
             ),
         ),
-        SOURCE(listOf(".groovy", ".java")),
-        OTHER(emptyList()),
+        SOURCE(suffixes = listOf(".groovy", ".java")),
+        OTHER,
         ;
 
         companion object {
-            fun fromPath(path: String): FileType =
-                entries.firstOrNull { type -> type.suffixes.any { path.endsWith(it) } } ?: OTHER
+            fun fromPath(path: String): FileType {
+                val fileName = path.substringAfterLast('/').substringAfterLast('\\')
+                if (fileName.isEmpty()) return OTHER
+                return entries.firstOrNull { type ->
+                    fileName in type.exactNames || type.suffixes.any { fileName.endsWith(it) }
+                } ?: OTHER
+            }
         }
     }
 
     private fun classifyFileChange(uriString: String): FileType {
-        val path = runCatching { URI.create(uriString).path }.getOrNull() ?: return FileType.OTHER
-        return FileType.fromPath(path)
+        val watchedPath = filePath(uriString)?.toAbsolutePath()?.normalize()
+        val configuredProperties = resolveConfiguredCodeNarcPropertiesPath(
+            explicitPath = synchronized(this) { currentConfiguration.codeNarcPropertiesFile },
+            workspaceRoot = compilationService.workspaceManager.getWorkspaceRoot(),
+        )
+        return if (watchedPath != null && watchedPath == configuredProperties) {
+            FileType.CODENARC
+        } else {
+            runCatching { URI.create(uriString).path }.getOrNull()?.let(FileType::fromPath) ?: FileType.OTHER
+        }
     }
 
     private fun selectWorker(
@@ -456,4 +469,21 @@ class GroovyWorkspaceService(
     /** The text a symbol range refers to: the compiled buffer if there is one, else the file on disk. */
     private fun sourceTextOf(uri: URI): String? = compilationService.getCompiledSnapshot(uri)?.sourceText
         ?: UriPathConverter.toPath(uri)?.let { path -> runCatching { Files.readString(path) }.getOrNull() }
+}
+
+private fun resolveConfiguredCodeNarcPropertiesPath(explicitPath: String?, workspaceRoot: Path?): Path? {
+    val trimmed = explicitPath?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    val normalizedRoot = workspaceRoot?.toAbsolutePath()?.normalize()
+    return if (trimmed.startsWith("file:", ignoreCase = true)) {
+        runCatching { Path.of(URI.create(trimmed)).toAbsolutePath().normalize() }.getOrNull()
+    } else {
+        runCatching { Path.of(trimmed) }.getOrNull()?.let { candidate ->
+            when {
+                candidate.isAbsolute -> candidate.toAbsolutePath().normalize()
+                normalizedRoot != null -> normalizedRoot.resolve(candidate).normalize()
+                    .takeIf { it.startsWith(normalizedRoot) }
+                else -> null
+            }
+        }
+    }
 }

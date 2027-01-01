@@ -33,6 +33,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assumptions
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import org.junit.jupiter.api.fail
 import org.junit.jupiter.api.io.TempDir
 import java.net.StandardProtocolFamily
 import java.net.UnixDomainSocketAddress
@@ -41,8 +42,10 @@ import java.nio.channels.ServerSocketChannel
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.time.Duration.Companion.seconds
 
 class BspHardeningTest {
@@ -77,6 +80,120 @@ class BspHardeningTest {
                     transport.outputStream.flush()
                     val echoed = transport.inputStream.readNBytes(4).toString(Charsets.UTF_8)
                     assertEquals("ping", echoed)
+                }
+                acceptFuture.get(5, TimeUnit.SECONDS)
+            }
+        } finally {
+            pool.shutdownNow()
+            Files.deleteIfExists(socketPath)
+            Files.deleteIfExists(socketDir)
+        }
+    }
+
+    @Test
+    fun `connectUnixSocket supports concurrent blocking read and write without deadlock`(
+        @TempDir tempDir: Path,
+    ): Unit = runBlocking {
+        val serverChannel = runCatching { ServerSocketChannel.open(StandardProtocolFamily.UNIX) }.getOrNull()
+        Assumptions.assumeTrue(serverChannel != null, "Unix domain sockets are unavailable in this runtime")
+        val channel = checkNotNull(serverChannel)
+
+        // Linux AF_UNIX sun_path is limited to 108 bytes; Bazel sandbox @TempDir paths exceed that limit.
+        val shortBase = Path.of("/tmp").takeIf { Files.isDirectory(it) } ?: tempDir
+        val socketDir = Files.createTempDirectory(shortBase, "gvy-")
+        val socketPath = socketDir.resolve("c.sock")
+        val pool = Executors.newFixedThreadPool(3)
+        try {
+            channel.use { server ->
+                server.bind(UnixDomainSocketAddress.of(socketPath))
+                val acceptFuture = pool.submit {
+                    server.accept().use { accepted ->
+                        val buf = ByteBuffer.allocate(64)
+                        val read = accepted.read(buf)
+                        assertTrue(read > 0, "Expected server to read payload, got $read")
+                        buf.flip()
+                        while (buf.hasRemaining()) {
+                            accepted.write(buf)
+                        }
+                    }
+                }
+                SocketTransport.connectUnixSocket(socketPath, 5.seconds).use { transport ->
+                    val payload = "ping\n"
+                    val expectedBytes = payload.toByteArray(Charsets.UTF_8)
+                    val readerStarted = CountDownLatch(1)
+                    val readerThreadRef = AtomicReference<Thread>()
+
+                    val readerFuture = pool.submit<String> {
+                        readerThreadRef.set(Thread.currentThread())
+                        readerStarted.countDown()
+                        val received = ByteArray(expectedBytes.size)
+                        var offset = 0
+                        while (offset < received.size) {
+                            val n = transport.inputStream.read(received, offset, received.size - offset)
+                            assertTrue(n > 0, "Unexpected EOF before echo completed")
+                            offset += n
+                        }
+                        received.toString(Charsets.UTF_8)
+                    }
+
+                    assertTrue(readerStarted.await(5, TimeUnit.SECONDS), "Reader thread did not start")
+                    awaitReaderInSocketChannelRead(checkNotNull(readerThreadRef.get()))
+
+                    val writerFuture = pool.submit {
+                        transport.outputStream.write(expectedBytes)
+                        transport.outputStream.flush()
+                    }
+
+                    writerFuture.get(5, TimeUnit.SECONDS)
+                    assertEquals(payload, readerFuture.get(5, TimeUnit.SECONDS))
+                }
+                acceptFuture.get(5, TimeUnit.SECONDS)
+            }
+        } finally {
+            pool.shutdownNow()
+            Files.deleteIfExists(socketPath)
+            Files.deleteIfExists(socketDir)
+        }
+    }
+
+    @Test
+    fun `connectUnixSocket streams handle single-byte IO, zero-length slices, bounds checks, and EOF`(
+        @TempDir tempDir: Path,
+    ): Unit = runBlocking {
+        val serverChannel = runCatching { ServerSocketChannel.open(StandardProtocolFamily.UNIX) }.getOrNull()
+        Assumptions.assumeTrue(serverChannel != null, "Unix domain sockets are unavailable in this runtime")
+        val channel = checkNotNull(serverChannel)
+
+        val shortBase = Path.of("/tmp").takeIf { Files.isDirectory(it) } ?: tempDir
+        val socketDir = Files.createTempDirectory(shortBase, "gvy-")
+        val socketPath = socketDir.resolve("s.sock")
+        val pool = Executors.newSingleThreadExecutor()
+        try {
+            channel.use { server ->
+                server.bind(UnixDomainSocketAddress.of(socketPath))
+                val acceptFuture = pool.submit {
+                    server.accept().use { accepted ->
+                        val buf = ByteBuffer.allocate(2)
+                        while (buf.hasRemaining()) {
+                            if (accepted.read(buf) == -1) break
+                        }
+                        buf.flip()
+                        while (buf.hasRemaining()) {
+                            accepted.write(buf)
+                        }
+                    }
+                }
+                SocketTransport.connectUnixSocket(socketPath, 5.seconds).use { transport ->
+                    assertEquals(0, transport.inputStream.read(ByteArray(4), 1, 0))
+                    transport.outputStream.write(ByteArray(4), 1, 0)
+                    assertThrows<IndexOutOfBoundsException> { transport.inputStream.read(ByteArray(4), 3, 2) }
+                    assertThrows<IndexOutOfBoundsException> { transport.outputStream.write(ByteArray(4), -1, 1) }
+
+                    transport.outputStream.write(0xFF)
+                    transport.outputStream.write(0x41)
+                    assertEquals(0xFF, transport.inputStream.read())
+                    assertEquals(0x41, transport.inputStream.read())
+                    assertEquals(-1, transport.inputStream.read())
                 }
                 acceptFuture.get(5, TimeUnit.SECONDS)
             }
@@ -196,5 +313,17 @@ class BspHardeningTest {
         cache.invalidate(targetA)
 
         assertEquals(targetB, cache.findTargetForSource(sharedFile)?.id)
+    }
+
+    private fun awaitReaderInSocketChannelRead(readerThread: Thread) {
+        val deadlineNanos = System.nanoTime() + TimeUnit.SECONDS.toNanos(2)
+        while (System.nanoTime() < deadlineNanos) {
+            val inRead = readerThread.stackTrace.any { frame ->
+                frame.methodName == "read" && frame.className.contains("SocketChannel")
+            }
+            if (inRead) return
+            TimeUnit.MILLISECONDS.sleep(10)
+        }
+        fail("Reader thread did not enter SocketChannel.read within 2 seconds")
     }
 }

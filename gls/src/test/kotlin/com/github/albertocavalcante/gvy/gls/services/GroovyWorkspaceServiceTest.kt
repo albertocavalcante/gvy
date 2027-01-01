@@ -15,6 +15,7 @@ import com.github.albertocavalcante.gvy.gls.worker.WorkerDescriptor
 import com.github.albertocavalcante.gvy.gls.worker.WorkerRouter
 import io.mockk.clearMocks
 import io.mockk.coEvery
+import io.mockk.mockk
 import io.mockk.spyk
 import io.mockk.verify
 import kotlinx.coroutines.CompletableDeferred
@@ -292,6 +293,139 @@ class GroovyWorkspaceServiceTest {
         } finally {
             localScope.cancel()
         }
+    }
+
+    @Test
+    fun `FileType fromPath matches exact names for CodeNarc and build files`() {
+        val codenarcPaths = listOf(
+            "codenarc.groovy",
+            ".codenarc",
+            "codenarc.xml",
+            "codenarc.properties",
+            "/dir/codenarc.groovy",
+            "/dir/.codenarc",
+            "C:\\dir\\codenarc.groovy",
+            "C:\\dir\\.codenarc",
+        )
+        codenarcPaths.forEach { path ->
+            assertEquals(GroovyWorkspaceService.FileType.CODENARC, GroovyWorkspaceService.FileType.fromPath(path), path)
+        }
+
+        val buildPaths = listOf(
+            "build.gradle",
+            "/dir/build.gradle",
+            "C:\\dir\\build.gradle.kts",
+            "/dir/settings.gradle",
+            "C:\\dir\\settings.gradle.kts",
+            "/dir/pom.xml",
+            "C:\\dir\\gradle.properties",
+        )
+        buildPaths.forEach { path ->
+            assertEquals(GroovyWorkspaceService.FileType.BUILD, GroovyWorkspaceService.FileType.fromPath(path), path)
+        }
+    }
+
+    @Test
+    fun `FileType fromPath classifies prefixed codenarc groovy as source and rejects partial named matches`() {
+        val sourcePaths = listOf(
+            "custom_codenarc.groovy",
+            "/src/main/groovy/custom_codenarc.groovy",
+            "C:\\src\\custom_codenarc.groovy",
+            "App.groovy",
+            "/dir/App.groovy",
+            "C:\\dir\\App.java",
+        )
+        sourcePaths.forEach { path ->
+            assertEquals(GroovyWorkspaceService.FileType.SOURCE, GroovyWorkspaceService.FileType.fromPath(path), path)
+        }
+
+        listOf("custom.gdsl", "/dir/custom.gdsl", "C:\\dir\\custom.gdsl").forEach { path ->
+            assertEquals(GroovyWorkspaceService.FileType.GDSL, GroovyWorkspaceService.FileType.fromPath(path), path)
+        }
+
+        val otherPaths = listOf(
+            "my.codenarc",
+            "/dir/custom_codenarc.xml",
+            "/dir/custom_codenarc.properties",
+            "/dir/my_build.gradle",
+            "/dir/my_settings.gradle.kts",
+            "/dir/backup_pom.xml",
+            "/dir/custom_gradle.properties",
+            "/dir/",
+            "C:\\dir\\",
+            "",
+        )
+        otherPaths.forEach { path ->
+            assertEquals(GroovyWorkspaceService.FileType.OTHER, GroovyWorkspaceService.FileType.fromPath(path), path)
+        }
+    }
+
+    @Test
+    fun `didChangeWatchedFiles treats custom_codenarc groovy as source instead of CodeNarc config`() {
+        val textDocumentService = mockk<GroovyTextDocumentService>(relaxed = true)
+        val compilationService = GroovyCompilationService()
+        val service = GroovyWorkspaceService(
+            compilationService = compilationService,
+            symbolIndexer = compilationService.symbolIndexingService,
+            coroutineScope = testScope,
+            textDocumentService = textDocumentService,
+        )
+
+        val customGroovy = tempDir.resolve("custom_codenarc.groovy")
+        service.didChangeWatchedFiles(
+            DidChangeWatchedFilesParams(listOf(FileEvent(customGroovy.toUri().toString(), FileChangeType.Changed))),
+        )
+        verify(exactly = 0) { textDocumentService.reloadCodeNarcRulesets() }
+
+        val codenarcConfig = tempDir.resolve("codenarc.groovy")
+        service.didChangeWatchedFiles(
+            DidChangeWatchedFilesParams(listOf(FileEvent(codenarcConfig.toUri().toString(), FileChangeType.Changed))),
+        )
+        verify(exactly = 1) { textDocumentService.reloadCodeNarcRulesets() }
+    }
+
+    @Test
+    fun `didChangeWatchedFiles reloads CodeNarc when explicitly configured propertiesFile changes`() {
+        val src = Files.createDirectories(tempDir.resolve("src"))
+        val customProperties = src.resolve("custom_codenarc.properties")
+        val customGroovy = src.resolve("custom_codenarc.groovy")
+        val textDocumentService = mockk<GroovyTextDocumentService>(relaxed = true)
+        val compilationService = GroovyCompilationService()
+        compilationService.updateWorkspaceModel(tempDir, emptyList(), listOf(src))
+        val service = GroovyWorkspaceService(
+            compilationService = compilationService,
+            symbolIndexer = compilationService.symbolIndexingService,
+            coroutineScope = testScope,
+            textDocumentService = textDocumentService,
+        )
+        service.initializeConfiguration(mapOf("groovy.codenarc.propertiesFile" to "src/custom_codenarc.properties"))
+
+        listOf(FileChangeType.Created, FileChangeType.Changed, FileChangeType.Deleted).forEach { changeType ->
+            service.didChangeWatchedFiles(
+                DidChangeWatchedFilesParams(listOf(FileEvent(customProperties.toUri().toString(), changeType))),
+            )
+        }
+        verify(exactly = 3) { textDocumentService.reloadCodeNarcRulesets() }
+        verify(exactly = 3) { textDocumentService.rerunDiagnosticsOnOpenFiles() }
+
+        // Unrelated Groovy file with a codenarc-like suffix still routes as source, not CodeNarc config.
+        service.didChangeWatchedFiles(
+            DidChangeWatchedFilesParams(listOf(FileEvent(customGroovy.toUri().toString(), FileChangeType.Changed))),
+        )
+        verify(exactly = 3) { textDocumentService.reloadCodeNarcRulesets() }
+
+        // Absolute file: URI configuration also matches watched changes.
+        val externalProperties = tempDir.resolve("external-rules.properties")
+        service.initializeConfiguration(
+            mapOf("groovy.codenarc.propertiesFile" to externalProperties.toUri().toString()),
+        )
+        service.didChangeWatchedFiles(
+            DidChangeWatchedFilesParams(
+                listOf(FileEvent(externalProperties.toUri().toString(), FileChangeType.Changed)),
+            ),
+        )
+        verify(exactly = 4) { textDocumentService.reloadCodeNarcRulesets() }
+        verify(exactly = 4) { textDocumentService.rerunDiagnosticsOnOpenFiles() }
     }
 
     private companion object {

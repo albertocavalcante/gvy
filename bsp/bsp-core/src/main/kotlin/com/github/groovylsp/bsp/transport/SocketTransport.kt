@@ -15,9 +15,11 @@ import java.net.InetSocketAddress
 import java.net.Socket
 import java.net.StandardProtocolFamily
 import java.net.UnixDomainSocketAddress
-import java.nio.channels.Channels
+import java.nio.ByteBuffer
+import java.nio.channels.IllegalBlockingModeException
 import java.nio.channels.SocketChannel
 import java.nio.file.Path
+import java.util.Objects
 import kotlin.time.Duration
 
 /**
@@ -132,13 +134,65 @@ class SocketTransport private constructor(
                 throw e
             }
 
+            channel.configureBlocking(true)
             logger.info { "Successfully connected to Unix socket: $path" }
+            // Avoid Channels.newInputStream/newOutputStream: on Java 17 they both lock
+            // SelectableChannel.blockingLock(), deadlocking concurrent reader and writer threads.
             SocketTransport(
-                inputStream = Channels.newInputStream(channel),
-                outputStream = Channels.newOutputStream(channel),
+                inputStream = SocketChannelInputStream(channel),
+                outputStream = SocketChannelOutputStream(channel),
                 resource = channel,
                 connectedCheck = { channel.isConnected && channel.isOpen },
             )
         }
+    }
+}
+
+private class SocketChannelInputStream(private val channel: SocketChannel) : InputStream() {
+    override fun read(): Int {
+        val singleByte = ByteArray(1)
+        val bytesRead = read(singleByte, 0, 1)
+        return if (bytesRead == -1) -1 else singleByte[0].toInt() and BYTE_MASK
+    }
+
+    override fun read(b: ByteArray, off: Int, len: Int): Int {
+        Objects.checkFromIndexSize(off, len, b.size)
+        if (len == 0) return 0
+        val buffer = ByteBuffer.wrap(b, off, len)
+        while (true) {
+            val bytesRead = channel.read(buffer)
+            if (bytesRead != 0) return bytesRead
+            if (!channel.isBlocking) throw IllegalBlockingModeException()
+        }
+    }
+
+    override fun close() {
+        channel.close()
+    }
+
+    private companion object {
+        private const val BYTE_MASK = 0xFF
+    }
+}
+
+private class SocketChannelOutputStream(private val channel: SocketChannel) : OutputStream() {
+    override fun write(b: Int) {
+        write(byteArrayOf(b.toByte()), 0, 1)
+    }
+
+    override fun write(b: ByteArray, off: Int, len: Int) {
+        Objects.checkFromIndexSize(off, len, b.size)
+        if (len == 0) return
+        val buffer = ByteBuffer.wrap(b, off, len)
+        while (buffer.hasRemaining()) {
+            val written = channel.write(buffer)
+            if (written == 0 && !channel.isBlocking) {
+                throw IllegalBlockingModeException()
+            }
+        }
+    }
+
+    override fun close() {
+        channel.close()
     }
 }
