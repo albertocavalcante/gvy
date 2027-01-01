@@ -10,6 +10,7 @@ import com.github.albertocavalcante.gvy.gls.compilation.WorkspaceManager
 import com.github.albertocavalcante.gvy.gls.config.ServerConfiguration
 import com.github.albertocavalcante.gvy.gls.telemetry.StartupPhaseRecorder
 import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.CompletableDeferred
@@ -22,6 +23,7 @@ import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.eclipse.lsp4j.ProgressParams
@@ -294,6 +296,72 @@ class WorkspaceIndexerCancellationTest {
                 statuses.size,
                 "cancelled run must not emit late progress or failure status: $statuses",
             )
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `starting on an already cancelled scope closes progress and leaves no active job`() {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        scope.cancel()
+        val begunTokens = CopyOnWriteArrayList<String>()
+        val endedTokens = CopyOnWriteArrayList<String>()
+        val ended = CountDownLatch(1)
+        val client = trackingProgressClient(begunTokens, endedTokens, ended)
+        val compilation = mockk<GroovyCompilationService> {
+            val manager = mockk<WorkspaceManager> {
+                every { getWorkspaceSourceUris() } returns listOf(URI.create("file:///w/A.groovy"))
+            }
+            every { workspaceManager } returns manager
+        }
+        val indexer = WorkspaceIndexer(compilation, scope, Dispatchers.Default, StartupPhaseRecorder())
+
+        indexer.startIndexing(
+            client,
+            { _, _, _, _, _, _, _ -> },
+            emptyList(),
+            ServerConfiguration(),
+            supportsWorkDoneProgress = true,
+        )
+
+        assertTrue(ended.await(WAIT_MILLIS, TimeUnit.MILLISECONDS), "progress must close on cancelled scope")
+        assertEquals(begunTokens.toList(), endedTokens.toList())
+        assertFalse(indexer.hasActiveRun, "already completed job must not stay installed as activeJob")
+    }
+
+    @Test
+    fun `cancelling before coroutine body enters still closes progress cleanly`() {
+        val dispatcher = StandardTestDispatcher()
+        val scope = CoroutineScope(SupervisorJob() + dispatcher)
+        try {
+            val begunTokens = CopyOnWriteArrayList<String>()
+            val endedTokens = CopyOnWriteArrayList<String>()
+            val ended = CountDownLatch(1)
+            val client = trackingProgressClient(begunTokens, endedTokens, ended)
+            val compilation = mockk<GroovyCompilationService> {
+                val manager = mockk<WorkspaceManager> {
+                    every { getWorkspaceSourceUris() } returns listOf(URI.create("file:///w/A.groovy"))
+                }
+                every { workspaceManager } returns manager
+                coEvery { indexAllWorkspaceSources(any(), any()) } returns Unit
+            }
+            val indexer = WorkspaceIndexer(compilation, scope, dispatcher, StartupPhaseRecorder())
+
+            indexer.startIndexing(
+                client,
+                { _, _, _, _, _, _, _ -> },
+                emptyList(),
+                ServerConfiguration(),
+                supportsWorkDoneProgress = true,
+            )
+            indexer.cancel()
+            dispatcher.scheduler.runCurrent()
+
+            assertTrue(ended.await(WAIT_MILLIS, TimeUnit.MILLISECONDS), "progress must close on pre-entry cancel")
+            assertEquals(begunTokens.toList(), endedTokens.toList())
+            assertFalse(indexer.hasActiveRun)
+            coVerify(exactly = 0) { compilation.indexAllWorkspaceSources(any(), any()) }
         } finally {
             scope.cancel()
         }

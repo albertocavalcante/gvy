@@ -199,7 +199,7 @@ class PluginsParserTest {
         @Test
         fun `rejects entries missing a version`(@TempDir tempDir: Path) {
             val pluginsTxt = tempDir.resolve("plugins.txt")
-            listOf("git # latest", "git").forEach { entry ->
+            listOf("git # latest", "git", "git:", "git::https://example.com/git.hpi").forEach { entry ->
                 pluginsTxt.writeText(entry)
                 assertFailsWith<IllegalArgumentException> { PluginsParser.parse(pluginsTxt) }
             }

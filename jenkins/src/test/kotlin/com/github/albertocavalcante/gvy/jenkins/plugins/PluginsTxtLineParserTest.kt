@@ -50,6 +50,18 @@ class PluginsTxtLineParserTest {
     }
 
     @Test
+    fun `treats empty version segment as null while preserving url`() {
+        assertEquals(
+            PluginsTxtEntry(name = "git", version = null, url = null),
+            PluginsTxtLineParser.parseLine("git:"),
+        )
+        assertEquals(
+            PluginsTxtEntry(name = "git", version = null, url = "https://example.com/git.hpi"),
+            PluginsTxtLineParser.parseLine("git::https://example.com/git.hpi"),
+        )
+    }
+
+    @Test
     fun `returns null for blank lines comments and missing name`() {
         assertNull(PluginsTxtLineParser.parseLine(""))
         assertNull(PluginsTxtLineParser.parseLine("   "))

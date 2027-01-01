@@ -51,6 +51,9 @@ internal class WorkspaceIndexer(
     private var currentGeneration = 0L
     private var activeJob: Job? = null
 
+    internal val hasActiveRun: Boolean
+        get() = synchronized(runLock) { activeJob != null }
+
     /**
      * Cancels any active indexing run and suppresses subsequent status updates from it.
      */
@@ -111,6 +114,11 @@ internal class WorkspaceIndexer(
         logger.info { "Starting workspace indexing: $total files" }
         statusUpdate(Health.Ok, false, "Indexing $total files...", 0, total, null, null)
 
+        if (!isCurrentRun(generation)) {
+            coldIndex?.finish()
+            return
+        }
+
         val indexingProgressReporter = ProgressReporter(client, options.supportsWorkDoneProgress)
         indexingProgressReporter.startDependencyResolution(
             title = "Indexing workspace",
@@ -119,8 +127,10 @@ internal class WorkspaceIndexer(
 
         launchRun(
             generation = generation,
-            onSupersededBeforeStart = { indexingProgressReporter.cancel() },
-            onCompletion = { coldIndex?.finish() },
+            onCompletion = {
+                indexingProgressReporter.cancel()
+                coldIndex?.finish()
+            },
         ) {
             runCatching {
                 startupPhases.measure(StartupPhase.WORKSPACE_INDEX) {
@@ -164,12 +174,7 @@ internal class WorkspaceIndexer(
             }
         }
 
-    private fun launchRun(
-        generation: Long,
-        onSupersededBeforeStart: () -> Unit = {},
-        onCompletion: () -> Unit = {},
-        block: suspend CoroutineScope.() -> Unit,
-    ) {
+    private fun launchRun(generation: Long, onCompletion: () -> Unit = {}, block: suspend CoroutineScope.() -> Unit) {
         val job = coroutineScope.launch(indexingDispatcher, start = CoroutineStart.LAZY, block = block)
         job.invokeOnCompletion {
             synchronized(runLock) {
@@ -180,7 +185,7 @@ internal class WorkspaceIndexer(
             onCompletion()
         }
         val installed = synchronized(runLock) {
-            if (currentGeneration != generation) {
+            if (currentGeneration != generation || job.isCompleted) {
                 false
             } else {
                 activeJob = job
@@ -189,7 +194,6 @@ internal class WorkspaceIndexer(
         }
         if (!installed) {
             job.cancel()
-            onSupersededBeforeStart()
             return
         }
         job.start()

@@ -10,14 +10,18 @@ import com.github.albertocavalcante.gvy.build.WorkspaceResolution
 import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
 import com.github.albertocavalcante.gvy.gls.compilation.WorkspaceManager
 import com.github.albertocavalcante.gvy.gls.project.ProjectStrategyRegistry
+import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -159,6 +163,63 @@ class ProjectStartupProgressTest {
         } else {
             assertTrue(created.isEmpty(), "unexpected progress creation: $created")
             assertTrue(progress.isEmpty(), "unexpected progress notifications: $progress")
+        }
+    }
+
+    @Test
+    fun `shutdown cancels indexing started by an in-flight resolution completion callback`() {
+        val inPublish = CountDownLatch(1)
+        val releasePublish = CountDownLatch(1)
+        val indexingJob = CompletableDeferred<Job>()
+        val sourceUri = workspaceRoot.resolve("A.groovy").toUri()
+        val workspace = mockk<WorkspaceManager>(relaxed = true) {
+            every { getSourceRoots() } returns emptyList()
+            every { getWorkspaceSourceUris() } returns listOf(sourceUri)
+        }
+        val compilation = mockk<GroovyCompilationService>(relaxed = true) {
+            every { workspaceManager } returns workspace
+            every { updateWorkspaceModel(any(), any(), any(), any()) } answers {
+                inPublish.countDown()
+                assertTrue(releasePublish.await(WAIT_SECONDS, TimeUnit.SECONDS), "test should release publish")
+            }
+            coEvery { indexAllWorkspaceSources(any(), any()) } coAnswers {
+                indexingJob.complete(checkNotNull(currentCoroutineContext()[Job]))
+                awaitCancellation()
+            }
+        }
+        val immediateTool = mockk<BuildTool>(relaxed = true) {
+            every { name } returns "Immediate"
+            every { canHandle(any()) } returns true
+            every { createWatcher(any(), any()) } returns null
+            every { resolve(any(), any(), any()) } returns WorkspaceResolution(emptyList(), listOf(workspaceRoot))
+        }
+        val startup = ProjectStartupManager(
+            compilation,
+            listOf(immediateTool),
+            scope,
+            ProjectStrategyRegistry(),
+            indexingDispatcher = Dispatchers.Unconfined,
+            authority = ExecutionAuthoritySource.GRANTED,
+        )
+        val shutdownThread = Thread { startup.shutdown() }
+        try {
+            start(startup, client())
+            assertTrue(inPublish.await(WAIT_SECONDS, TimeUnit.SECONDS), "publishAndIndex should enter")
+            shutdownThread.start()
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(WAIT_SECONDS)
+            while (shutdownThread.state != Thread.State.BLOCKED && System.nanoTime() < deadline) {
+                Thread.onSpinWait()
+            }
+            assertEquals(Thread.State.BLOCKED, shutdownThread.state, "shutdown should wait on dependency callback lock")
+            releasePublish.countDown()
+            shutdownThread.join(TimeUnit.SECONDS.toMillis(WAIT_SECONDS))
+            assertTrue(!shutdownThread.isAlive, "shutdown should finish after publish drains")
+            val job = runBlocking { withTimeout(TimeUnit.SECONDS.toMillis(WAIT_SECONDS)) { indexingJob.await() } }
+            runBlocking { withTimeout(TimeUnit.SECONDS.toMillis(WAIT_SECONDS)) { job.join() } }
+            assertTrue(job.isCancelled, "indexing launched during drain must be cancelled by shutdown")
+        } finally {
+            releasePublish.countDown()
+            scope.cancel()
         }
     }
 
