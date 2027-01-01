@@ -13,13 +13,19 @@ import kotlinx.coroutines.test.runTest
 import org.eclipse.lsp4j.Position
 import org.eclipse.lsp4j.Range
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
 import java.net.URI
+import java.nio.file.Files
+import java.nio.file.Path
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 
 class DocLinkInjectedHoverTest {
+
+    @TempDir
+    lateinit var tempDir: Path
 
     private fun createHoverSetup(): Triple<GroovyCompilationService, DocumentProvider, HoverProvider> {
         val documents = DocumentProvider()
@@ -360,5 +366,111 @@ class DocLinkInjectedHoverTest {
                 Range(Position(0, tokenStart), Position(0, tokenStart + "OtherFileClass".length)),
                 crossHover.range,
             )
+        }
+
+    @Test
+    fun `aliased imports, overload identity, dollar identifiers, and annotation-shared class lines resolve`(): Unit =
+        runTest {
+            val code = """
+                import java.sql.Date as SqlDate
+                import java.util.Map
+
+                class Overloads {
+                    /** Uses java.util.Date. */
+                    void parse(Date d) {}
+
+                    /** Uses java.sql.Date. */
+                    void parse(SqlDate d) {}
+
+                    /** Accepts a Map.Entry. */
+                    void accept(Map.Entry e) {}
+
+                    /** Cached dollar property. */
+                    String value${'$'}cached = "ok"
+
+                    /**
+                     * See {@link SqlDate}, {@link Date}, {@link #parse(Date)}, {@link #parse(SqlDate)},
+                     * {@link #parse(java.sql.Date)}, {@link #accept(Map.Entry)},
+                     * {@link #accept(java.util.Map.Entry)}, and {@link Overloads#value${'$'}cached}.
+                     */
+                    void doc() {}
+
+                    /** See {@link #innerPing}. */
+                    @Deprecated static class Inner {
+                        /** Ping from annotated inner class. */
+                        void innerPing() {}
+                    }
+                }
+            """.trimIndent()
+
+            val l17 = code.lines()[17]
+            val sqlDateHover = assertNotNull(hoverAt("alias-sql", code, Position(17, l17.indexOf("SqlDate") + 2)))
+            assertContains(sqlDateHover.contents.right.value, "java.sql")
+
+            val utilDateCol = l17.indexOf("{@link Date}") + "{@link ".length + 1
+            val utilDateHover = assertNotNull(hoverAt("alias-util", code, Position(17, utilDateCol)))
+            assertContains(utilDateHover.contents.right.value, "java.util")
+
+            val parseUtil = assertNotNull(hoverAt("ov-util", code, Position(17, l17.indexOf("#parse(Date)") + 2)))
+            assertContains(parseUtil.contents.right.value, "Uses java.util.Date.")
+
+            val parseSql = assertNotNull(hoverAt("ov-sql", code, Position(17, l17.indexOf("#parse(SqlDate)") + 2)))
+            assertContains(parseSql.contents.right.value, "Uses java.sql.Date.")
+
+            val l18 = code.lines()[18]
+            val parseFqn = assertNotNull(hoverAt("ov-fqn", code, Position(18, l18.indexOf("#parse(java") + 2)))
+            assertContains(parseFqn.contents.right.value, "Uses java.sql.Date.")
+
+            val acceptShort = assertNotNull(hoverAt("ov-entry", code, Position(18, l18.indexOf("#accept(Map") + 2)))
+            assertContains(acceptShort.contents.right.value, "Accepts a Map.Entry.")
+
+            val l19 = code.lines()[19]
+            val acceptFqn = assertNotNull(hoverAt("ov-fqn-entry", code, Position(19, l19.indexOf("#accept(java") + 2)))
+            assertContains(acceptFqn.contents.right.value, "Accepts a Map.Entry.")
+
+            val dollarMember = assertNotNull(hoverAt("dollar-id", code, Position(19, l19.indexOf("value") + 2)))
+            assertContains(dollarMember.contents.right.value, "Cached dollar property.")
+
+            val innerLine = 23
+            val innerCol = code.lines()[innerLine].indexOf("#innerPing")
+            val innerHover = assertNotNull(hoverAt("anno-shared-inner", code, Position(innerLine, innerCol + 2)))
+            assertContains(innerHover.contents.right.value, "Ping from annotated inner class.")
+        }
+
+    @Test
+    fun `local variable doc, repeated unclosed link recovery, and unopened indexed workspace class resolve`(): Unit =
+        runTest {
+            val localVarCode = """
+                /** Local counter documentation. */
+                def counter = 1
+                println(counter)
+            """.trimIndent()
+            val localHover = assertNotNull(hoverAt("local-var-doc", localVarCode, Position(1, 5)))
+            assertContains(localHover.contents.right.value, "Local counter documentation.")
+
+            // Repeated unclosed `{@link ` fragments before a real `{@link Helper}` stay linear and still resolve
+            val unclosedPrefix = "{@link Unclosed ".repeat(200)
+            val linearCode =
+                "/** Target helper. */\nclass Helper {}\n/** $unclosedPrefix {@link Helper} */\nclass App {}"
+            val helperCol = linearCode.lines()[2].lastIndexOf("Helper")
+            val linearHover = assertNotNull(hoverAt("linear-unclosed", linearCode, Position(2, helperCol + 2)))
+            assertContains(linearHover.contents.right.value, "class Helper")
+
+            // Unopened workspace file resolved via SymbolIndexingService without DocumentProvider or precompilation
+            val (compilation, documents, provider) = createHoverSetup()
+            compilation.workspaceManager.initializeWorkspace(tempDir)
+            val unopenedFile = tempDir.resolve("UnopenedService.groovy")
+            Files.writeString(unopenedFile, "/** Indexed from disk. */\nclass UnopenedService {}\n")
+            val unopenedUri = unopenedFile.toUri()
+            compilation.symbolIndexingService.indexAllWorkspaceSources(listOf(unopenedUri))
+
+            val callerUri = tempDir.resolve("Caller.groovy").toUri()
+            val callerCode = "/** Uses {@link UnopenedService}. */\nclass Caller {}"
+            documents.put(callerUri, callerCode)
+            compilation.compile(callerUri, callerCode)
+
+            val col = callerCode.indexOf("UnopenedService")
+            val indexedHover = assertNotNull(provider.provideHover(callerUri.toString(), Position(0, col + 3)))
+            assertContains(indexedHover.contents.right.value, "class UnopenedService")
         }
 }

@@ -9,6 +9,7 @@ import com.github.albertocavalcante.groovyparser.ast.isHoverable
 import com.github.albertocavalcante.groovyparser.ast.resolveToDefinition
 import com.github.albertocavalcante.groovyparser.tokens.GroovyTokenIndex
 import com.github.albertocavalcante.groovyparser.tokens.TokenContext
+import com.github.albertocavalcante.gvy.gls.compilation.ClassNameQuery
 import com.github.albertocavalcante.gvy.gls.compilation.CompiledDocumentSnapshot
 import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
 import com.github.albertocavalcante.gvy.gls.config.GroovyMode
@@ -691,13 +692,17 @@ private fun declaringModuleOf(node: ASTNode): ModuleNode? = when (node) {
 /** Whether this class or member is declared in a module other than [current]. */
 private fun ASTNode.isDeclaredInAnotherModule(current: ModuleNode?): Boolean {
     val declaring = declaringModuleOf(this)
-    return when {
-        this is ClassNode -> declaring !== current
-        else -> current != null && declaring !== current
+    return when (this) {
+        is ClassNode -> declaring !== current
+        is MethodNode,
+        is FieldNode,
+        is PropertyNode,
+        -> current != null && declaring !== current
+        else -> declaring != null && current != null && declaring !== current
     }
 }
 
-private fun lookupExternalDocLinkClass(
+private suspend fun lookupExternalDocLinkClass(
     compilationService: GroovyCompilationService,
     documentProvider: DocumentProvider,
     fqn: String,
@@ -713,11 +718,32 @@ private fun lookupExternalDocLinkClass(
         val found = mod.classes.firstOrNull { cls -> !cls.isScript && cls.name == fqn }
         if (found != null) return found
     }
+    lookupIndexedWorkspaceClass(compilationService, fqn, excludeUri)?.let { return it }
     return if (compilationService.findClasspathClass(fqn) == null) {
         null
     } else {
         compilationService.classpathService.loadClass(fqn)?.let(ClassFileClassNodes::of)
     }
+}
+
+private suspend fun lookupIndexedWorkspaceClass(
+    compilationService: GroovyCompilationService,
+    fqn: String,
+    excludeUri: URI,
+): ClassNode? {
+    val simpleKeys = buildSet {
+        add(fqn.substringAfterLast('.'))
+        if ('$' in fqn) add(fqn.substringAfterLast('$'))
+    }
+    val matchingUri = simpleKeys
+        .asSequence()
+        .flatMap { key -> compilationService.symbolIndexingService.findClasses(ClassNameQuery.Exact(key)).asSequence() }
+        .firstOrNull { it.fullyQualifiedName == fqn && it.uri != excludeUri }
+        ?.uri
+        ?: return null
+    compilationService.ensureCompiled(matchingUri)
+    val mod = compilationService.getAst(matchingUri) as? ModuleNode ?: return null
+    return mod.classes.firstOrNull { cls -> !cls.isScript && cls.name == fqn }
 }
 
 private fun isJenkinsFileForHover(compilationService: GroovyCompilationService, documentUri: URI): Boolean {

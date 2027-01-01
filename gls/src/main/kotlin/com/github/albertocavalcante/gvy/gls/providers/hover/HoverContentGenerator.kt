@@ -361,11 +361,12 @@ internal object DocLinkTargetResolver {
         "BigDecimal" to "java.math.BigDecimal",
         "BigInteger" to "java.math.BigInteger",
     )
+    private val PRIMITIVE_TYPES = setOf("boolean", "byte", "short", "char", "int", "long", "float", "double")
 
-    fun resolve(
+    suspend fun resolve(
         reference: DocLinkReference,
         module: ModuleNode?,
-        lookupExternalClass: (String) -> ClassNode?,
+        lookupExternalClass: suspend (String) -> ClassNode?,
     ): ASTNode? {
         val targetClass = if (reference.qualifier == null) {
             findEnclosingClass(module, reference.docCommentEndLine, reference.followingDeclarationLine)
@@ -374,7 +375,7 @@ internal object DocLinkTargetResolver {
         } ?: return null
 
         val memberName = reference.member ?: return targetClass
-        return resolveMember(targetClass, memberName, reference.parameterTypes)
+        return resolveMember(targetClass, memberName, reference.parameterTypes, module, lookupExternalClass)
     }
 
     private fun findEnclosingClass(module: ModuleNode?, docCommentEndLine: Int, followingDeclLine: Int?): ClassNode? {
@@ -382,9 +383,11 @@ internal object DocLinkTargetResolver {
         val classes = module?.classes.orEmpty()
         val explicit = classes.filterNot { it.isScript }
 
-        // If the doc comment immediately precedes a class declaration (including an inner class), resolve against it.
+        // Groovy 4 may record ClassNode.lineNumber on a preceding annotation line or on the `class` line itself.
         val attachedClass = followingDeclLine?.let { declLine ->
-            explicit.firstOrNull { it.lineNumber == declLine + 1 }
+            explicit
+                .filter { it.lineNumber in (groovyLine + 1)..(declLine + 1) }
+                .minByOrNull { it.lineNumber }
         }
         val containing = explicit
             .filter { it.lineNumber in 1..groovyLine && it.lastLineNumber >= groovyLine }
@@ -397,10 +400,10 @@ internal object DocLinkTargetResolver {
             ?: if (scriptClass != null && followingDeclLine != null) scriptClass else (followingClass ?: scriptClass)
     }
 
-    private fun resolveClass(
+    private suspend fun resolveClass(
         qualifier: String,
         module: ModuleNode?,
-        lookupExternalClass: (String) -> ClassNode?,
+        lookupExternalClass: suspend (String) -> ClassNode?,
     ): ClassNode? = findModuleClass(module, qualifier)
         ?: if ('.' in qualifier) {
             resolveQualifiedOrNestedClass(qualifier, module, lookupExternalClass)
@@ -419,13 +422,14 @@ internal object DocLinkTargetResolver {
         }
     }
 
-    private fun resolveSimpleClassName(
+    private suspend fun resolveSimpleClassName(
         simpleName: String,
         module: ModuleNode?,
-        lookupExternalClass: (String) -> ClassNode?,
+        lookupExternalClass: suspend (String) -> ClassNode?,
     ): ClassNode? {
         val explicitImport = module?.imports.orEmpty().firstOrNull { imp ->
-            imp.alias == simpleName || imp.className?.substringAfterLast('.') == simpleName
+            val visibleName = imp.alias?.takeIf { it.isNotBlank() } ?: imp.className?.substringAfterLast('.')
+            visibleName == simpleName
         }
         explicitImport?.className?.let { fqn ->
             return findModuleClass(module, fqn) ?: lookupExternalClass(fqn)
@@ -439,13 +443,17 @@ internal object DocLinkTargetResolver {
                 .forEach { add("$it.$simpleName") }
             DEFAULT_PACKAGES.forEach { add("$it.$simpleName") }
         }
-        return candidateFqns.firstNotNullOfOrNull { fqn -> findModuleClass(module, fqn) ?: lookupExternalClass(fqn) }
+        for (fqn in candidateFqns) {
+            val found = findModuleClass(module, fqn) ?: lookupExternalClass(fqn)
+            if (found != null) return found
+        }
+        return null
     }
 
-    private fun resolveQualifiedOrNestedClass(
+    private suspend fun resolveQualifiedOrNestedClass(
         qualifier: String,
         module: ModuleNode?,
-        lookupExternalClass: (String) -> ClassNode?,
+        lookupExternalClass: suspend (String) -> ClassNode?,
     ): ClassNode? {
         loadQualifiedOrInnerClass(qualifier, lookupExternalClass)?.let { return it }
         // Resolve nested type references whose outer prefix is imported or in scope (e.g. `Map.Entry`, `Outer.Inner`).
@@ -465,7 +473,10 @@ internal object DocLinkTargetResolver {
         return null
     }
 
-    private fun loadQualifiedOrInnerClass(qualifier: String, lookupExternalClass: (String) -> ClassNode?): ClassNode? {
+    private suspend fun loadQualifiedOrInnerClass(
+        qualifier: String,
+        lookupExternalClass: suspend (String) -> ClassNode?,
+    ): ClassNode? {
         var candidate = qualifier
         var resolved = lookupExternalClass(candidate)
         while (resolved == null && '.' in candidate) {
@@ -476,15 +487,24 @@ internal object DocLinkTargetResolver {
         return resolved
     }
 
-    private fun resolveMember(owner: ClassNode, memberName: String, parameterTypes: List<String>?): ASTNode? {
+    private suspend fun resolveMember(
+        owner: ClassNode,
+        memberName: String,
+        parameterTypes: List<String>?,
+        module: ModuleNode?,
+        lookupExternalClass: suspend (String) -> ClassNode?,
+    ): ASTNode? {
         val simpleOwner = owner.nameWithoutPackage.substringAfterLast('$')
         if (parameterTypes != null) {
+            val resolvedTargets = parameterTypes.map { raw ->
+                resolveParameterTypeTarget(raw, module, lookupExternalClass)
+            }
             val candidates: List<MethodNode> = if (memberName == simpleOwner) {
                 owner.declaredConstructors.orEmpty()
             } else {
                 owner.getMethods(memberName).orEmpty()
             }
-            val matching = candidates.filter { matchesParameterTypes(it.parameters, parameterTypes) }
+            val matching = candidates.filter { matchesParameterTypes(it.parameters, resolvedTargets) }
             return matching.firstOrNull { !it.isSynthetic } ?: matching.firstOrNull()
         }
         val declaredMethod = owner.getDeclaredMethods(memberName).orEmpty().firstOrNull { !it.isSynthetic }
@@ -498,12 +518,35 @@ internal object DocLinkTargetResolver {
             ?: owner.getDeclaredField(memberName)
     }
 
-    private fun matchesParameterTypes(parameters: Array<Parameter>, expected: List<String>): Boolean {
-        if (parameters.size != expected.size) return false
+    private suspend fun resolveParameterTypeTarget(
+        rawType: String,
+        module: ModuleNode?,
+        lookupExternalClass: suspend (String) -> ClassNode?,
+    ): Pair<String, String?> {
+        var base = rawType
+        var dims = 0
+        while (base.endsWith("[]")) {
+            base = base.removeSuffix("[]")
+            dims++
+        }
+        val arraySuffix = "[]".repeat(dims)
+        val resolvedFqn = when {
+            base in PRIMITIVE_TYPES -> "$base$arraySuffix"
+            else -> resolveClass(base, module, lookupExternalClass)?.let { "${it.name}$arraySuffix" }
+        }
+        return rawType to resolvedFqn
+    }
+
+    private fun matchesParameterTypes(parameters: Array<Parameter>, targets: List<Pair<String, String?>>): Boolean {
+        if (parameters.size != targets.size) return false
         return parameters.indices.all { idx ->
             val actual = normalizeAstType(parameters[idx].type)
-            val target = expected[idx]
-            if ('.' in target) actual == target else simpleErasedName(actual) == target
+            val (raw, resolvedFqn) = targets[idx]
+            when {
+                resolvedFqn != null -> actual == resolvedFqn
+                '.' in raw -> actual == raw || actual.replace('$', '.') == raw
+                else -> simpleErasedName(actual) == raw
+            }
         }
     }
 

@@ -4,7 +4,9 @@
 package com.github.albertocavalcante.gvy.gls.providers.hover.injected
 
 private const val RADIX_HEX = 16
+private const val RADIX_OCTAL = 8
 private const val UNICODE_ESCAPE_DIGITS = 4
+private const val MAX_OCTAL_DIGITS = 3
 private const val TRIPLE_QUOTE_LEN = 3
 private const val DOLLAR_SLASHY_DELIM_LEN = 2
 
@@ -258,6 +260,7 @@ private object GroovyStringUnescaper {
         '\'' to '\'',
         '"' to '"',
         '/' to '/',
+        's' to ' ',
         'n' to '\n',
         'r' to '\r',
         't' to '\t',
@@ -277,12 +280,30 @@ private object GroovyStringUnescaper {
 
     private fun unescapeSlashy(content: String): String = buildString(content.length) {
         var i = 0
+        var precedingBackslashes = 0
         while (i < content.length) {
-            if (content[i] == '\\' && content.getOrNull(i + 1) == '/') {
-                append('/')
-                i += 2
+            if (content[i] == '\\') {
+                val decoded = if (precedingBackslashes % 2 == 0) tryDecodeUnicodeEscape(content, i) else null
+                when {
+                    decoded != null -> {
+                        append(decoded.first)
+                        precedingBackslashes = 0
+                        i = decoded.second
+                    }
+                    content.getOrNull(i + 1) == '/' -> {
+                        append('/')
+                        precedingBackslashes = 0
+                        i += 2
+                    }
+                    else -> {
+                        append('\\')
+                        precedingBackslashes++
+                        i++
+                    }
+                }
             } else {
                 append(content[i])
+                precedingBackslashes = 0
                 i++
             }
         }
@@ -290,15 +311,27 @@ private object GroovyStringUnescaper {
 
     private fun unescapeDollarSlashy(content: String): String = buildString(content.length) {
         var i = 0
+        var precedingBackslashes = 0
         while (i < content.length) {
+            val ch = content[i]
             val next = content.getOrNull(i + 1)
-            val isEscape = content[i] == '$' && (next == '$' || next == '/')
-            if (isEscape) {
-                append(next)
-                i += 2
-            } else {
-                append(content[i])
-                i++
+            val decoded = if (ch == '\\' && precedingBackslashes % 2 == 0) tryDecodeUnicodeEscape(content, i) else null
+            when {
+                decoded != null -> {
+                    append(decoded.first)
+                    precedingBackslashes = 0
+                    i = decoded.second
+                }
+                ch == '$' && (next == '$' || next == '/') -> {
+                    append(next)
+                    precedingBackslashes = 0
+                    i += 2
+                }
+                else -> {
+                    append(ch)
+                    precedingBackslashes = if (ch == '\\') precedingBackslashes + 1 else 0
+                    i++
+                }
             }
         }
     }
@@ -322,29 +355,54 @@ private object GroovyStringUnescaper {
     ): Int {
         val next = content[slashIndex + 1]
         val isTriple = delimiter == StringDelimiterKind.TRIPLE_SINGLE || delimiter == StringDelimiterKind.TRIPLE_DOUBLE
-        if (isTriple && (next == '\n' || next == '\r')) {
-            val crlf = next == '\r' && content.getOrNull(slashIndex + 2) == '\n'
-            return slashIndex + if (crlf) TRIPLE_QUOTE_LEN else 2
+        return when {
+            isTriple && (next == '\n' || next == '\r') -> {
+                val crlf = next == '\r' && content.getOrNull(slashIndex + 2) == '\n'
+                slashIndex + if (crlf) TRIPLE_QUOTE_LEN else 2
+            }
+            next == 'u' -> appendUnicodeEscape(content, slashIndex)
+            next in '0'..'7' -> appendOctalEscape(content, slashIndex)
+            else -> {
+                val allowsDollar =
+                    delimiter == StringDelimiterKind.DOUBLE || delimiter == StringDelimiterKind.TRIPLE_DOUBLE
+                val mapped = if (next == '$' && allowsDollar) '$' else SIMPLE_ESCAPES[next]
+                if (mapped != null) append(mapped) else append('\\').append(next)
+                slashIndex + 2
+            }
         }
-        if (next == 'u') return appendUnicodeEscape(content, slashIndex)
-
-        val allowsDollar = delimiter == StringDelimiterKind.DOUBLE || delimiter == StringDelimiterKind.TRIPLE_DOUBLE
-        val mapped = if (next == '$' && allowsDollar) '$' else SIMPLE_ESCAPES[next]
-        if (mapped != null) append(mapped) else append('\\').append(next)
-        return slashIndex + 2
     }
 
     private fun StringBuilder.appendUnicodeEscape(content: String, slashIndex: Int): Int {
-        val hexStart = slashIndex + 2
-        val hexEnd = hexStart + UNICODE_ESCAPE_DIGITS
-        val codePoint =
-            if (hexEnd <= content.length) content.substring(hexStart, hexEnd).toIntOrNull(RADIX_HEX) else null
-        return if (codePoint != null) {
-            append(codePoint.toChar())
-            hexEnd
+        val decoded = tryDecodeUnicodeEscape(content, slashIndex)
+        return if (decoded != null) {
+            append(decoded.first)
+            decoded.second
         } else {
             append("\\u")
-            hexStart
+            slashIndex + 2
+        }
+    }
+
+    private fun StringBuilder.appendOctalEscape(content: String, slashIndex: Int): Int {
+        val firstDigit = content[slashIndex + 1]
+        val maxDigits = if (firstDigit in '0'..'3') MAX_OCTAL_DIGITS else 2
+        var end = slashIndex + 2
+        while (end < content.length && end - (slashIndex + 1) < maxDigits && content[end] in '0'..'7') {
+            end++
+        }
+        val codePoint = content.substring(slashIndex + 1, end).toInt(RADIX_OCTAL)
+        append(codePoint.toChar())
+        return end
+    }
+
+    private fun tryDecodeUnicodeEscape(content: String, slashIndex: Int): Pair<Char, Int>? {
+        var uEnd = slashIndex + 1
+        while (uEnd < content.length && content[uEnd] == 'u') uEnd++
+        val hexEnd = uEnd + UNICODE_ESCAPE_DIGITS
+        return if (uEnd > slashIndex + 1 && hexEnd <= content.length) {
+            content.substring(uEnd, hexEnd).toIntOrNull(RADIX_HEX)?.let { it.toChar() to hexEnd }
+        } else {
+            null
         }
     }
 }

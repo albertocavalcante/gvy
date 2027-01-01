@@ -16,8 +16,6 @@ private const val LINK_TAG = "{@link"
 private const val LINKPLAIN_TAG = "{@linkplain"
 private const val MIN_BLOCK_DOC_LENGTH = 5 // `/***/` or `/** */`
 
-private val QUALIFIER_REGEX = Regex("""^[A-Za-z_][A-Za-z0-9_$.]*$""")
-private val IDENTIFIER_REGEX = Regex("""^[A-Za-z_][A-Za-z0-9_]*$""")
 private val CONTINUATION_STAR_REGEX = Regex("""\s*\n\s*(?:\*+|///)\s*""")
 private val WHITESPACE_SPLIT_REGEX = Regex("""\s+""")
 private val EMPTY_BRACKET_SPACES_REGEX = Regex("""\[\s*]""")
@@ -151,13 +149,62 @@ private fun findFollowingDeclarationLine(source: String, index: TextIndex, docEn
     var line = docEndLine + 1
     while (true) {
         val bounds = lineOffsets(source, index, line) ?: return null
-        val trimmed = source.substring(bounds.first, bounds.second).trim()
-        val isSkippable = trimmed.isEmpty() ||
-            trimmed.startsWith("@") && trimmed.getOrNull(1)?.let(Character::isJavaIdentifierStart) == true ||
-            trimmed.startsWith("//")
-        if (!isSkippable) return line
+        val remainder = stripLeadingAnnotations(source.substring(bounds.first, bounds.second).trim())
+        if (remainder.isNotEmpty() && !remainder.startsWith("//")) return line
         line++
     }
+}
+
+private fun stripLeadingAnnotations(trimmedLine: String): String {
+    var i = 0
+    while (i < trimmedLine.length && trimmedLine[i] == '@') {
+        val nextCp = if (i + 1 < trimmedLine.length) trimmedLine.codePointAt(i + 1) else -1
+        if (nextCp < 0 || !Character.isJavaIdentifierStart(nextCp)) break
+        i = skipAnnotation(trimmedLine, i + 1)
+        while (i < trimmedLine.length && trimmedLine[i].isWhitespace()) i++
+    }
+    return trimmedLine.substring(i)
+}
+
+private fun skipAnnotation(line: String, nameStart: Int): Int {
+    var i = nameStart
+    while (i < line.length && (Character.isJavaIdentifierPart(line[i]) || line[i] == '.')) i++
+    while (i < line.length && (line[i] == ' ' || line[i] == '\t')) i++
+    return if (i < line.length && line[i] == '(') skipBalancedParens(line, i) else i
+}
+
+private fun skipBalancedParens(line: String, openParen: Int): Int {
+    var i = openParen
+    var depth = 0
+    while (i < line.length) {
+        val ch = line[i]
+        when {
+            ch == '\'' || ch == '"' -> i = skipQuotedInAnnotation(line, i, ch)
+            ch == '(' -> {
+                depth++
+                i++
+            }
+            ch == ')' -> {
+                depth--
+                i++
+                if (depth == 0) return i
+            }
+            else -> i++
+        }
+    }
+    return line.length
+}
+
+private fun skipQuotedInAnnotation(line: String, start: Int, quote: Char): Int {
+    var i = start + 1
+    while (i < line.length) {
+        when (line[i]) {
+            '\\' -> i += 2
+            quote -> return i + 1
+            else -> i++
+        }
+    }
+    return line.length
 }
 
 private fun lineOffsets(source: String, index: TextIndex, line: Int): Pair<Int, Int>? {
@@ -167,42 +214,35 @@ private fun lineOffsets(source: String, index: TextIndex, line: Int): Pair<Int, 
     return start to end
 }
 
+/**
+ * Single-pass O(N) balanced-brace scan over [docSpan] to locate the `{@link ...}` / `{@linkplain ...}`
+ * tag containing [offset], tolerating nested inline tags (e.g. `{@link Helper {@code h}}`) and
+ * unclosed earlier `{@link` fragments without quadratic rescanning.
+ */
 private fun findLinkTargetAtOffset(source: String, docSpan: DocCommentSpan, offset: Int): LinkTargetMatch? {
-    var searchFrom = docSpan.contentStart
-    while (searchFrom < docSpan.contentEnd) {
-        val tagStart = source.indexOf(LINK_TAG, searchFrom)
-        if (tagStart < 0 || tagStart >= docSpan.contentEnd) return null
-        val afterKeyword = matchLinkTagKeywordEnd(source, tagStart, docSpan.contentEnd)
-        val closeBrace = afterKeyword?.let { findTagCloseBrace(source, it, docSpan.contentEnd) }
-        if (afterKeyword != null && closeBrace != null && offset in afterKeyword until closeBrace) {
-            return extractTargetToken(source, afterKeyword, closeBrace, offset, docSpan.isTripleSlash)
+    val openBraces = ArrayDeque<Int>()
+    for (i in docSpan.contentStart until docSpan.contentEnd) {
+        val ch = source[i]
+        if (ch == '{') {
+            openBraces.addLast(i)
+        } else if (ch == '}' && openBraces.isNotEmpty()) {
+            val openIdx = openBraces.removeLast()
+            val afterKeyword = if (offset in openIdx until i) matchLinkTagKeywordEnd(source, openIdx, i) else null
+            if (afterKeyword != null && offset in afterKeyword until i) {
+                return extractTargetToken(source, afterKeyword, i, offset, docSpan.isTripleSlash)
+            }
         }
-        searchFrom = closeBrace?.plus(1) ?: afterKeyword ?: (tagStart + LINK_TAG.length)
     }
     return null
 }
 
 private fun matchLinkTagKeywordEnd(source: String, tagStart: Int, limit: Int): Int? {
-    val keywordEnd = if (source.startsWith(LINKPLAIN_TAG, tagStart)) {
-        tagStart + LINKPLAIN_TAG.length
-    } else {
-        tagStart + LINK_TAG.length
+    val keywordEnd = when {
+        source.startsWith(LINKPLAIN_TAG, tagStart) -> tagStart + LINKPLAIN_TAG.length
+        source.startsWith(LINK_TAG, tagStart) -> tagStart + LINK_TAG.length
+        else -> return null
     }
     return keywordEnd.takeIf { it < limit && source[it].isWhitespace() }
-}
-
-private fun findTagCloseBrace(source: String, start: Int, limit: Int): Int? {
-    var depth = 1
-    for (i in start until limit) {
-        when (source[i]) {
-            '{' -> depth++
-            '}' -> {
-                depth--
-                if (depth == 0) return i
-            }
-        }
-    }
-    return null
 }
 
 private fun extractTargetToken(
@@ -279,7 +319,7 @@ private object DocLinkReferenceParser {
         val hashIndex = normalized.indexOf('#')
         if (hashIndex < 0) {
             return normalized
-                .takeIf { QUALIFIER_REGEX.matches(it) }
+                .takeIf(::isValidGroovyQualifier)
                 ?.let {
                     DocLinkReference(
                         qualifier = it,
@@ -292,7 +332,7 @@ private object DocLinkReferenceParser {
 
         val qualifier = normalized.substring(0, hashIndex).takeIf { it.isNotEmpty() }
         val memberPart = normalized.substring(hashIndex + 1)
-        val qualifierValid = qualifier == null || QUALIFIER_REGEX.matches(qualifier)
+        val qualifierValid = qualifier == null || isValidGroovyQualifier(qualifier)
         val parsedMember = if (qualifierValid && memberPart.isNotEmpty()) parseMemberPart(memberPart) else null
         return parsedMember?.let { (memberName, params) ->
             DocLinkReference(
@@ -305,13 +345,29 @@ private object DocLinkReferenceParser {
         }
     }
 
+    private fun isValidGroovyQualifier(qualifier: String): Boolean =
+        qualifier.isNotEmpty() && qualifier.split('.').all(::isValidGroovyIdentifier)
+
+    private fun isValidGroovyIdentifier(name: String): Boolean {
+        if (name.isEmpty()) return false
+        val firstCp = name.codePointAt(0)
+        if (!Character.isJavaIdentifierStart(firstCp)) return false
+        var i = Character.charCount(firstCp)
+        while (i < name.length) {
+            val cp = name.codePointAt(i)
+            if (!Character.isJavaIdentifierPart(cp)) return false
+            i += Character.charCount(cp)
+        }
+        return true
+    }
+
     private fun parseMemberPart(memberPart: String): Pair<String, List<String>?>? {
         val parenIndex = memberPart.indexOf('(')
         if (parenIndex < 0) {
-            return memberPart.takeIf { IDENTIFIER_REGEX.matches(it) }?.let { it to null }
+            return memberPart.takeIf(::isValidGroovyIdentifier)?.let { it to null }
         }
         val name = memberPart.substring(0, parenIndex)
-        if (!memberPart.endsWith(')') || !IDENTIFIER_REGEX.matches(name)) return null
+        if (!memberPart.endsWith(')') || !isValidGroovyIdentifier(name)) return null
 
         val rawParams = memberPart.substring(parenIndex + 1, memberPart.length - 1).trim()
         val parsedParams = if (rawParams.isEmpty()) {

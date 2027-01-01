@@ -71,7 +71,7 @@ class JenkinsCronInjectedHoverTest {
             assertContains(pollSchedule, "15 minutes")
             assertTrue(poll.semanticNotes.any { it.value.contains("Hash (H) spreads execution") })
 
-            val complex = assertNotNull(hoverCron("triggers { cron('H(0-29)/10 9-17 * * MON-FRI') }", "H(0-29)"))
+            val complex = assertNotNull(hoverCron("triggers { cron('H(0-29)/10 9-17 * * 1-5') }", "H(0-29)"))
             val complexSchedule = complex.semanticNotes.single { it.label == "Schedule" }.value
             assertContains(complexSchedule, "10 minutes")
             assertContains(complexSchedule, "09:00")
@@ -81,25 +81,25 @@ class JenkinsCronInjectedHoverTest {
         }
 
     @Test
-    fun `multi-line triple-quoted cron with TZ header and comments is parsed accurately`(): Unit = runTest {
-        val code = """
-            triggers {
-                cron('''
-                    # Nightly build in Eastern Time
-                    TZ=America/New_York
-                    H 4 * * 1-5
-                    H 12 * * 6,7
-                ''')
-            }
-        """.trimIndent()
+    fun `multi-line triple-quoted cron with TZ header on first line and comments is parsed accurately`(): Unit =
+        runTest {
+            val code = """
+                triggers {
+                    cron('''TZ=America/New_York
+                        # Nightly build in Eastern Time
+                        H 4 * * 1-5
+                        H 12 * * 6,7
+                    ''')
+                }
+            """.trimIndent()
 
-        val model = assertNotNull(hoverCron(code, "H 4 * * 1-5"))
-        assertEquals("cron", model.provenance?.tags?.single()?.label)
-        assertEquals("`America/New_York`", model.semanticNotes.single { it.label == "Timezone" }.value)
-        val schedule = model.semanticNotes.single { it.label == "Schedule" }.value
-        assertContains(schedule, "04:00")
-        assertContains(schedule, "12:00")
-    }
+            val model = assertNotNull(hoverCron(code, "H 4 * * 1-5"))
+            assertEquals("cron", model.provenance?.tags?.single()?.label)
+            assertEquals("`America/New_York`", model.semanticNotes.single { it.label == "Timezone" }.value)
+            val schedule = model.semanticNotes.single { it.label == "Schedule" }.value
+            assertContains(schedule, "04:00")
+            assertContains(schedule, "12:00")
+        }
 
     @Test
     fun `invalid field count, out-of-range hour, bad step, and invalid alias produce invalid cron cards`(): Unit =
@@ -156,36 +156,102 @@ class JenkinsCronInjectedHoverTest {
     }
 
     @Test
-    fun `strict ASCII digits, boundary checks, MON-SUN, hourly wording, and stepped hour ranges`(): Unit = runTest {
-        val invalidInputs = listOf(
-            "+0 4 * * *",
-            "*/+5 * * * *",
-            "\u0660 4 * * *",
-            "H(50-10) * * * *",
-            "H/0 * * * *",
-            "0/0 * * * *",
-            "60 4 * * *",
-            "0 4 32 * *",
-            "0 4 * 13 *",
-            "0 4 * * 8",
-        )
-        for (expr in invalidInputs) {
-            val res = assertNotNull(hoverCron("triggers { cron('$expr') }", expr), "Expected card for $expr")
-            assertEquals("invalid cron", res.provenance?.tags?.single()?.label, "Expected invalid for $expr")
+    fun `strict ASCII digits, boundary checks, Jenkins step rules, hash step 1, and numeric-only fields`(): Unit =
+        runTest {
+            val invalidInputs = listOf(
+                "+0 4 * * *",
+                "*/+5 * * * *",
+                "\u0660 4 * * *",
+                "H(50-10) * * * *",
+                "H/0 * * * *",
+                "H(0-5)/10 * * * *",
+                "0/0 * * * *",
+                "5/10 * * * *",
+                "60 4 * * *",
+                "0 4 32 * *",
+                "0 4 * 13 *",
+                "0 4 * * 8",
+                "0 4 * * MON-FRI",
+                "0 4 * JAN *",
+                "@DAILY",
+            )
+            for (expr in invalidInputs) {
+                val res = assertNotNull(hoverCron("triggers { cron('$expr') }", expr), "Expected card for $expr")
+                assertEquals("invalid cron", res.provenance?.tags?.single()?.label, "Expected invalid for $expr")
+            }
+
+            val monSun = assertNotNull(hoverCron("triggers { cron('0 4 * * 1-7') }", "1-7"))
+            assertEquals("cron", monSun.provenance?.tags?.single()?.label)
+            assertContains(monSun.semanticNotes.single { it.label == "Schedule" }.value, "Mon–Sun")
+
+            val wideWildcardStep = assertNotNull(hoverCron("triggers { cron('*/100 * * * *') }", "*/100"))
+            assertEquals("cron", wideWildcardStep.provenance?.tags?.single()?.label)
+
+            val rangeStep = assertNotNull(hoverCron("triggers { cron('5-59/10 * * * *') }", "5-59/10"))
+            assertEquals("cron", rangeStep.provenance?.tags?.single()?.label)
+
+            val exactHashWidth = assertNotNull(hoverCron("triggers { cron('H(0-5)/6 * * * *') }", "H(0-5)/6"))
+            assertEquals("cron", exactHashWidth.provenance?.tags?.single()?.label)
+
+            val hourly = assertNotNull(hoverCron("triggers { cron('0 * * * *') }", "0 *"))
+            assertEquals("At minute 00, every hour", hourly.semanticNotes.single { it.label == "Schedule" }.value)
+
+            val hashStepOne = assertNotNull(hoverCron("triggers { cron('H/1 * * * *') }", "H/1"))
+            assertEquals(
+                "At hashed minute, every hour",
+                hashStepOne.semanticNotes.single { it.label == "Schedule" }.value,
+            )
+
+            val hashHourStepOne = assertNotNull(hoverCron("triggers { cron('0 H/1 * * *') }", "H/1"))
+            assertEquals(
+                "At minute 00, at a hashed hour, every day",
+                hashHourStepOne.semanticNotes.single { it.label == "Schedule" }.value,
+            )
+
+            val wildcardStepOne = assertNotNull(hoverCron("triggers { cron('*/1 * * * *') }", "*/1"))
+            assertEquals("Every minute", wildcardStepOne.semanticNotes.single { it.label == "Schedule" }.value)
+
+            val steppedHour = assertNotNull(hoverCron("triggers { cron('0 9-17/2 * * *') }", "9-17/2"))
+            val steppedSchedule = steppedHour.semanticNotes.single { it.label == "Schedule" }.value
+            assertContains(steppedSchedule, "09:00")
+            assertContains(steppedSchedule, "17:59")
+            assertContains(steppedSchedule, "2 hours")
         }
 
-        val monSun = assertNotNull(hoverCron("triggers { cron('0 4 * * MON-SUN') }", "MON-SUN"))
-        assertEquals("cron", monSun.provenance?.tags?.single()?.label)
-        assertContains(monSun.semanticNotes.single { it.label == "Schedule" }.value, "Mon–Sun")
+    @Test
+    fun `TZ placement and TimeZone validation, Groovy escapes, and parenthesis-free named spec`(): Unit = runTest {
+        val estTz = assertNotNull(hoverCron("triggers { cron('TZ=EST\\n@daily') }", "@daily"))
+        assertEquals("cron", estTz.provenance?.tags?.single()?.label)
+        assertEquals("`EST`", estTz.semanticNotes.single { it.label == "Timezone" }.value)
 
-        val hourly = assertNotNull(hoverCron("triggers { cron('0 * * * *') }", "0 *"))
-        assertEquals("At minute 00, every hour", hourly.semanticNotes.single { it.label == "Schedule" }.value)
+        val offsetTz = assertNotNull(hoverCron("triggers { cron('TZ=+05:30\\n@daily') }", "@daily"))
+        assertEquals("invalid cron", offsetTz.provenance?.tags?.single()?.label)
 
-        val steppedHour = assertNotNull(hoverCron("triggers { cron('0 9-17/2 * * *') }", "9-17/2"))
-        val steppedSchedule = steppedHour.semanticNotes.single { it.label == "Schedule" }.value
-        assertContains(steppedSchedule, "09:00")
-        assertContains(steppedSchedule, "17:59")
-        assertContains(steppedSchedule, "2 hours")
+        val commentBeforeTz = assertNotNull(hoverCron("triggers { cron('# comment\\nTZ=UTC\\n@daily') }", "@daily"))
+        assertEquals("invalid cron", commentBeforeTz.provenance?.tags?.single()?.label)
+
+        val blankBeforeTz = assertNotNull(hoverCron("triggers { cron('\\nTZ=UTC\\n@daily') }", "@daily"))
+        assertEquals("invalid cron", blankBeforeTz.provenance?.tags?.single()?.label)
+
+        val dupTz = assertNotNull(hoverCron("triggers { cron('TZ=UTC\\nTZ=EST\\n@daily') }", "@daily"))
+        assertEquals("invalid cron", dupTz.provenance?.tags?.single()?.label)
+
+        val afterSchedTz = assertNotNull(hoverCron("triggers { cron('@daily\\nTZ=UTC') }", "@daily"))
+        assertEquals("invalid cron", afterSchedTz.provenance?.tags?.single()?.label)
+
+        // Groovy `\s` and octal `\110` ('H') escapes
+        val slashS = assertNotNull(hoverCron("""triggers { cron('H\s4\s*\s*\s*') }""", "4"))
+        assertEquals("cron", slashS.provenance?.tags?.single()?.label)
+        assertContains(slashS.semanticNotes.single { it.label == "Schedule" }.value, "04:00")
+
+        val octalH = assertNotNull(hoverCron("""triggers { cron('\110 4 * * *') }""", "110"))
+        assertEquals("cron", octalH.provenance?.tags?.single()?.label)
+        assertContains(octalH.semanticNotes.single { it.label == "Schedule" }.value, "04:00")
+
+        // Parenthesis-free named call `cron spec: '...'`
+        val unparenSpec = assertNotNull(hoverCron("triggers { cron spec: 'H 4 * * *' }", "H 4"))
+        assertEquals("cron", unparenSpec.provenance?.tags?.single()?.label)
+        assertNull(hoverCron("triggers { cron\nspec: 'H 4 * * *' }", "H 4"))
     }
 
     @Test

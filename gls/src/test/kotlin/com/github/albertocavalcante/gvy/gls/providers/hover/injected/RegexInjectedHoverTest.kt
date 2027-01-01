@@ -190,4 +190,47 @@ class RegexInjectedHoverTest {
         val err = model.semanticNotes.single { it.label == "Syntax error" }.value
         assertFalse(err.contains("](https://evil.example)"), "Markdown link must be neutralized: $err")
     }
+
+    @Test
+    fun `unicode escapes in slashy and dollar-slashy strings decode before compiling`(): Unit = runTest {
+        val slashy = assertNotNull(hoverRegex("""def p = ~/\u0028a\u0029/""", "u0028"))
+        assertEquals("Valid regex · 1 capturing group", slashy.semanticNotes.single { it.label == "Status" }.value)
+
+        val dollarSlashy = assertNotNull(hoverRegex("""def p = ~$/\u0028a\u0029/$""", "u0028"))
+        assertEquals(
+            "Valid regex · 1 capturing group",
+            dollarSlashy.semanticNotes.single { it.label == "Status" }.value,
+        )
+
+        val escapedBackslash = assertNotNull(hoverRegex("""def p = ~/\\u0028a\\u0029/""", "u0028"))
+        assertEquals("Valid regex", escapedBackslash.semanticNotes.single { it.label == "Status" }.value)
+    }
+
+    @Test
+    fun `COMMENTS mode ignores comments for named groups and nesting while respecting scopes and classes`(): Unit =
+        runTest {
+            val commentedGroup = assertNotNull(
+                hoverRegex("def p = ~/(?x)# (?<fake>x)\n(?<real>a)/", "real"),
+            )
+            val status = commentedGroup.semanticNotes.single { it.label == "Status" }.value
+            assertContains(status, "`real`")
+            assertFalse(status.contains("`fake`"), "Commented named group must be ignored: $status")
+            assertContains(commentedGroup.semanticNotes.single { it.label == "Flags" }.value, "comments")
+
+            val commentedBracketDeep = "def p = ~/(?x)# [\n" + "(".repeat(70) + ")".repeat(70) + "/"
+            val deepModel = assertNotNull(hoverRegex(commentedBracketDeep, "((("))
+            assertEquals("regex", deepModel.provenance?.tags?.single()?.label)
+            assertContains(deepModel.semanticNotes.single { it.label == "Status" }.value, "nesting")
+
+            val scoped = assertNotNull(hoverRegex("def p = ~/(?x:(?<in>a))# (?<after>b)/", "after"))
+            val scopedStatus = scoped.semanticNotes.single { it.label == "Status" }.value
+            assertContains(scopedStatus, "`in`")
+            assertContains(scopedStatus, "`after`")
+
+            val escapedHashInClass = assertNotNull(hoverRegex("""def p = ~/(?x)[\#](?<ok>a)/""", "ok"))
+            assertContains(escapedHashInClass.semanticNotes.single { it.label == "Status" }.value, "`ok`")
+
+            val commentedCharClass = assertNotNull(hoverRegex("def p = ~/(?x)[a# comment\n](?<ok>a)/", "ok"))
+            assertContains(commentedCharClass.semanticNotes.single { it.label == "Status" }.value, "`ok`")
+        }
 }

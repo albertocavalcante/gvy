@@ -60,7 +60,11 @@ private data class RegexTarget(
     val pattern: String?,
 )
 
-private data class RegexStructure(val namedGroups: List<String>, val flags: List<String>)
+private data class RegexScanResult(
+    val exceedsMaxDepth: Boolean,
+    val namedGroups: List<String>,
+    val flags: List<String>,
+)
 
 private fun resolveRegexTarget(context: InjectedHoverContext): RegexTarget? {
     val source = context.sourceText
@@ -124,41 +128,48 @@ private fun classifyPrecedingOperator(context: InjectedHoverContext, literalStar
 
 private fun buildRegexHoverModel(target: RegexTarget, range: Range): HoverModel {
     val pattern = target.pattern
-    val skipReason = when {
-        pattern == null || pattern.length > RegexInjectedHover.MAX_REGEX_PATTERN_LENGTH ->
-            "Validation skipped (pattern exceeds ${RegexInjectedHover.MAX_REGEX_PATTERN_LENGTH} chars)"
-        exceedsNestingDepth(pattern, MAX_REGEX_NESTING_DEPTH) ->
-            "Validation skipped (pattern nesting exceeds $MAX_REGEX_NESTING_DEPTH levels)"
-        else -> null
+    if (pattern == null || pattern.length > RegexInjectedHover.MAX_REGEX_PATTERN_LENGTH) {
+        return skippedValidationCard(
+            target.preview,
+            "Validation skipped (pattern exceeds ${RegexInjectedHover.MAX_REGEX_PATTERN_LENGTH} chars)",
+            range,
+        )
     }
-    if (skipReason != null || pattern == null) {
-        return skippedValidationCard(target.preview, skipReason.orEmpty(), range)
+    val scan = RegexPatternScanner.scan(pattern, MAX_REGEX_NESTING_DEPTH)
+    if (scan.exceedsMaxDepth) {
+        return skippedValidationCard(
+            target.preview,
+            "Validation skipped (pattern nesting exceeds $MAX_REGEX_NESTING_DEPTH levels)",
+            range,
+        )
     }
+    return compileAndBuildCard(target.preview, pattern, scan, range)
+}
 
+private fun compileAndBuildCard(preview: String, pattern: String, scan: RegexScanResult, range: Range): HoverModel {
     val compiled = try {
         Pattern.compile(pattern)
     } catch (e: PatternSyntaxException) {
         return HoverModel(
             kind = HoverSymbolKind.LITERAL_CONTEXTUAL,
             provenance = ProvenanceHeader(tags = listOf(ProvenanceTag("invalid regex", BadgeTone.WARNING))),
-            signature = SignatureBlock(target.preview, language = "regex"),
+            signature = SignatureBlock(preview, language = "regex"),
             semanticNotes = listOf(SemanticNote("Syntax error", sanitizePatternError(e))),
             range = range,
         )
     }
 
     val groupCount = compiled.matcher("").groupCount()
-    val structure = inspectRegexStructure(pattern)
     val notes = buildList {
-        add(SemanticNote("Status", formatValidStatus(groupCount, structure.namedGroups)))
-        if (structure.flags.isNotEmpty()) {
-            add(SemanticNote("Flags", structure.flags.joinToString(", ")))
+        add(SemanticNote("Status", formatValidStatus(groupCount, scan.namedGroups)))
+        if (scan.flags.isNotEmpty()) {
+            add(SemanticNote("Flags", scan.flags.joinToString(", ")))
         }
     }
     return HoverModel(
         kind = HoverSymbolKind.LITERAL_CONTEXTUAL,
         provenance = ProvenanceHeader(tags = listOf(ProvenanceTag("regex", BadgeTone.TYPE_ACCENT))),
-        signature = SignatureBlock(target.preview, language = "regex"),
+        signature = SignatureBlock(preview, language = "regex"),
         semanticNotes = notes,
         range = range,
     )
@@ -191,140 +202,181 @@ private fun sanitizePatternError(exception: PatternSyntaxException): String {
     return if (exception.index >= 0) "$safe near index ${exception.index}" else safe
 }
 
-private fun exceedsNestingDepth(pattern: String, maxDepth: Int): Boolean {
-    var parenDepth = 0
-    var charClassDepth = 0
-    var i = 0
-    while (i < pattern.length) {
-        val ch = pattern[i]
-        when {
-            ch == '\\' -> i = advanceEscape(pattern, i)
-            charClassDepth > 0 && ch == '[' -> {
-                charClassDepth++
-                i = advanceCharClassStart(pattern, i)
-            }
-            charClassDepth > 0 && ch == ']' -> {
-                charClassDepth--
-                i++
-            }
-            charClassDepth > 0 -> i++
-            ch == '[' -> {
-                charClassDepth = 1
-                i = advanceCharClassStart(pattern, i)
-            }
-            ch == '(' -> {
-                parenDepth++
-                i++
-            }
-            ch == ')' -> {
-                parenDepth = (parenDepth - 1).coerceAtLeast(0)
-                i++
-            }
-            else -> i++
-        }
-        if (parenDepth > maxDepth || charClassDepth > maxDepth) return true
-    }
-    return false
-}
-
-private fun inspectRegexStructure(pattern: String): RegexStructure {
-    val namedGroups = LinkedHashSet<String>()
-    val flags = LinkedHashSet<String>()
-    var charClassDepth = 0
-    var i = 0
-    while (i < pattern.length) {
-        val ch = pattern[i]
-        when {
-            ch == '\\' -> i = advanceEscape(pattern, i)
-            charClassDepth > 0 && ch == '[' -> {
-                charClassDepth++
-                i = advanceCharClassStart(pattern, i)
-            }
-            charClassDepth > 0 && ch == ']' -> {
-                charClassDepth--
-                i++
-            }
-            charClassDepth > 0 -> i++
-            ch == '[' -> {
-                charClassDepth = 1
-                i = advanceCharClassStart(pattern, i)
-            }
-            ch == '(' && i + 1 < pattern.length && pattern[i + 1] == '?' -> {
-                i = parseGroupPrefix(pattern, i + 2, namedGroups, flags)
-            }
-            else -> i++
-        }
-    }
-    return RegexStructure(namedGroups.toList(), flags.toList())
-}
-
-private fun advanceEscape(pattern: String, slashIndex: Int): Int {
-    if (slashIndex + 1 >= pattern.length) return pattern.length
-    if (pattern[slashIndex + 1] == 'Q') {
-        val quoteEnd = pattern.indexOf("\\E", slashIndex + 2)
-        return if (quoteEnd < 0) pattern.length else quoteEnd + 2
-    }
-    return slashIndex + 2
-}
-
-private fun advanceCharClassStart(pattern: String, openBracket: Int): Int {
-    var i = openBracket + 1
-    if (i < pattern.length && pattern[i] == '^') i++
-    if (i < pattern.length && pattern[i] == ']') i++
-    return i
-}
-
-private fun parseGroupPrefix(
-    pattern: String,
-    afterQuestion: Int,
-    namedGroups: MutableSet<String>,
-    flags: MutableSet<String>,
-): Int {
-    if (afterQuestion >= pattern.length) return afterQuestion
-    if (pattern[afterQuestion] == '<') {
-        return parseNamedGroup(pattern, afterQuestion + 1, namedGroups)
-    }
-    return parseEmbeddedFlags(pattern, afterQuestion, flags)
-}
-
-private fun parseNamedGroup(pattern: String, nameStart: Int, namedGroups: MutableSet<String>): Int {
-    if (nameStart >= pattern.length) return nameStart
-    val first = pattern[nameStart]
-    // Lookbehinds `(?<=...)` and `(?<!...)` are not named capturing groups.
-    if (first == '=' || first == '!') return nameStart + 1
-    val closeAngle = pattern.indexOf('>', nameStart)
-    if (closeAngle <= nameStart) return nameStart
-    val name = pattern.substring(nameStart, closeAngle)
-    if (name.all { it.isLetterOrDigit() }) {
-        namedGroups += name
-    }
-    return closeAngle + 1
-}
-
-private fun parseEmbeddedFlags(pattern: String, start: Int, flags: MutableSet<String>): Int {
-    var i = start
-    var negating = false
-    val discovered = mutableListOf<String>()
-    while (i < pattern.length) {
-        val ch = pattern[i]
-        when {
-            ch == ')' || ch == ':' -> {
-                flags.addAll(discovered)
-                return i + 1
-            }
-            ch == '-' -> {
-                negating = true
-                i++
-            }
-            ch in EMBEDDED_FLAG_NAMES || ch == 'd' || ch == 'U' -> {
-                if (!negating) EMBEDDED_FLAG_NAMES[ch]?.let(discovered::add)
-                i++
-            }
-            else -> return start
-        }
-    }
-    return start
-}
-
 private fun truncateText(text: String, maxLength: Int): String =
     if (text.length > maxLength) "${text.take(maxLength)}…" else text
+
+/**
+ * Single-pass Java regex scanner shared by the nesting-depth guard and metadata extraction.
+ *
+ * Tracks escapes (`\Q...\E`), nested character classes (`charClassDepth`), and scoped `(?x)` /
+ * `(?-x)` / `(?x:...)` / `(?-x:...)` COMMENTS mode so unescaped `# ...` comments (outside
+ * escapes and quoted sections) never spoof named groups, flags, or nesting depth.
+ */
+private object RegexPatternScanner {
+
+    private data class ParsedFlags(
+        val endIndex: Int,
+        val isScopedGroup: Boolean,
+        val enabledFlags: List<String>,
+        val commentsModeOverride: Boolean?,
+    )
+
+    private class State(val maxDepth: Int) {
+        var commentsMode: Boolean = false
+        var charClassDepth: Int = 0
+        val groupCommentsStack = ArrayDeque<Boolean>()
+        val namedGroups = LinkedHashSet<String>()
+        val flags = LinkedHashSet<String>()
+
+        fun exceedsDepth(): Boolean = groupCommentsStack.size > maxDepth || charClassDepth > maxDepth
+
+        fun pushGroup() {
+            groupCommentsStack.addLast(commentsMode)
+        }
+
+        fun popGroup() {
+            if (groupCommentsStack.isNotEmpty()) {
+                commentsMode = groupCommentsStack.removeLast()
+            }
+        }
+    }
+
+    fun scan(pattern: String, maxDepth: Int): RegexScanResult {
+        val state = State(maxDepth)
+        var i = 0
+        while (i < pattern.length) {
+            i = step(pattern, i, state)
+            if (state.exceedsDepth()) {
+                return RegexScanResult(exceedsMaxDepth = true, namedGroups = emptyList(), flags = emptyList())
+            }
+        }
+        return RegexScanResult(
+            exceedsMaxDepth = false,
+            namedGroups = state.namedGroups.toList(),
+            flags = state.flags.toList(),
+        )
+    }
+
+    private fun step(pattern: String, index: Int, state: State): Int {
+        val ch = pattern[index]
+        return when {
+            ch == '\\' -> advanceEscape(pattern, index)
+            // In Java Pattern.COMMENTS (`(?x)`), unescaped `#` starts a line comment even inside `[...]`.
+            state.commentsMode && ch == '#' -> skipRegexCommentLine(pattern, index)
+            state.charClassDepth > 0 -> stepInsideCharClass(pattern, index, ch, state)
+            ch == '[' -> {
+                state.charClassDepth = 1
+                advanceCharClassStart(pattern, index)
+            }
+            ch == '(' -> stepOpenParen(pattern, index, state)
+            ch == ')' -> {
+                state.popGroup()
+                index + 1
+            }
+            else -> index + 1
+        }
+    }
+
+    private fun stepInsideCharClass(pattern: String, index: Int, ch: Char, state: State): Int = when (ch) {
+        '[' -> {
+            state.charClassDepth++
+            advanceCharClassStart(pattern, index)
+        }
+        ']' -> {
+            state.charClassDepth--
+            index + 1
+        }
+        else -> index + 1
+    }
+
+    private fun stepOpenParen(pattern: String, openIndex: Int, state: State): Int {
+        if (pattern.getOrNull(openIndex + 1) != '?') {
+            state.pushGroup()
+            return openIndex + 1
+        }
+        val afterQuestion = openIndex + 2
+        if (pattern.getOrNull(afterQuestion) == '<') {
+            state.pushGroup()
+            return parseNamedGroup(pattern, afterQuestion + 1, state.namedGroups)
+        }
+        val parsedFlags = parseEmbeddedFlags(pattern, afterQuestion)
+        if (parsedFlags != null) {
+            if (parsedFlags.isScopedGroup) state.pushGroup()
+            state.flags.addAll(parsedFlags.enabledFlags)
+            parsedFlags.commentsModeOverride?.let { state.commentsMode = it }
+            return parsedFlags.endIndex
+        }
+        state.pushGroup()
+        return afterQuestion
+    }
+
+    private fun advanceEscape(pattern: String, slashIndex: Int): Int {
+        if (slashIndex + 1 >= pattern.length) return pattern.length
+        if (pattern[slashIndex + 1] == 'Q') {
+            val quoteEnd = pattern.indexOf("\\E", slashIndex + 2)
+            return if (quoteEnd < 0) pattern.length else quoteEnd + 2
+        }
+        return slashIndex + 2
+    }
+
+    private fun advanceCharClassStart(pattern: String, openBracket: Int): Int {
+        var i = openBracket + 1
+        if (i < pattern.length && pattern[i] == '^') i++
+        if (i < pattern.length && pattern[i] == ']') i++
+        return i
+    }
+
+    private fun skipRegexCommentLine(pattern: String, hashIndex: Int): Int {
+        var i = hashIndex + 1
+        while (i < pattern.length && pattern[i] != '\n' && pattern[i] != '\r') i++
+        return if (i < pattern.length) i + 1 else pattern.length
+    }
+
+    private fun parseNamedGroup(pattern: String, nameStart: Int, namedGroups: MutableSet<String>): Int {
+        val first = pattern.getOrNull(nameStart) ?: return nameStart
+        // Lookbehinds `(?<=...)` and `(?<!...)` are not named capturing groups.
+        if (first == '=' || first == '!') return nameStart + 1
+        val closeAngle = pattern.indexOf('>', nameStart)
+        if (closeAngle <= nameStart) return nameStart
+        val name = pattern.substring(nameStart, closeAngle)
+        if (name.all { it.isLetterOrDigit() }) {
+            namedGroups += name
+        }
+        return closeAngle + 1
+    }
+
+    private fun parseEmbeddedFlags(pattern: String, start: Int): ParsedFlags? {
+        var i = start
+        var negating = false
+        var sawFlagOrDash = false
+        val discovered = mutableListOf<String>()
+        var commentsOverride: Boolean? = null
+
+        while (i < pattern.length) {
+            val ch = pattern[i]
+            when {
+                ch == ')' || ch == ':' -> {
+                    val isValid = sawFlagOrDash || ch == ':'
+                    return if (isValid) {
+                        ParsedFlags(i + 1, isScopedGroup = ch == ':', discovered, commentsOverride)
+                    } else {
+                        null
+                    }
+                }
+                ch == '-' -> {
+                    negating = true
+                    sawFlagOrDash = true
+                    i++
+                }
+                ch in EMBEDDED_FLAG_NAMES || ch == 'd' || ch == 'U' -> {
+                    sawFlagOrDash = true
+                    if (!negating) EMBEDDED_FLAG_NAMES[ch]?.let(discovered::add)
+                    if (ch == 'x') commentsOverride = !negating
+                    i++
+                }
+                else -> return null
+            }
+        }
+        return null
+    }
+}
