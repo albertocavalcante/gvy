@@ -67,7 +67,7 @@ private fun GenericsType.displayText(depth: Int): String {
     val concrete = type?.takeUnless { isPlaceholder || isWildcard || upperBounds != null || lower != null }
     if (concrete != null) return concrete.displayNameWithArguments(depth)
     if (isWildcard && upperBounds == null && lower == null) return "?"
-    val upper = upperBounds?.filter { it.name != "java.lang.Object" }.orEmpty()
+    val upper = upperBounds?.filter { it.isGenericsPlaceHolder || it.name != "java.lang.Object" }.orEmpty()
     return buildString {
         append(name)
         if (upper.isNotEmpty()) {

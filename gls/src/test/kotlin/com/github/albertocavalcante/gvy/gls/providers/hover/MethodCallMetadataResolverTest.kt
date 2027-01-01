@@ -36,6 +36,7 @@ class MethodCallMetadataResolverTest {
         every { methodTarget } returns null
         every { getNodeMetaData<Any>("targetMethod") } returns null
         every { isSpreadSafe } returns false
+        every { genericsTypes } returns null
     }
 
     private lateinit var classpathService: ClasspathService

@@ -51,7 +51,8 @@ private fun buildConstructorContextHeader(
         else -> constructed.redirect()
     }
     val hasGenerics = !target.genericsTypes.isNullOrEmpty()
-    val superClass = target.superClass?.takeIf { ConstructorHeaderFormatter.shouldShowSuperClass(target, it) }
+    val superClass = (target.getUnresolvedSuperClass(false) ?: target.superClass)
+        ?.takeIf { ConstructorHeaderFormatter.shouldShowSuperClass(target, it) }
     val interfaces = ConstructorHeaderFormatter.visibleInterfaces(target)
     val isSubtyped = superClass != null || interfaces.isNotEmpty()
     val isSpecialOrAnonymous = isSuperCall || isThisCall || isAnonymous
@@ -83,14 +84,16 @@ fun visibleConstructors(
     callerClass: ClassNode? = null,
     isSuperCall: Boolean = false,
     isThisCall: Boolean = false,
+    isAnonymousSubclass: Boolean = false,
 ): List<MethodNode> = try {
     val target = owner.redirect()
     val samePackage = callerClass != null &&
         callerClass.redirect().packageName.orEmpty() == target.packageName.orEmpty()
     val sameNest = callerClass != null && isSameOuterNest(callerClass.redirect(), target)
+    val allowProtected = isSuperCall || isAnonymousSubclass
     target.declaredConstructors.orEmpty()
         .filter { ctor ->
-            !ctor.isSynthetic && isConstructorAccessible(ctor, isThisCall, isSuperCall, samePackage, sameNest)
+            !ctor.isSynthetic && isConstructorAccessible(ctor, isThisCall, allowProtected, samePackage, sameNest)
         }
         .map(::stripSyntheticOuterParam)
 } catch (_: LinkageError) {
@@ -153,14 +156,14 @@ fun resolveMapConstructorProperties(constructed: ClassNode, call: ConstructorCal
 private fun isConstructorAccessible(
     ctor: ConstructorNode,
     isThisCall: Boolean,
-    isSuperCall: Boolean,
+    allowProtected: Boolean,
     samePackage: Boolean,
     sameNest: Boolean,
 ): Boolean = when {
     ctor.isPublic -> true
     isThisCall || sameNest -> true
     ctor.isPrivate -> false
-    ctor.isProtected -> isSuperCall || samePackage
+    ctor.isProtected -> allowProtected || samePackage
     else -> samePackage
 }
 
@@ -183,6 +186,9 @@ private fun stripSyntheticOuterParam(ctor: MethodNode): MethodNode {
     if (ownParams.size == ctor.parameters.size) return ctor
     return ConstructorNode(ctor.modifiers, ownParams, ctor.exceptions, ctor.code).apply {
         declaringClass = ctor.declaringClass
+        genericsTypes = ctor.genericsTypes
+        ctor.annotations.orEmpty().forEach(::addAnnotation)
+        setSourcePosition(ctor)
     }
 }
 
@@ -209,9 +215,11 @@ private fun findWritablePropertyType(owner: ClassNode, name: String): ClassNode?
     val setterName = if (name.isNotEmpty()) "set${name.replaceFirstChar { it.uppercaseChar() }}" else null
     val chain = sequenceOf(owner) + owner.superClassChain().map { it.redirect() }
     return chain.firstNotNullOfOrNull { cls ->
-        cls.getProperty(name)?.takeUnless { it.isStatic }?.type
-            ?: cls.getDeclaredField(name)?.takeUnless { it.isStatic }?.type
-            ?: setterName?.let { findPublicSetterParamType(cls, it) }
+        setterName?.let { findPublicSetterParamType(cls, it) }
+            ?: cls.getProperty(name)
+                ?.takeUnless { it.isStatic || Modifier.isFinal(it.modifiers) || it.field?.isFinal == true }
+                ?.type
+            ?: cls.getDeclaredField(name)?.takeUnless { it.isStatic || it.isFinal }?.type
     }
 }
 

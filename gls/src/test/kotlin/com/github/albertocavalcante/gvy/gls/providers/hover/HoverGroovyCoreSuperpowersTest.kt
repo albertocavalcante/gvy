@@ -282,8 +282,9 @@ class HoverGroovyCoreSuperpowersTest {
         suspend fun assertTightTypeHover(marker: String, token: String, expectedInCard: String) {
             val lineIdx = source.lines().indexOfFirst { marker in it }
             val line = source.lines()[lineIdx]
-            val startCol = line.indexOf(token)
-            assertTrue(startCol >= 0, "Token '$token' not found in '$line'")
+            val markerStart = line.indexOf(marker)
+            val startCol = line.indexOf(token, startIndex = markerStart)
+            assertTrue(startCol >= 0, "Token '$token' not found in '$line' after '$marker'")
             val hover = hover(source, Position(lineIdx, startCol + 1))
             val markdown = hover.contents.right.value
             assertContains(

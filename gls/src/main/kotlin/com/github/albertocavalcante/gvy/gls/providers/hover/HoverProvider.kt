@@ -242,10 +242,12 @@ class HoverProvider(
     }
 
     private suspend fun resolveHostHover(index: TextIndex, position: Position, request: HoverRenderRequest): Hover? {
+        val codePointPos = checkNotNull(index.codePointPosition(position))
+        val groovyPosition = codePointPos.toGroovyPosition()
         val currentModule = module(request.documentUri, request.snapshot)
-        if (currentModule != null && findImportNodeAtLine(currentModule, position.line) == null) {
+        if (currentModule != null && findImportNodeAtLine(currentModule, codePointPos.line) == null) {
             val offset = index.offsetOf(position)
-            val typeHit = findTypeTokenAt(currentModule, request.sourceText, offset, position.line + 1)
+            val typeHit = findTypeTokenAt(currentModule, request.sourceText, offset, codePointPos.line + 1)
             if (typeHit != null) {
                 val targetType = enrichExternalClassNode(typeHit.type)
                 val tightRange = Range(index.positionOf(typeHit.startOffset), index.positionOf(typeHit.endOffset))
@@ -254,7 +256,6 @@ class HoverProvider(
                 }
             }
         }
-        val groovyPosition = checkNotNull(index.codePointPosition(position)).toGroovyPosition()
         val node = resolveHoverNode(request.documentUri, groovyPosition, request.snapshot)
         if (node == null || !node.isHoverable()) return null
         return createHoverContent(node, request)?.apply {

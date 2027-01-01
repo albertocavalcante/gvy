@@ -56,8 +56,9 @@ internal object ExpressionNodeRenderer {
         node: VariableExpression,
         moduleNode: ModuleNode?,
         semantics: GroovySemantics,
+        loadClassFileNode: ((String) -> ClassNode?)? = null,
     ): HoverModel {
-        val special = moduleNode?.let { renderSpecialVariableModel(node, it, semantics) }
+        val special = moduleNode?.let { renderSpecialVariableModel(node, it, semantics, loadClassFileNode) }
         if (special != null) return special
 
         return if (!node.type.isDynamic() || node.declaresObject()) {
@@ -79,8 +80,15 @@ internal object ExpressionNodeRenderer {
         node: VariableExpression,
         moduleNode: ModuleNode,
         semantics: GroovySemantics,
+        loadClassFileNode: ((String) -> ClassNode?)?,
     ): HoverModel? {
-        val traitInfo = detectCompositeTraitBinding(node, moduleNode) { expr ->
+        val traitInfo = detectCompositeTraitBinding(
+            variable = node,
+            moduleNode = moduleNode,
+            resolveReceiverClass = { expr ->
+                resolveBaseReceiverClassForTrait(expr, moduleNode, semantics, loadClassFileNode)
+            },
+        ) { expr ->
             resolveBaseExprTypeForTrait(expr, moduleNode, semantics)
         }
         if (traitInfo != null) return renderCompositeTraitCard(traitInfo, variableName = node.name)
@@ -94,6 +102,7 @@ internal object ExpressionNodeRenderer {
         node: DeclarationExpression,
         moduleNode: ModuleNode?,
         semantics: GroovySemantics,
+        loadClassFileNode: ((String) -> ClassNode?)? = null,
     ): HoverModel {
         if (node.isMultipleAssignmentDeclaration) {
             return renderDestructuringDeclaration(node, moduleNode, semantics)
@@ -103,7 +112,12 @@ internal object ExpressionNodeRenderer {
         val name = varExpr?.name ?: "unknown"
 
         if (varExpr != null && varExpr.isDynamicTyped) {
-            detectCompositeTraitExpression(node.rightExpression) { expr ->
+            detectCompositeTraitExpression(
+                node = node.rightExpression,
+                resolveReceiverClass = { expr ->
+                    resolveBaseReceiverClassForTrait(expr, moduleNode, semantics, loadClassFileNode)
+                },
+            ) { expr ->
                 resolveBaseExprTypeForTrait(expr, moduleNode, semantics)
             }?.let { return renderCompositeTraitCard(it, variableName = name) }
         }
@@ -317,6 +331,19 @@ internal fun resolveBaseExprTypeForTrait(
         is SemanticType.Dynamic, is SemanticType.Unknown, is SemanticType.Null -> null
         else -> SemanticTypeFormatter.formatForHover(type)
     }
+}
+
+internal fun resolveBaseReceiverClassForTrait(
+    expression: Expression,
+    moduleNode: ModuleNode?,
+    semantics: GroovySemantics,
+    loadClassFileNode: ((String) -> ClassNode?)? = null,
+): ClassNode? {
+    if (!ClassHelper.isDynamicTyped(expression.type)) {
+        return expression.type.redirect()
+    }
+    val fqn = (moduleNode?.let { semantics.resolveType(expression, it) } as? SemanticType.Known)?.fqn ?: return null
+    return moduleNode.classes.find { it.name == fqn } ?: loadClassFileNode?.invoke(fqn)
 }
 
 private fun buildDynamicLocalModel(name: String, type: SemanticType): HoverModel {

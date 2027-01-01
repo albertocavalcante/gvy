@@ -378,7 +378,8 @@ class HoverGroovyCoreHelpersTest {
         fun tokenAt(marker: String, token: String): Pair<String, String> {
             val lineIdx = source.lines().indexOfFirst { marker in it }
             val line = source.lines()[lineIdx]
-            val col = line.indexOf(token)
+            val markerStart = line.indexOf(marker)
+            val col = line.indexOf(token, startIndex = markerStart)
             val lineStart = source.lines().take(lineIdx).sumOf { it.length + 1 }
             val offset = lineStart + col + 1
             val hit = assertNotNull(

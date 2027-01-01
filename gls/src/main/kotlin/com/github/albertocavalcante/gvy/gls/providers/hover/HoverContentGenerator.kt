@@ -81,7 +81,17 @@ class HoverContentGenerator(
             displayNode.isDeclarationNode() -> renderDeclarationNode(displayNode)
             displayNode.isExpressionNode() -> renderExpressionNode(displayNode, moduleNode, model, sourceText)
             displayNode.isMetadataNode() -> renderMetadataNode(displayNode)
-            else -> detectCompositeTraitExpression(displayNode) { expr ->
+            else -> detectCompositeTraitExpression(
+                node = displayNode,
+                resolveReceiverClass = { expr ->
+                    resolveBaseReceiverClassForTrait(
+                        expr,
+                        moduleNode,
+                        semantics,
+                        methodCallMetadataResolver?.let { it::loadClassFileNode },
+                    )
+                },
+            ) { expr ->
                 resolveBaseExprTypeForTrait(expr, moduleNode, semantics)
             }?.let { ExpressionNodeRenderer.renderCompositeTraitCard(it) } ?: defaultRender(displayNode)
         }
@@ -109,21 +119,23 @@ class HoverContentGenerator(
         moduleNode: ModuleNode?,
         model: GroovyAstModel?,
         sourceText: String?,
-    ): HoverModel? = when (node) {
-        is ClassExpression -> renderClassExpression(node)
-        is VariableExpression -> renderVariableExpression(node, moduleNode, semantics)
-        is DeclarationExpression -> renderDeclarationExpression(node, moduleNode, semantics)
-        is MethodCallExpression ->
-            renderMethodCallExpression(node, moduleNode, methodCallMetadataResolver, model, semantics)
-        is ConstructorCallExpression ->
-            renderConstructorCallExpression(node, model, methodCallMetadataResolver?.let { it::loadClassFileNode })
-        is PropertyExpression -> renderPropertyExpression(node, moduleNode, semantics, model)
-        is BinaryExpression -> renderBinaryExpression(node)
-        is ClosureExpression -> renderClosureExpression(node)
-        is ListExpression, is MapExpression -> null
-        is ConstantExpression -> renderConstantExpression(node, model, sourceText)
-        is GStringExpression -> renderGStringExpression(node, model)
-        else -> defaultRender(node)
+    ): HoverModel? {
+        val binaryLoader = methodCallMetadataResolver?.let { it::loadClassFileNode }
+        return when (node) {
+            is ClassExpression -> renderClassExpression(node)
+            is VariableExpression -> renderVariableExpression(node, moduleNode, semantics, binaryLoader)
+            is DeclarationExpression -> renderDeclarationExpression(node, moduleNode, semantics, binaryLoader)
+            is MethodCallExpression ->
+                renderMethodCallExpression(node, moduleNode, methodCallMetadataResolver, model, semantics)
+            is ConstructorCallExpression -> renderConstructorCallExpression(node, model, binaryLoader)
+            is PropertyExpression -> renderPropertyExpression(node, moduleNode, semantics, model)
+            is BinaryExpression -> renderBinaryExpression(node)
+            is ClosureExpression -> renderClosureExpression(node)
+            is ListExpression, is MapExpression -> null
+            is ConstantExpression -> renderConstantExpression(node, model, sourceText)
+            is GStringExpression -> renderGStringExpression(node, model)
+            else -> defaultRender(node)
+        }
     }
 
     private fun renderClassExpression(node: ClassExpression): HoverModel =

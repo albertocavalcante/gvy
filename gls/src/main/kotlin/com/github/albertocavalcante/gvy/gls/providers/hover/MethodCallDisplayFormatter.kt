@@ -46,7 +46,17 @@ internal object MethodCallDisplayFormatter {
         semantics: GroovySemantics? = null,
     ): HoverModel {
         if (semantics != null) {
-            detectCompositeTraitExpression(node) { expr ->
+            detectCompositeTraitExpression(
+                node = node,
+                resolveReceiverClass = { expr ->
+                    resolveBaseReceiverClassForTrait(
+                        expr,
+                        moduleNode,
+                        semantics,
+                        methodCallMetadataResolver?.let { it::loadClassFileNode },
+                    )
+                },
+            ) { expr ->
                 resolveBaseExprTypeForTrait(expr, moduleNode, semantics)
             }?.let { return ExpressionNodeRenderer.renderCompositeTraitCard(it) }
         }
@@ -253,6 +263,7 @@ private fun resolveTargetConstructor(
         callerClass = callerClass,
         isSuperCall = node.isSuperCall,
         isThisCall = node.isThisCall,
+        isAnonymousSubclass = node.isUsingAnonymousInnerClass,
     )
     if (candidates.isEmpty()) return@reflectSafely null
     val arguments = extractConstructorCallArguments(node)

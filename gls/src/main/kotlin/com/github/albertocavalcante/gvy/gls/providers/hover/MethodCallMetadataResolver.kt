@@ -19,14 +19,17 @@ import com.github.albertocavalcante.gvy.gls.utils.rethrowIfCancellationOrError
 import com.github.albertocavalcante.gvy.semantics.Receiver
 import com.github.albertocavalcante.gvy.semantics.SemanticType
 import com.github.albertocavalcante.gvy.semantics.native.GroovySemantics
+import com.github.albertocavalcante.gvy.semantics.native.HoverCallSite
 import com.github.albertocavalcante.gvy.semantics.native.attachInferredTypeArguments
 import com.github.albertocavalcante.gvy.semantics.native.countDistinctMethodOverloads
 import com.github.albertocavalcante.gvy.semantics.native.defaultHoverDisplayModifiers
-import com.github.albertocavalcante.gvy.semantics.native.extractCallArguments
+import com.github.albertocavalcante.gvy.semantics.native.extractCallSite
 import com.github.albertocavalcante.gvy.semantics.native.formatSubstitutedExtensionSignature
 import com.github.albertocavalcante.gvy.semantics.native.formatSubstitutedMethodSignature
 import com.github.albertocavalcante.gvy.semantics.native.hasDynamicOrSpreadArgument
+import com.github.albertocavalcante.gvy.semantics.native.hasSpreadArgument
 import com.github.albertocavalcante.gvy.semantics.native.matchDecompiledMethod
+import com.github.albertocavalcante.gvy.semantics.native.methodArityRange
 import com.github.albertocavalcante.gvy.semantics.native.methodOverloadKey
 import com.github.albertocavalcante.gvy.semantics.receiverOf
 import org.codehaus.groovy.ast.ClassHelper
@@ -104,8 +107,9 @@ class MethodCallMetadataResolver(
         val evidence = receiverFor(call, moduleNode, model)
         val receiver = resolveReceiverNode(call, moduleNode, evidence) ?: return null
         val arguments = (call.arguments as? TupleExpression)?.expressions ?: return null
+        val callSite = HoverCallSite(arguments, extractCallSite(call).explicitTypeArguments)
         return CandidateResolver(this, classpathService, gdkProvider)
-            .collect(evidence.isStatic, receiver, arguments, name, maxCandidates)
+            .collect(evidence.isStatic, receiver, callSite, name, maxCandidates)
     }
 
     private fun resolveAttachedTarget(
@@ -117,14 +121,15 @@ class MethodCallMetadataResolver(
         val base = target.toHoverMetadata()
         val evidence = receiverFor(call, moduleNode, model)
         val receiver = resolveReceiverNode(call, moduleNode, evidence)
-        val arguments = extractCallArguments(call)
+        val callSite = extractCallSite(call)
         val substituted = if (receiver != null) {
             formatSubstitutedMethodSignature(
                 method = target,
                 receiver = receiver,
-                arguments = arguments,
+                arguments = callSite.arguments,
                 displayModifiers = defaultHoverDisplayModifiers(target),
                 maxLineLength = HOVER_SIGNATURE_MAX_LINE_LENGTH,
+                explicitTypeArguments = callSite.explicitTypeArguments,
             )
         } else {
             base.signature
@@ -141,7 +146,8 @@ class MethodCallMetadataResolver(
     ): MethodMetadata? {
         val receiver = resolveReceiverNode(call, moduleNode, evidence) ?: return null
         val arguments = (call.arguments as? TupleExpression)?.expressions ?: return null
-        return resolveOnReceiver(evidence.isStatic, receiver, arguments, name)
+        val callSite = HoverCallSite(arguments, extractCallSite(call).explicitTypeArguments)
+        return resolveOnReceiver(evidence.isStatic, receiver, callSite, name)
     }
 
     private fun resolveReceiverNode(
@@ -166,7 +172,7 @@ class MethodCallMetadataResolver(
     private fun resolveOnReceiver(
         staticCall: Boolean,
         receiver: ClassNode,
-        arguments: List<Expression>,
+        callSite: HoverCallSite,
         name: String,
     ): MethodMetadata? {
         // Source ASTs retain defaults and Groovydoc. Binary members use the reflected snapshot below,
@@ -176,27 +182,27 @@ class MethodCallMetadataResolver(
         val methods = receiver.takeIf { sourceReceiver }?.methodsSafe(name).orEmpty().filter {
             !staticCall || it.isStatic
         }
-        val nativeMatches = HoverMethodSelection.select(receiver, methods, arguments)
+        val nativeMatches = HoverMethodSelection.select(receiver, methods, callSite.arguments)
         // Current source, including its inherited methods, shadows binary outputs with the same class name.
         return when {
             nativeMatches.isNotEmpty() -> nativeMatches.singleOrNull()?.takeIf { it.isPublic }?.let { selected ->
                 val publicCount = countDistinctMethodOverloads(methods.filter { it.isPublic })
                 selected.toHoverMetadata(
                     receiver = receiver,
-                    arguments = arguments,
+                    callSite = callSite,
                     otherOverloadCount = (publicCount - 1).coerceAtLeast(0),
                 )
             }
             sourceReceiver && staticCall -> null
-            sourceReceiver -> resolveExtension(receiver, arguments, name)
-            else -> resolveExternal(staticCall, receiver, arguments, name)
+            sourceReceiver -> resolveExtension(receiver, callSite, name)
+            else -> resolveExternal(staticCall, receiver, callSite, name)
         }
     }
 
     private fun resolveExternal(
         staticCall: Boolean,
         receiver: ClassNode,
-        arguments: List<Expression>,
+        callSite: HoverCallSite,
         name: String,
     ): MethodMetadata? {
         val reflected = classpathService.getMethods(receiver.name).filter {
@@ -210,7 +216,7 @@ class MethodCallMetadataResolver(
             metadataType(receiver) ?: return null
         }
         val reflectedNodes = reflected.map { toMethodNode(it, matchingReceiver) ?: return null }
-        val reflectedMatches = HoverMethodSelection.select(matchingReceiver, reflectedNodes, arguments)
+        val reflectedMatches = HoverMethodSelection.select(matchingReceiver, reflectedNodes, callSite.arguments)
         return when {
             reflectedMatches.isNotEmpty() -> reflectedMatches.singleOrNull()?.let { selected ->
                 val chosen = reflected[reflectedNodes.indexOf(selected)]
@@ -218,22 +224,23 @@ class MethodCallMetadataResolver(
                 toMethodMetadata(
                     method = chosen,
                     receiver = receiver,
-                    arguments = arguments,
+                    callSite = callSite,
                     otherOverloadCount = (distinctCount - 1).coerceAtLeast(0),
                 )
             }
 
             staticCall -> null
-            else -> resolveExtension(matchingReceiver, arguments, name)
+            else -> resolveExtension(matchingReceiver, callSite, name)
         }
     }
 
-    private fun resolveExtension(receiver: ClassNode, arguments: List<Expression>, name: String): MethodMetadata? {
+    private fun resolveExtension(receiver: ClassNode, callSite: HoverCallSite, name: String): MethodMetadata? {
         val extensions = gdkProvider.getQualifiedMethodsForType(receiver.name).filter { it.display.name == name }
         val extensionNodes = extensions.map {
             methodNode(it.display.name, it.qualifiedParameters, receiver, Modifier.PUBLIC) ?: return null
         }
-        val extension = HoverMethodSelection.select(receiver, extensionNodes, arguments).singleOrNull() ?: return null
+        val extension = HoverMethodSelection.select(receiver, extensionNodes, callSite.arguments)
+            .singleOrNull() ?: return null
         val chosen = extensions[extensionNodes.indexOf(extension)]
         val distinctCount = extensions.distinctBy { it.qualifiedParameters }.size
         val sourceParameterTypes = listOf(chosen.selfType) + chosen.qualifiedParameters
@@ -242,7 +249,7 @@ class MethodCallMetadataResolver(
             method = chosen.display,
             sourceParameterTypes = sourceParameterTypes,
             receiver = receiver,
-            arguments = arguments,
+            callSite = callSite,
         )
         return chosen.display.toMethodMetadata(
             sourceParameterTypes = sourceParameterTypes,
@@ -316,10 +323,10 @@ class MethodCallMetadataResolver(
     internal fun toMethodMetadata(
         method: ReflectedMethod,
         receiver: ClassNode,
-        arguments: List<Expression>,
+        callSite: HoverCallSite,
         otherOverloadCount: Int = 0,
     ): MethodMetadata {
-        val decompiledSignature = decompileReflectedMethodSignature(classpathService, method, receiver, arguments)
+        val decompiledSignature = decompileReflectedMethodSignature(classpathService, method, receiver, callSite)
         val signature = decompiledSignature ?: run {
             val formattedParams = method.displayParameters.mapIndexed { index, type ->
                 "$type ${method.parameterNames.getOrNull(index) ?: "arg$index"}"
@@ -349,7 +356,7 @@ private fun decompileReflectedMethodSignature(
     classpathService: ClasspathService,
     method: ReflectedMethod,
     receiver: ClassNode,
-    arguments: List<Expression>,
+    callSite: HoverCallSite,
 ): String? = reflectSafely({ "decompiling method ${method.declaringClass}.${method.name}" }, null) {
     val decompiledOwner = classpathService.loadClass(method.declaringClass)?.let(ClassFileClassNodes::of)
     val decompiledMethod = decompiledOwner?.let {
@@ -358,12 +365,13 @@ private fun decompileReflectedMethodSignature(
     formatSubstitutedMethodSignature(
         method = decompiledMethod,
         receiver = receiver,
-        arguments = arguments,
+        arguments = callSite.arguments,
         displayModifiers = defaultHoverDisplayModifiers(decompiledMethod),
         parameterNameOverrides = method.parameterNames,
         isVarArgsOverride = method.isVarArgs,
         showAnnotations = false,
         maxLineLength = HOVER_SIGNATURE_MAX_LINE_LENGTH,
+        explicitTypeArguments = callSite.explicitTypeArguments,
     )
 }
 
@@ -372,7 +380,7 @@ private fun resolveDecompiledExtensionSignature(
     method: GdkExtensionMethod,
     sourceParameterTypes: List<String>,
     receiver: ClassNode,
-    arguments: List<Expression>,
+    callSite: HoverCallSite,
 ): String? {
     val qualifiedOrigin = method.qualifiedOriginClass.takeIf { it.isNotBlank() } ?: return null
     return reflectSafely({ "substituting GDK extension $qualifiedOrigin.${method.name}" }, null) {
@@ -389,17 +397,18 @@ private fun resolveDecompiledExtensionSignature(
         formatSubstitutedExtensionSignature(
             extensionMethod = decompiledMethod,
             receiver = receiver,
-            arguments = arguments,
+            arguments = callSite.arguments,
             parameterNameOverrides = method.parameterNames,
             isVarArgsOverride = method.displayParameterTypes.lastOrNull()?.endsWith("...") == true,
             maxLineLength = HOVER_SIGNATURE_MAX_LINE_LENGTH,
+            explicitTypeArguments = callSite.explicitTypeArguments,
         )
     }
 }
 
 internal fun MethodNode.toHoverMetadata(
     receiver: ClassNode? = null,
-    arguments: List<Expression> = emptyList(),
+    callSite: HoverCallSite = HoverCallSite(),
     otherOverloadCount: Int = 0,
 ): MethodCallMetadataResolver.MethodMetadata {
     val extension = this as? ExtensionMethodNode
@@ -410,9 +419,10 @@ internal fun MethodNode.toHoverMetadata(
         formatSubstitutedMethodSignature(
             method = this,
             receiver = receiver,
-            arguments = arguments,
+            arguments = callSite.arguments,
             displayModifiers = displayModifiers,
             maxLineLength = HOVER_SIGNATURE_MAX_LINE_LENGTH,
+            explicitTypeArguments = callSite.explicitTypeArguments,
         )
     } else {
         SignatureFormatter.formatMethod(
@@ -443,15 +453,15 @@ private class CandidateResolver(
     fun collect(
         staticCall: Boolean,
         receiver: ClassNode,
-        arguments: List<Expression>,
+        callSite: HoverCallSite,
         name: String,
         maxCandidates: Int,
     ): MethodCallMetadataResolver.CandidateResolution? {
-        val isDynamic = hasDynamicOrSpreadArgument(arguments)
+        val isDynamic = hasDynamicOrSpreadArgument(callSite.arguments)
         return if (receiver.redirect().isPrimaryClassNode) {
-            collectSource(staticCall, receiver, arguments, name, isDynamic, maxCandidates)
+            collectSource(staticCall, receiver, callSite, name, isDynamic, maxCandidates)
         } else {
-            collectBinary(staticCall, receiver, arguments, name, isDynamic, maxCandidates)
+            collectBinary(staticCall, receiver, callSite, name, isDynamic, maxCandidates)
         }
     }
 
@@ -459,7 +469,7 @@ private class CandidateResolver(
     private fun collectSource(
         staticCall: Boolean,
         receiver: ClassNode,
-        arguments: List<Expression>,
+        callSite: HoverCallSite,
         name: String,
         isDynamic: Boolean,
         maxCandidates: Int,
@@ -472,10 +482,17 @@ private class CandidateResolver(
                     (!staticCall || it.isStatic)
             }
             .distinctBy(::methodOverloadKey)
-        val candidates = selectAmbiguousOrDynamic(receiver, publicMethods, arguments, isDynamic)
+        val candidates = selectAmbiguousOrDynamic(receiver, publicMethods, callSite.arguments, isDynamic)
         return when {
             candidates.isNotEmpty() -> {
-                val signatures = candidates.map { formatSubstitutedMethodSignature(it, receiver, arguments) }.distinct()
+                val signatures = candidates.map {
+                    formatSubstitutedMethodSignature(
+                        method = it,
+                        receiver = receiver,
+                        arguments = callSite.arguments,
+                        explicitTypeArguments = callSite.explicitTypeArguments,
+                    )
+                }.distinct()
                 MethodCallMetadataResolver.CandidateResolution(
                     receiver.ownerContainerName(),
                     signatures.take(maxCandidates),
@@ -483,7 +500,7 @@ private class CandidateResolver(
                 )
             }
             staticCall -> null
-            else -> collectExtensions(receiver, arguments, name, isDynamic, maxCandidates)
+            else -> collectExtensions(receiver, callSite, name, isDynamic, maxCandidates)
         }
     }
 
@@ -491,7 +508,7 @@ private class CandidateResolver(
     private fun collectBinary(
         staticCall: Boolean,
         receiver: ClassNode,
-        arguments: List<Expression>,
+        callSite: HoverCallSite,
         name: String,
         isDynamic: Boolean,
         maxCandidates: Int,
@@ -504,11 +521,11 @@ private class CandidateResolver(
         } else {
             resolver.metadataType(receiver) ?: return null
         }
-        val picked = pickBinary(reflected, matchingReceiver, arguments, isDynamic)
+        val picked = pickBinary(reflected, matchingReceiver, callSite.arguments, isDynamic)
         return when {
             picked.isNotEmpty() -> {
                 val signatures = picked.map {
-                    resolver.toMethodMetadata(it, receiver, arguments, otherOverloadCount = 0).signature
+                    resolver.toMethodMetadata(it, receiver, callSite, otherOverloadCount = 0).signature
                 }.distinct()
                 MethodCallMetadataResolver.CandidateResolution(
                     receiver.name,
@@ -517,7 +534,7 @@ private class CandidateResolver(
                 )
             }
             staticCall -> null
-            else -> collectExtensions(matchingReceiver, arguments, name, isDynamic, maxCandidates)
+            else -> collectExtensions(matchingReceiver, callSite, name, isDynamic, maxCandidates)
         }
     }
 
@@ -530,7 +547,16 @@ private class CandidateResolver(
         val reflectedNodes = reflected.mapNotNull { resolver.toMethodNode(it, matchingReceiver) }
         if (reflectedNodes.size != reflected.size || reflected.isEmpty()) return emptyList()
         return if (isDynamic) {
-            prioritizeByArity(reflected, arguments.size) { it.qualifiedParameters.size }
+            val hasSpread = hasSpreadArgument(arguments)
+            prioritizeByArity(reflected, arguments.size, hasSpread) { method ->
+                val max = if (method.isVarArgs) Int.MAX_VALUE else method.qualifiedParameters.size
+                val min = if (method.isVarArgs) {
+                    (method.qualifiedParameters.size - 1).coerceAtLeast(0)
+                } else {
+                    method.qualifiedParameters.size
+                }
+                min..max
+            }
         } else {
             val matches = HoverMethodSelection.select(matchingReceiver, reflectedNodes, arguments)
             if (matches.size > 1) matches.map { reflected[reflectedNodes.indexOf(it)] } else emptyList()
@@ -539,7 +565,7 @@ private class CandidateResolver(
 
     private fun collectExtensions(
         receiver: ClassNode,
-        arguments: List<Expression>,
+        callSite: HoverCallSite,
         name: String,
         isDynamic: Boolean,
         maxCandidates: Int,
@@ -547,13 +573,23 @@ private class CandidateResolver(
         val extensions = gdkProvider.getQualifiedMethodsForType(receiver.name).filter { it.display.name == name }
         if (extensions.isEmpty()) return null
         val picked = if (isDynamic) {
-            prioritizeByArity(extensions, arguments.size) { it.qualifiedParameters.size }
+            val hasSpread = hasSpreadArgument(callSite.arguments)
+            prioritizeByArity(extensions, callSite.arguments.size, hasSpread) { ext ->
+                val isVarArgs = ext.display.displayParameterTypes.lastOrNull()?.endsWith("...") == true
+                val max = if (isVarArgs) Int.MAX_VALUE else ext.qualifiedParameters.size
+                val min = if (isVarArgs) {
+                    (ext.qualifiedParameters.size - 1).coerceAtLeast(0)
+                } else {
+                    ext.qualifiedParameters.size
+                }
+                min..max
+            }
         } else {
             val nodes = extensions.mapNotNull {
                 resolver.methodNode(it.display.name, it.qualifiedParameters, receiver, Modifier.PUBLIC)
             }
             val matches = if (nodes.size == extensions.size) {
-                HoverMethodSelection.select(receiver, nodes, arguments)
+                HoverMethodSelection.select(receiver, nodes, callSite.arguments)
             } else {
                 emptyList()
             }
@@ -616,15 +652,30 @@ private fun selectAmbiguousOrDynamic(
     isDynamic: Boolean,
 ): List<MethodNode> {
     if (methods.isEmpty()) return emptyList()
-    if (isDynamic) return prioritizeByArity(methods, arguments.size) { it.parameters.size }
+    if (isDynamic) {
+        return prioritizeByArity(methods, arguments.size, hasSpreadArgument(arguments), ::methodArityRange)
+    }
     val matches = HoverMethodSelection.select(receiver, methods, arguments)
     return if (matches.size > 1) matches else emptyList()
 }
 
-private fun <T> prioritizeByArity(items: List<T>, arity: Int, paramCount: (T) -> Int): List<T> {
-    val exact = items.filter { paramCount(it) == arity }
-    val others = items.filter { paramCount(it) != arity }
-    return exact + others
+private fun <T> prioritizeByArity(
+    items: List<T>,
+    arity: Int,
+    hasSpread: Boolean,
+    arityRange: (T) -> IntRange,
+): List<T> {
+    val exact = items.filter { range -> arityRange(range).let { it.first == arity && it.last == arity } }
+    val compatible = items.filter { item ->
+        val range = arityRange(item)
+        arity in range && !(range.first == arity && range.last == arity)
+    }
+    return if (hasSpread) {
+        val incompatible = items.filter { arity !in arityRange(it) }
+        exact + compatible + incompatible
+    } else {
+        exact + compatible
+    }
 }
 
 private fun formatSignatureLine(prefix: String, formattedParams: List<String>): String {

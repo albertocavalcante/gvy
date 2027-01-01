@@ -229,9 +229,20 @@ private fun inferFromClassNode(node: ClassNode, index: Int): SemanticType? {
             typeArgs.getOrNull(index)?.let { genericsTypeToSemanticType(it, depth = 0) }
         fqn == "java.util.Map\$Entry" || fqn == "java.util.Map.Entry" ->
             if (index in 0..1) typeArgs.getOrNull(index)?.let { genericsTypeToSemanticType(it, depth = 0) } else null
-        isIterable && typeArgs.size == 1 ->
-            genericsTypeToSemanticType(typeArgs.single(), depth = 0)
+        isIterable -> inferIterableElementType(node, fqn, typeArgs)
         else -> null
+    }
+}
+
+private fun inferIterableElementType(node: ClassNode, fqn: String, typeArgs: Array<out GenericsType>): SemanticType? {
+    val fromHierarchy = resolveAncestorTypeArguments(node, "java.lang.Iterable").values.singleOrNull()
+    if (fromHierarchy != null) {
+        return classNodeToSemanticTypeWithGenerics(fromHierarchy, depth = 0)
+    }
+    return if (fqn in KNOWN_ITERABLE_FQNS && typeArgs.size == 1) {
+        genericsTypeToSemanticType(typeArgs.single(), depth = 0)
+    } else {
+        null
     }
 }
 
@@ -266,9 +277,14 @@ private fun classNodeToSemanticTypeWithGenerics(node: ClassNode, depth: Int): Se
     if (depth >= MAX_DESTRUCTURE_TYPE_DEPTH) return NativeTypeContext.fromClassNode(node)
     if (node.isArray) return SemanticType.Array(classNodeToSemanticTypeWithGenerics(node.componentType, depth + 1))
     val base = NativeTypeContext.fromClassNode(node)
-    if (base !is SemanticType.Known) return base
-    val args = node.genericsTypes?.mapNotNull { gt -> genericsTypeToSemanticType(gt, depth + 1) }.orEmpty()
-    return if (args.isEmpty()) base else SemanticType.Known(base.fqn, args)
+    val generics = node.genericsTypes
+    val rawOnly = base !is SemanticType.Known || generics.isNullOrEmpty() || node === node.redirect()
+    return if (rawOnly) {
+        base
+    } else {
+        val converted = generics.map { gt -> genericsTypeToSemanticType(gt, depth + 1) }
+        if (converted.any { it == null }) base else SemanticType.Known(base.fqn, converted.filterNotNull())
+    }
 }
 
 private fun Expression?.collectDeclaredVariables(): List<VariableExpression> = when (this) {

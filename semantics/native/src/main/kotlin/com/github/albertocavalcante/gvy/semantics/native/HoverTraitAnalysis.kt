@@ -10,6 +10,7 @@ import org.codehaus.groovy.ast.ASTNode
 import org.codehaus.groovy.ast.ClassHelper
 import org.codehaus.groovy.ast.ClassNode
 import org.codehaus.groovy.ast.CodeVisitorSupport
+import org.codehaus.groovy.ast.MethodNode
 import org.codehaus.groovy.ast.ModuleNode
 import org.codehaus.groovy.ast.expr.CastExpression
 import org.codehaus.groovy.ast.expr.ClassExpression
@@ -117,12 +118,15 @@ private fun collectHierarchyInterfaces(
  * Detects Groovy composite trait expressions (`base as TraitA`, `(base as TraitA) as TraitB`,
  * and `base.withTraits(TraitA, TraitB)`) and builds a clean composite signature.
  */
-fun detectCompositeTraitExpression(node: ASTNode, resolveBaseType: (Expression) -> String?): CompositeTraitInfo? =
-    when (node) {
-        is CastExpression -> detectTraitCoercion(node, resolveBaseType)
-        is MethodCallExpression -> detectWithTraitsCall(node, resolveBaseType)
-        else -> null
-    }
+fun detectCompositeTraitExpression(
+    node: ASTNode,
+    resolveReceiverClass: ((Expression) -> ClassNode?)? = null,
+    resolveBaseType: (Expression) -> String?,
+): CompositeTraitInfo? = when (node) {
+    is CastExpression -> detectTraitCoercion(node, resolveBaseType)
+    is MethodCallExpression -> detectWithTraitsCall(node, resolveReceiverClass, resolveBaseType)
+    else -> null
+}
 
 /**
  * Detects when [variable] refers to (or declares) a dynamically typed local variable initialized
@@ -131,12 +135,13 @@ fun detectCompositeTraitExpression(node: ASTNode, resolveBaseType: (Expression) 
 fun detectCompositeTraitBinding(
     variable: VariableExpression,
     moduleNode: ModuleNode?,
+    resolveReceiverClass: ((Expression) -> ClassNode?)? = null,
     resolveBaseType: (Expression) -> String?,
 ): CompositeTraitInfo? {
     val decl = findVariableDeclarationInModule(variable, moduleNode) ?: return null
     val left = decl.leftExpression as? VariableExpression ?: return null
     if (!left.isDynamicTyped) return null
-    return detectCompositeTraitExpression(decl.rightExpression, resolveBaseType)
+    return detectCompositeTraitExpression(decl.rightExpression, resolveReceiverClass, resolveBaseType)
 }
 
 private fun detectTraitCoercion(cast: CastExpression, resolveBaseType: (Expression) -> String?): CompositeTraitInfo? {
@@ -157,15 +162,19 @@ private fun detectTraitCoercion(cast: CastExpression, resolveBaseType: (Expressi
 
 private fun detectWithTraitsCall(
     call: MethodCallExpression,
+    resolveReceiverClass: ((Expression) -> ClassNode?)?,
     resolveBaseType: (Expression) -> String?,
 ): CompositeTraitInfo? {
     if (call.methodAsString != "withTraits") return null
     val args = (call.arguments as? TupleExpression)?.expressions.orEmpty()
     if (args.isEmpty() || !args.all { it is ClassExpression && it.type.isGroovyTrait() }) return null
-    val receiverType = call.objectExpression.type?.redirect()
+    val receiverType = (
+        call.objectExpression.type?.takeUnless { ClassHelper.isDynamicTyped(it) }
+            ?: resolveReceiverClass?.invoke(call.objectExpression)
+        )?.redirect()
     val hasCustomWithTraits = receiverType != null &&
         !ClassHelper.isDynamicTyped(receiverType) &&
-        hasDeclaredWithTraitsMethod(receiverType)
+        hasDeclaredWithTraitsMethod(receiverType, args.size)
     if (hasCustomWithTraits) return null
     val traits = args.map { (it as ClassExpression).type.displayName() }
     val baseType = resolveBaseExpressionType(call.objectExpression, resolveBaseType)
@@ -176,15 +185,39 @@ private fun detectWithTraitsCall(
     )
 }
 
-private fun hasDeclaredWithTraitsMethod(receiverType: ClassNode): Boolean = try {
+private fun hasDeclaredWithTraitsMethod(receiverType: ClassNode, argCount: Int): Boolean = try {
     receiverType.methodsSafe("withTraits").any { method ->
         val ownerName = method.declaringClass?.name
-        ownerName != "groovy.lang.GroovyObject" && ownerName != "java.lang.Object"
+        ownerName != "groovy.lang.GroovyObject" &&
+            ownerName != "java.lang.Object" &&
+            !method.isStatic &&
+            acceptsClassArguments(method, argCount)
     }
 } catch (_: LinkageError) {
     false
 } catch (_: TypeNotPresentException) {
     false
+}
+
+private fun acceptsClassArguments(method: MethodNode, argCount: Int): Boolean {
+    if (argCount !in methodArityRange(method)) return false
+    val params = method.parameters.orEmpty()
+    val hasVarargs = params.lastOrNull()?.let { it.type.isArray && it.isVarargs() } == true
+    val fixed = if (hasVarargs) params.dropLast(1) else params.toList()
+    val fixedOk = fixed.all { isClassCompatibleParam(it.type) }
+    val varargOk = !hasVarargs || isClassCompatibleParam(params.last().type.componentType)
+    return fixedOk && varargOk
+}
+
+private fun isClassCompatibleParam(type: ClassNode): Boolean {
+    val name = type.redirect().name
+    return ClassHelper.isDynamicTyped(type) ||
+        name == "java.lang.Object" ||
+        name == "java.lang.Class" ||
+        name == "java.io.Serializable" ||
+        name == "java.lang.reflect.Type" ||
+        name == "java.lang.reflect.AnnotatedElement" ||
+        name == "java.lang.reflect.GenericDeclaration"
 }
 
 private fun resolveBaseExpressionType(expression: Expression, resolveBaseType: (Expression) -> String?): String {

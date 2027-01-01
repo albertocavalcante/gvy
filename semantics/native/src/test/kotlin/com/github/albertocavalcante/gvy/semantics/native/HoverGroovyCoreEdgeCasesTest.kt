@@ -151,7 +151,7 @@ class HoverGroovyCoreEdgeCasesTest {
     }
 
     @Test
-    fun `matches bounded binary generic methods like EnumSet of and skips synthetic bridge methods`() {
+    fun `matches EnumSet of, preserves StringBuilder visibility bridges, and skips generic erasure bridges`() {
         val enumSetNode = decompileJdkClass(java.util.EnumSet::class.java)
         val ofMethod = matchDecompiledMethod(
             decompiledOwner = enumSetNode,
@@ -161,7 +161,23 @@ class HoverGroovyCoreEdgeCasesTest {
         )
         assertNotNull(ofMethod, "Expected EnumSet.of(E) to match erased java.lang.Enum")
 
+        val sbNode = decompileJdkClass(StringBuilder::class.java)
+        assertNotNull(
+            matchDecompiledMethod(sbNode, "length", emptyList(), isStatic = false),
+            "Visibility bridge StringBuilder.length() must still match",
+        )
+
         val bridgeOwner = ClassNode("Demo", Modifier.PUBLIC, ClassHelper.OBJECT_TYPE)
+        bridgeOwner.addMethod(
+            MethodNode(
+                "compareTo",
+                Modifier.PUBLIC,
+                ClassHelper.int_TYPE,
+                arrayOf(Parameter(ClassHelper.STRING_TYPE, "other")),
+                ClassNode.EMPTY_ARRAY,
+                null,
+            ),
+        )
         val bridge = MethodNode(
             "compareTo",
             Modifier.PUBLIC or Modifier.VOLATILE,
@@ -173,7 +189,7 @@ class HoverGroovyCoreEdgeCasesTest {
         bridgeOwner.addMethod(bridge)
         assertNull(
             matchDecompiledMethod(bridgeOwner, "compareTo", listOf("java.lang.Object"), isStatic = false),
-            "Bridge methods must not be matched",
+            "Generic erasure bridge must not be matched when non-bridge peer exists",
         )
     }
 

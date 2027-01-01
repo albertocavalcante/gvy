@@ -282,12 +282,164 @@ class HoverGroovyCoreEdgeCasesTest {
             )
         }
 
+    // -------------------------------------------------------------------------
+    // Codex Review Regressions (P1 #1-#2, P2 #3-#11)
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `preserves StringBuilder visibility bridges and handles ClassExpression and explicit method type args`(): Unit =
+        runBlocking {
+            val source = """
+                import java.util.Collections
+                class Util {
+                    static <T> T identity(T value) { value }
+                }
+                class Use {
+                    void run(StringBuilder sb) {
+                        sb.length()
+                        sb.charAt(0)
+                        sb.substring(1)
+                        Collections.singletonList(String)
+                        Util.<Object>identity('abc')
+                    }
+                }
+            """.trimIndent()
+
+            assertContains(hoverMarkdown(source, "sb.length()", "length"), "int length()")
+            assertContains(hoverMarkdown(source, "sb.charAt(0)", "charAt"), "char charAt(int")
+            assertContains(hoverMarkdown(source, "sb.substring(1)", "substring"), "String substring(int")
+
+            val singleton = hoverMarkdown(source, "Collections.singletonList(String)", "singletonList")
+            assertContains(singleton, "List<Class<String>> singletonList(Class<String>")
+
+            val explicit = hoverMarkdown(source, "Util.<Object>identity('abc')", "identity")
+            assertContains(explicit, "static Object identity(Object value)")
+        }
+
+    @Test
+    fun `bounds BigDecimal scientific constants and coerces declared field types on hover`(): Unit = runBlocking {
+        val source = """
+            class BigConsts {
+                static final BigDecimal AVOGADRO = 6.02e200
+                static final BigDecimal EXTREME = 1e1000000
+                static final long A = 1
+                static final long B = A << 33
+                static final String BAD = 20 + 22
+            }
+        """.trimIndent()
+
+        val avogadro = hoverMarkdown(source, "BigDecimal AVOGADRO", "AVOGADRO")
+        assertContains(avogadro, "6.02E+200")
+        assertFalse("00000000000000000000" in avogadro, avogadro)
+
+        val extreme = hoverMarkdown(source, "BigDecimal EXTREME", "EXTREME")
+        assertContains(extreme, "1E+1000000")
+
+        assertContains(hoverMarkdown(source, "long B = A << 33", "B"), "8589934592 (0x200000000)")
+        val bad = hoverMarkdown(source, "String BAD = 20 + 22", "BAD")
+        assertFalse("= 42" in bad, bad)
+    }
+
+    @Test
+    fun `handles Iterable hierarchy, wildcard Map, inferred custom withTraits, and super generics`(): Unit =
+        runBlocking {
+            val source = """
+                trait TraitA {}
+                class CustomHost {
+                    String withTraits(Object... args) { 'custom' }
+                }
+                class Foo<X> extends ArrayList<String> {}
+                class Box<X> {}
+                class Child extends Box<Integer> {
+                    Child() {}
+                }
+                class Use {
+                    void run(Foo<Integer> things, List<Map<?, Integer>> entries) {
+                        def (a, b) = things
+                        def (row, other) = entries
+                        def host = new CustomHost()
+                        def res = host.withTraits(TraitA)
+                        def child = new Child()
+                        println res
+                    }
+                }
+            """.trimIndent()
+
+            assertContains(hoverMarkdown(source, "def (a, b) = things", "a"), "String a")
+            val rowHover = hoverMarkdown(source, "def (row, other) = entries", "row")
+            assertContains(rowHover, "Map row")
+            assertFalse("Map<Integer>" in rowHover, rowHover)
+
+            val customCall = hoverMarkdown(source, "host.withTraits(TraitA)", "withTraits")
+            assertContains(customCall, "String withTraits")
+            assertFalse("CustomHost as TraitA" in customCall, customCall)
+
+            val customVar = hoverMarkdown(source, "println res", "res")
+            assertFalse("CustomHost as TraitA" in customVar, customVar)
+
+            val childCtor = hoverMarkdown(source, "new Child()", "Child")
+            assertContains(childCtor, "class Child extends Box&lt;Integer&gt;")
+        }
+
+    @Test
+    fun `excludes impossible arities from dynamic candidates and handles bare CR files for type tokens`(): Unit =
+        runBlocking {
+            val source = """
+                class Use {
+                    void run(String s, def i, List args) {
+                        s.toUpperCase(i, i)
+                        s.toUpperCase(*args)
+                    }
+                }
+            """.trimIndent()
+
+            val impossible = hoverMarkdown(source, "s.toUpperCase(i, i)", "toUpperCase")
+            assertFalse("**Candidates:**" in impossible, "Impossible arity must not list candidates:\n$impossible")
+
+            val spread = hoverMarkdown(source, "s.toUpperCase(*args)", "toUpperCase")
+            assertContains(spread, "**Candidates:**")
+
+            val bareCrSource = "class Order {}\rclass Use {\r    Order item\r}\r"
+            val hover = assertNotNull(hoverAt(bareCrSource, Position(2, 5)))
+            assertContains(hover.contents.right.value, "class Order")
+            assertEquals(Range(Position(2, 4), Position(2, 9)), hover.range)
+        }
+
+    @Test
+    fun `handles anonymous protected ctor, dependent type bounds, and initializer block type tokens`(): Unit =
+        runBlocking {
+            val source = """
+                import java.io.FilterInputStream
+                import java.io.InputStream
+                class Util {
+                    static <T, U extends T> U dependent(T seed) { null }
+                }
+                class Demo {
+                    static {
+                        List<String> staticNames = []
+                    }
+                    void run(InputStream stream) {
+                        def wrapped = new FilterInputStream(stream) {}
+                        Util.dependent('seed')
+                    }
+                }
+            """.trimIndent()
+
+            val anonProt = hoverMarkdown(source, "new FilterInputStream(stream)", "FilterInputStream")
+            assertContains(anonProt, "FilterInputStream(InputStream")
+
+            val dep = hoverMarkdown(source, "Util.dependent('seed')", "dependent")
+            assertContains(dep, "static <U extends String> U dependent(String seed)")
+
+            assertTightTypeHover(source, "List<String> staticNames", "String", "class String")
+        }
+
     private suspend fun assertTightTypeHover(source: String, marker: String, token: String, expectedInCard: String) {
         val lines = source.split("\r\n").let { if (it.size > 1) it else source.lines() }
         val lineIdx = lines.indexOfFirst { marker in it }
         assertTrue(lineIdx >= 0, "Marker '$marker' not found")
         val line = lines[lineIdx]
-        val startCol = line.indexOf(token)
+        val startCol = line.indexOf(token, startIndex = line.indexOf(marker))
         assertTrue(startCol >= 0, "Token '$token' not found in '$line'")
         val hover = assertNotNull(
             hoverAt(source, Position(lineIdx, startCol + 1)),

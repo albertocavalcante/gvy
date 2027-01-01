@@ -96,13 +96,8 @@ private class SourceLineTable(val text: String) {
         return line1Based in node.lineNumber..last
     }
 
-    private fun lineEndOffset(lineIdx: Int): Int {
-        val nextStart = if (lineIdx + 1 < lineStarts.size) lineStarts[lineIdx + 1] else text.length
-        var end = nextStart
-        if (end > lineStarts[lineIdx] && text[end - 1] == '\n') end--
-        if (end > lineStarts[lineIdx] && text[end - 1] == '\r') end--
-        return end
-    }
+    private fun lineEndOffset(lineIdx: Int): Int =
+        if (lineIdx + 1 < lineStarts.size) lineStarts[lineIdx + 1] - 1 else text.length
 
     private companion object {
         fun buildLineStarts(text: String): IntArray {
@@ -349,7 +344,17 @@ private class TypePositionCollector(
             found = helper.scanClassHeader(cls)
         }
         if (found == null) visitClassFields(cls)
+        if (found == null) visitClassInitializers(cls)
         if (found == null) visitClassMethods(cls)
+    }
+
+    private fun visitClassInitializers(cls: ClassNode) {
+        for (stmt in cls.objectInitializerStatements.orEmpty()) {
+            if (lines.containsLine(stmt, cursorLine1Based)) {
+                stmt.visit(this)
+                if (found != null) break
+            }
+        }
     }
 
     private fun visitClassFields(cls: ClassNode) {
@@ -365,7 +370,7 @@ private class TypePositionCollector(
 
     private fun visitClassMethods(cls: ClassNode) {
         val allMethods = (cls.methods.orEmpty() + cls.declaredConstructors.orEmpty()).filter {
-            it.lineNumber > 0 && lines.containsLine(it, cursorLine1Based)
+            (it.lineNumber > 0 && lines.containsLine(it, cursorLine1Based)) || it.name == "<clinit>"
         }
         for (method in allMethods) {
             visitSingleMethod(method, isConstructor = method.name == "<init>")
@@ -374,7 +379,9 @@ private class TypePositionCollector(
     }
 
     private fun visitSingleMethod(method: MethodNode, isConstructor: Boolean) {
-        scanMethodHeader(method, isConstructor)
+        if (method.name != "<clinit>") {
+            scanMethodHeader(method, isConstructor)
+        }
         if (found != null) return
         for (param in method.parameters.orEmpty()) {
             param.initialExpression?.visit(this)
@@ -573,7 +580,7 @@ private class TypeTokenScanner(
 
     private fun scanExtendsBounds(param: GenericsType, depth: Int): ResolvedTypeToken? {
         if (!consumeKeyword("extends")) return null
-        val bounds = param.upperBounds?.filter { it.name != "java.lang.Object" }.orEmpty()
+        val bounds = param.upperBounds?.takeIf { it.isNotEmpty() }?.toList() ?: listOf(ClassHelper.OBJECT_TYPE)
         var hit: ResolvedTypeToken? = null
         for (bound in bounds) {
             hit = scanType(bound, depth)
@@ -595,7 +602,7 @@ private class TypeTokenScanner(
     }
 
     private fun scanWildcardUpperBounds(arg: GenericsType, depth: Int): ResolvedTypeToken? {
-        val bounds = arg.upperBounds?.filter { it.name != "java.lang.Object" }.orEmpty()
+        val bounds = arg.upperBounds?.takeIf { it.isNotEmpty() }?.toList() ?: listOf(ClassHelper.OBJECT_TYPE)
         var hit: ResolvedTypeToken? = null
         for (bound in bounds) {
             hit = scanType(bound, depth)
@@ -814,48 +821,93 @@ private fun skipAllTrivia(text: String, start: Int, end: Int): Int {
 private fun skipTriviaStep(text: String, at: Int, end: Int): Int = when {
     text[at].isWhitespace() -> at + 1
     text.startsWith("/*", at) -> text.indexOf("*/", at + 2).let { if (it < 0) end else minOf(it + 2, end) }
-    text.startsWith("//", at) -> text.indexOf('\n', at + 2).let { if (it < 0) end else minOf(it + 1, end) }
+    text.startsWith("//", at) -> {
+        var pos = at + 2
+        while (pos < end && text[pos] != '\n' && text[pos] != '\r') pos++
+        minOf(pos + 1, end)
+    }
     else -> at
 }
 
 private fun skipTriviaOrStringStep(text: String, at: Int, end: Int): Int {
     val trivia = skipTriviaStep(text, at, end)
-    if (trivia > at) return trivia
-    val ch = text[at]
-    if (ch != '\'' && ch != '"') return at
-    val triple = at + TRIPLE_QUOTE_LEN <= end && text[at + 1] == ch && text[at + 2] == ch
-    return if (triple) {
-        skipTripleQuotedString(text, at + TRIPLE_QUOTE_LEN, end, ch)
-    } else {
-        skipQuotedString(text, at + 1, end, ch)
-    }
+    return if (trivia > at) trivia else GroovyStringSkipper.skip(text, at, end)
 }
 
-private fun skipTripleQuotedString(text: String, start: Int, end: Int, quote: Char): Int {
-    var pos = start
-    while (pos + TRIPLE_QUOTE_LEN <= end) {
-        if (text[pos] == '\\') {
-            pos += 2
-        } else if (text[pos] == quote && text[pos + 1] == quote && text[pos + 2] == quote) {
-            return pos + TRIPLE_QUOTE_LEN
+private object GroovyStringSkipper {
+    fun skip(text: String, at: Int, end: Int): Int = when (val ch = text[at]) {
+        '\'', '"' -> skipQuoteLiteral(text, at, end, ch)
+        '$' -> if (at + 1 < end && text[at + 1] == '/') skipDollarSlashy(text, at + 2, end) else at
+        '/' -> if (canStartSlashy(text, at)) skipSlashy(text, at + 1, end) ?: at else at
+        else -> at
+    }
+
+    private fun skipQuoteLiteral(text: String, at: Int, end: Int, quote: Char): Int {
+        val triple = at + TRIPLE_QUOTE_LEN <= end && text[at + 1] == quote && text[at + 2] == quote
+        return if (triple) {
+            skipTripleQuoted(text, at + TRIPLE_QUOTE_LEN, end, quote)
         } else {
-            pos++
+            skipQuoted(text, at + 1, end, quote)
         }
     }
-    return end
-}
 
-private fun skipQuotedString(text: String, start: Int, end: Int, quote: Char): Int {
-    var pos = start
-    while (pos < end) {
-        when (text[pos]) {
-            '\\' -> pos += 2
-            quote -> return pos + 1
-            '\n' -> return pos + 1
-            else -> pos++
+    private fun skipTripleQuoted(text: String, start: Int, end: Int, quote: Char): Int {
+        var pos = start
+        while (pos + TRIPLE_QUOTE_LEN <= end) {
+            if (text[pos] == '\\') {
+                pos += 2
+            } else if (text[pos] == quote && text[pos + 1] == quote && text[pos + 2] == quote) {
+                return pos + TRIPLE_QUOTE_LEN
+            } else {
+                pos++
+            }
         }
+        return end
     }
-    return end
+
+    private fun skipQuoted(text: String, start: Int, end: Int, quote: Char): Int {
+        var pos = start
+        while (pos < end) {
+            when (text[pos]) {
+                '\\' -> pos += 2
+                quote, '\n', '\r' -> return pos + 1
+                else -> pos++
+            }
+        }
+        return end
+    }
+
+    private fun canStartSlashy(text: String, at: Int): Boolean {
+        var prev = at - 1
+        while (prev >= 0 && (text[prev] == ' ' || text[prev] == '\t')) prev--
+        return prev < 0 || text[prev] in "(,=[{:?"
+    }
+
+    private fun skipSlashy(text: String, start: Int, end: Int): Int? {
+        var pos = start
+        while (pos < end) {
+            when (text[pos]) {
+                '\\' -> pos += 2
+                '/' -> return pos + 1
+                else -> pos++
+            }
+        }
+        return null
+    }
+
+    private fun skipDollarSlashy(text: String, start: Int, end: Int): Int {
+        var pos = start
+        while (pos < end) {
+            val isEscape = text[pos] == '$' && pos + 1 < end && (text[pos + 1] == '$' || text[pos + 1] == '/')
+            val isClose = text[pos] == '/' && pos + 1 < end && text[pos + 1] == '$'
+            when {
+                isEscape -> pos += 2
+                isClose -> return pos + 2
+                else -> pos++
+            }
+        }
+        return end
+    }
 }
 
 private fun findCharOutsideCommentsAndStrings(text: String, start: Int, end: Int, target: Char): Int? {

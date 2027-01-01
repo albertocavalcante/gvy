@@ -22,6 +22,7 @@ import org.codehaus.groovy.syntax.Types
 import java.lang.reflect.Modifier
 import java.math.BigDecimal
 import java.math.BigInteger
+import kotlin.math.abs
 
 private const val ACC_ENUM = 0x4000
 private const val SMALL_DECIMAL_MAX = 9L
@@ -29,6 +30,12 @@ private const val INT_SHIFT_MASK = 0x1f
 private const val LONG_SHIFT_MASK = 0x3f
 private const val RADIX_HEX = 16
 private const val HEX_ESCAPE_WIDTH = 4
+private const val MAX_BIGDECIMAL_PRECISION = 64
+private const val MAX_BIGDECIMAL_SCALE_DIFF = 64L
+private const val MAX_BIGDECIMAL_OP_SCALE = 1000L
+private const val MAX_PLAIN_DECIMAL_LENGTH = 32L
+private const val MAX_SCIENTIFIC_DECIMAL_LENGTH = 40
+private const val MAX_BIGINTEGER_BITS = 256
 
 private val BITWISE_OPS = setOf(
     Types.BITWISE_AND,
@@ -51,6 +58,13 @@ private val ARITHMETIC_OPS = setOf(
     Types.MULTIPLY,
     Types.DIVIDE,
     Types.MOD,
+)
+
+private val PRIMITIVE_INTEGRAL_TYPES = setOf(
+    ClassHelper.byte_TYPE,
+    ClassHelper.short_TYPE,
+    ClassHelper.int_TYPE,
+    ClassHelper.long_TYPE,
 )
 
 private val INTEGRAL_TARGET_TYPES = setOf(
@@ -78,9 +92,11 @@ object StaticConstantEvaluator {
         if (!isStaticFinalNonEnum(field)) return null
         val owner = field.declaringClass ?: field.owner
         val visited = hashSetOf(field)
-        val raw = evalExpr(field.initialExpression, owner, field.type, visited, depth = 0) ?: return null
-        val formatted = formatConstant(raw, field.type) ?: return null
-        return EvaluatedConstant(raw, formatted)
+        val coerced = evalExpr(field.initialExpression, owner, field.type, visited, depth = 0)
+            ?.let { ConstantFieldCoercion.coerce(it, field.type) }
+        return coerced?.let { value ->
+            formatConstant(value, field.type)?.let { EvaluatedConstant(value, it) }
+        }
     }
 
     fun evaluateProperty(property: PropertyNode): EvaluatedConstant? {
@@ -90,7 +106,8 @@ object StaticConstantEvaluator {
             evaluateField(backing)
         } else {
             val raw = evalExpr(property.initialExpression, property.declaringClass, property.type, HashSet(), depth = 0)
-            raw?.let { value -> formatConstant(value, property.type)?.let { EvaluatedConstant(value, it) } }
+            val coerced = raw?.let { ConstantFieldCoercion.coerce(it, property.type) }
+            coerced?.let { value -> formatConstant(value, property.type)?.let { EvaluatedConstant(value, it) } }
         }
     }
 
@@ -166,8 +183,8 @@ private fun evalCast(expr: CastExpression, owner: ClassNode?, visited: MutableSe
     }
     val numeric: Number? = when (inner) {
         is Number -> inner
-        is Char -> inner.code
-        is String -> if (inner.length == 1) inner[0].code else null
+        is Char -> if (expr.isCoerce) null else inner.code
+        is String -> if (!expr.isCoerce && inner.length == 1) inner[0].code else null
         else -> null
     }
     return numeric?.let { coerceToTarget(it, target) }
@@ -191,8 +208,8 @@ private fun evalBinary(
     visited: MutableSet<FieldNode>,
     depth: Int,
 ): Any? {
-    val left = evalExpr(expr.leftExpression, owner, targetType, visited, depth + 1) ?: return null
-    val right = evalExpr(expr.rightExpression, owner, targetType, visited, depth + 1) ?: return null
+    val left = evalExpr(expr.leftExpression, owner, targetType = null, visited, depth + 1) ?: return null
+    val right = evalExpr(expr.rightExpression, owner, targetType = null, visited, depth + 1) ?: return null
     val op = expr.operation.type
     return when {
         op == Types.PLUS && (left is String || right is String) ->
@@ -238,6 +255,8 @@ private object ConstantBitwiseOps {
 
 private object ConstantArithmeticOps {
     fun evaluate(op: Int, left: Number, right: Number, targetType: ClassNode?): Number? = when {
+        left is Double || right is Double || left is Float || right is Float ->
+            evalDouble(op, left.toDouble(), right.toDouble())
         left is BigDecimal || right is BigDecimal -> evalBigDecimal(op, left, right)
         left is BigInteger || right is BigInteger -> evalBigInteger(op, left, right, targetType)
         isJvmIntegral(left) && isJvmIntegral(right) -> evalJvmIntegral(op, left, right, targetType)
@@ -261,16 +280,17 @@ private object ConstantArithmeticOps {
             (!isLong && l == Int.MIN_VALUE.toLong() && r == -1L)
         if (overflows) return null
         val isExact = l % r == 0L
-        val expectsIntegral = targetType in INTEGRAL_TARGET_TYPES
+        val expectsPrimitiveIntegral = targetType in PRIMITIVE_INTEGRAL_TYPES
         return when {
-            isExact || expectsIntegral -> if (isLong) l / r else (l.toInt() / r.toInt())
+            isExact || expectsPrimitiveIntegral -> if (isLong) l / r else (l.toInt() / r.toInt())
             else -> tryExactBigDecimalDivide(BigDecimal.valueOf(l), BigDecimal.valueOf(r))
         }
     }
 
     private fun evalBigDecimal(op: Int, left: Number, right: Number): Number? {
-        val l = toBigDecimal(left) ?: return null
-        val r = toBigDecimal(right) ?: return null
+        val l = ConstantFieldCoercion.coerceBigDecimal(left) ?: return null
+        val r = ConstantFieldCoercion.coerceBigDecimal(right) ?: return null
+        if (!isSafeBigDecimalOperands(op, l, r)) return null
         return when (op) {
             Types.PLUS -> l.add(r)
             Types.MINUS -> l.subtract(r)
@@ -278,12 +298,21 @@ private object ConstantArithmeticOps {
             Types.DIVIDE -> tryExactBigDecimalDivide(l, r)
             Types.MOD -> if (r.compareTo(BigDecimal.ZERO) == 0) null else l.remainder(r)
             else -> null
-        }
+        }?.takeIf { it.precision() <= MAX_BIGDECIMAL_PRECISION }
+    }
+
+    private fun isSafeBigDecimalOperands(op: Int, l: BigDecimal, r: BigDecimal): Boolean {
+        val withinPrecision = l.precision() <= MAX_BIGDECIMAL_PRECISION && r.precision() <= MAX_BIGDECIMAL_PRECISION
+        val withinScale = abs(l.scale().toLong()) <= MAX_BIGDECIMAL_OP_SCALE &&
+            abs(r.scale().toLong()) <= MAX_BIGDECIMAL_OP_SCALE
+        val scaleDiffSafe = (op != Types.PLUS && op != Types.MINUS) ||
+            abs(l.scale().toLong() - r.scale().toLong()) <= MAX_BIGDECIMAL_SCALE_DIFF
+        return withinPrecision && withinScale && scaleDiffSafe
     }
 
     private fun evalBigInteger(op: Int, left: Number, right: Number, targetType: ClassNode?): Number? {
-        val l = toBigInteger(left) ?: return null
-        val r = toBigInteger(right) ?: return null
+        val l = ConstantFieldCoercion.coerceBigInteger(left) ?: return null
+        val r = ConstantFieldCoercion.coerceBigInteger(right) ?: return null
         return when (op) {
             Types.PLUS -> l.add(r)
             Types.MINUS -> l.subtract(r)
@@ -297,7 +326,7 @@ private object ConstantArithmeticOps {
     private fun evalBigIntegerDivision(l: BigInteger, r: BigInteger, targetType: ClassNode?): Number? {
         if (r == BigInteger.ZERO) return null
         val exact = l.remainder(r) == BigInteger.ZERO
-        return if (exact || targetType in INTEGRAL_TARGET_TYPES) {
+        return if (exact || targetType in PRIMITIVE_INTEGRAL_TYPES) {
             l.divide(r)
         } else {
             tryExactBigDecimalDivide(BigDecimal(l), BigDecimal(r))
@@ -314,21 +343,6 @@ private object ConstantArithmeticOps {
                 null
             }
         }
-
-    private fun toBigDecimal(number: Number): BigDecimal? = when (number) {
-        is BigDecimal -> number
-        is BigInteger -> BigDecimal(number)
-        is Byte, is Short, is Int, is Long -> BigDecimal.valueOf(number.toLong())
-        is Float -> if (number.isFinite()) BigDecimal.valueOf(number.toDouble()) else null
-        is Double -> if (number.isFinite()) BigDecimal.valueOf(number) else null
-        else -> null
-    }
-
-    private fun toBigInteger(number: Number): BigInteger? = when (number) {
-        is BigInteger -> number
-        is Byte, is Short, is Int, is Long -> BigInteger.valueOf(number.toLong())
-        else -> null
-    }
 
     private fun evalDouble(op: Int, l: Double, r: Double): Double? {
         val result = when (op) {
@@ -371,7 +385,8 @@ private fun evalPeerConstant(name: String, owner: ClassNode?, visited: MutableSe
     val field = owner?.redirect()?.getDeclaredField(name) ?: return null
     if (!isStaticFinalNonEnum(field) || !visited.add(field)) return null
     return try {
-        evalExpr(field.initialExpression, owner, field.type, visited, depth + 1)
+        val raw = evalExpr(field.initialExpression, owner, field.type, visited, depth + 1) ?: return null
+        ConstantFieldCoercion.coerce(raw, field.type)
     } finally {
         visited.remove(field)
     }
@@ -391,6 +406,90 @@ private fun evalPropertyConstant(
         else -> return null
     }
     return evalPeerConstant(name, targetOwner, visited, depth)
+}
+
+private object ConstantFieldCoercion {
+    fun coerce(raw: Any, fieldType: ClassNode): Any? {
+        val target = fieldType.redirect()
+        return when (target) {
+            ClassHelper.OBJECT_TYPE -> raw
+            ClassHelper.char_TYPE, ClassHelper.Character_TYPE -> coerceChar(raw)
+            ClassHelper.boolean_TYPE, ClassHelper.Boolean_TYPE -> raw as? Boolean
+            ClassHelper.STRING_TYPE -> raw as? String
+            else -> coerceNumeric(raw, target)
+                ?: if (target.name == "java.lang.CharSequence") raw as? String else null
+        }
+    }
+
+    private fun coerceNumeric(raw: Any, target: ClassNode): Number? = when (target) {
+        ClassHelper.byte_TYPE, ClassHelper.Byte_TYPE -> coerceIntegral(
+            raw,
+            Byte.MIN_VALUE.toLong(),
+            Byte.MAX_VALUE.toLong(),
+        )?.toByte()
+        ClassHelper.short_TYPE, ClassHelper.Short_TYPE -> coerceIntegral(
+            raw,
+            Short.MIN_VALUE.toLong(),
+            Short.MAX_VALUE.toLong(),
+        )?.toShort()
+        ClassHelper.int_TYPE, ClassHelper.Integer_TYPE -> coerceIntegral(
+            raw,
+            Int.MIN_VALUE.toLong(),
+            Int.MAX_VALUE.toLong(),
+        )?.toInt()
+        ClassHelper.long_TYPE, ClassHelper.Long_TYPE -> coerceIntegral(raw, Long.MIN_VALUE, Long.MAX_VALUE)
+        ClassHelper.float_TYPE, ClassHelper.Float_TYPE -> (raw as? Number)?.toFloat()?.takeIf { it.isFinite() }
+        ClassHelper.double_TYPE, ClassHelper.Double_TYPE -> (raw as? Number)?.toDouble()?.takeIf { it.isFinite() }
+        ClassHelper.BigDecimal_TYPE -> coerceBigDecimal(raw)
+        ClassHelper.BigInteger_TYPE -> coerceBigInteger(raw)
+        ClassHelper.Number_TYPE -> raw as? Number
+        else -> null
+    }
+
+    private fun coerceIntegral(raw: Any, min: Long, max: Long): Long? {
+        val value: Long? = when (raw) {
+            is Byte, is Short, is Int, is Long -> (raw as Number).toLong()
+            is BigInteger -> if (raw.bitLength() < Long.SIZE_BITS) raw.longValueExact() else null
+            is BigDecimal -> tryBigDecimalToExactLong(raw)
+            else -> null
+        }
+        return value?.takeIf { it in min..max }
+    }
+
+    private fun tryBigDecimalToExactLong(raw: BigDecimal): Long? {
+        val inBounds = raw.precision() <= MAX_BIGDECIMAL_PRECISION &&
+            abs(raw.scale().toLong()) <= MAX_PLAIN_DECIMAL_LENGTH
+        return if (inBounds) {
+            try {
+                raw.longValueExact()
+            } catch (_: ArithmeticException) {
+                null
+            }
+        } else {
+            null
+        }
+    }
+
+    fun coerceBigDecimal(raw: Any): BigDecimal? = when (raw) {
+        is BigDecimal -> raw
+        is BigInteger -> if (raw.bitLength() <= MAX_BIGINTEGER_BITS) BigDecimal(raw) else null
+        is Byte, is Short, is Int, is Long -> BigDecimal.valueOf((raw as Number).toLong())
+        is Float -> if (raw.isFinite()) BigDecimal.valueOf(raw.toDouble()) else null
+        is Double -> if (raw.isFinite()) BigDecimal.valueOf(raw) else null
+        else -> null
+    }
+
+    fun coerceBigInteger(raw: Any): BigInteger? = when (raw) {
+        is BigInteger -> raw.takeIf { it.bitLength() <= MAX_BIGINTEGER_BITS }
+        is Byte, is Short, is Int, is Long -> BigInteger.valueOf((raw as Number).toLong())
+        else -> null
+    }
+
+    private fun coerceChar(raw: Any): Char? = when (raw) {
+        is Char -> raw
+        is String -> if (raw.length == 1) raw[0] else null
+        else -> coerceIntegral(raw, 0L, Char.MAX_VALUE.code.toLong())?.toInt()?.toChar()
+    }
 }
 
 private object ConstantDisplayFormatter {
@@ -418,17 +517,37 @@ private object ConstantDisplayFormatter {
         return "$n (0x$hex)"
     }
 
-    private fun formatBigInteger(value: BigInteger): String = when {
+    private fun formatBigInteger(value: BigInteger): String? = when {
+        value.bitLength() > MAX_BIGINTEGER_BITS -> null
         value.signum() < 0 || value <= BigInteger.valueOf(SMALL_DECIMAL_MAX) -> value.toString()
         else -> "$value (0x${value.toString(RADIX_HEX)})"
     }
 
-    private fun formatBigDecimal(value: BigDecimal, targetType: ClassNode?): String =
-        if (targetType in INTEGRAL_TARGET_TYPES) {
-            formatIntegral(value.toLong(), targetType)
-        } else {
-            value.stripTrailingZeros().takeIf { it.scale() > 0 }?.toPlainString() ?: value.toPlainString()
+    private fun formatBigDecimal(value: BigDecimal, targetType: ClassNode?): String? {
+        if (value.precision() > MAX_BIGDECIMAL_PRECISION) return null
+        if (targetType != null && targetType in INTEGRAL_TARGET_TYPES) {
+            return ConstantFieldCoercion.coerce(value, targetType)?.let {
+                formatIntegral(it as Number, targetType)
+            }
         }
+        return if (projectedPlainLength(value) <= MAX_PLAIN_DECIMAL_LENGTH) {
+            val stripped = value.stripTrailingZeros()
+            if (stripped.scale() > 0) stripped.toPlainString() else value.toPlainString()
+        } else {
+            value.toString().takeIf { it.length <= MAX_SCIENTIFIC_DECIMAL_LENGTH }
+        }
+    }
+
+    private fun projectedPlainLength(value: BigDecimal): Long {
+        val scale = value.scale().toLong()
+        val precision = value.precision().toLong()
+        val intDigits = precision - scale
+        return when {
+            scale <= 0L -> intDigits
+            intDigits > 0L -> precision + 1L
+            else -> 2L + scale
+        }
+    }
 
     private fun formatStringWithControlEscapes(raw: String): String {
         val inspected = FormatHelper.inspect(raw)
