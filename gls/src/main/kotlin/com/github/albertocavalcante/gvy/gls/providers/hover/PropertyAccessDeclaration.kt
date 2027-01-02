@@ -15,6 +15,7 @@ import com.github.albertocavalcante.gvy.gls.providers.hover.model.HoverSymbolKin
 import com.github.albertocavalcante.gvy.gls.providers.hover.model.ProvenanceHeader
 import com.github.albertocavalcante.gvy.gls.providers.hover.model.ProvenanceTag
 import com.github.albertocavalcante.gvy.gls.providers.hover.model.SignatureBlock
+import com.github.albertocavalcante.gvy.semantics.native.StaticConstantEvaluator
 import com.github.albertocavalcante.gvy.semantics.native.displayName
 import org.codehaus.groovy.ast.AnnotatedNode
 import org.codehaus.groovy.ast.FieldNode
@@ -46,7 +47,11 @@ internal fun propertyDeclaration(
  * Builds one unified [HoverModel] for a [PropertyExpression] whose target [declared] resolved to a
  * [PropertyNode] or [FieldNode] (including enum constants), preserving safe/spread access tags.
  */
-internal fun buildResolvedPropertyHoverModel(access: PropertyExpression, declared: AnnotatedNode): HoverModel {
+internal fun buildResolvedPropertyHoverModel(
+    access: PropertyExpression,
+    declared: AnnotatedNode,
+    loadBinaryClass: ((String) -> Class<*>?)? = null,
+): HoverModel {
     val isEnumConstant = declared is FieldNode && (declared.modifiers and ENUM_CONSTANT_FLAG) != 0
     val kind = when {
         isEnumConstant -> HoverSymbolKind.ENUM_CONSTANT
@@ -72,7 +77,7 @@ internal fun buildResolvedPropertyHoverModel(access: PropertyExpression, declare
     return HoverModel(
         kind = kind,
         provenance = provenance,
-        signature = SignatureBlock(code = declared.declarationLine() ?: access.displayArgument()),
+        signature = SignatureBlock(code = declared.declarationLine(loadBinaryClass) ?: access.displayArgument()),
     )
 }
 
@@ -87,22 +92,30 @@ private fun PropertyExpression.staticMember(): AnnotatedNode? {
  * The declaration as written, on one line: a property has no visibility of its own, a field shows its minimal
  * modifiers and an enum constant only its type and name. Initial values are left out; null for any other node.
  */
-internal fun AnnotatedNode.declarationLine(): String? = when (this) {
-    is PropertyNode -> listOfNotNull(
-        "static".takeIf { isStatic },
-        "final".takeIf { Modifier.isFinal(modifiers) },
-        type.displayName(),
-        name,
-    ).joinToString(" ")
-    is FieldNode -> fieldDeclarationLine()
+internal fun AnnotatedNode.declarationLine(loadBinaryClass: ((String) -> Class<*>?)? = null): String? = when (this) {
+    is PropertyNode -> {
+        val base = listOfNotNull(
+            "static".takeIf { isStatic },
+            "final".takeIf { Modifier.isFinal(modifiers) },
+            type.displayName(),
+            name,
+        ).joinToString(" ")
+        val evaluated = StaticConstantEvaluator.evaluateProperty(this)
+            ?: field?.let { evaluateFieldConstant(it, loadBinaryClass) }
+        if (evaluated != null) "$base = ${evaluated.displayText}" else base
+    }
+    is FieldNode -> fieldDeclarationLine(loadBinaryClass)
     else -> null
 }
 
-private fun FieldNode.fieldDeclarationLine(): String = if ((modifiers and ENUM_CONSTANT_FLAG) != 0) {
-    "${type.displayName()} $name"
-} else {
-    SignatureFormatter.formatField(this, HOVER_SIGNATURE_OPTIONS.copy(showDefaultValues = false))
-}
+private fun FieldNode.fieldDeclarationLine(loadBinaryClass: ((String) -> Class<*>?)?): String =
+    if ((modifiers and ENUM_CONSTANT_FLAG) != 0) {
+        "${type.displayName()} $name"
+    } else {
+        val base = SignatureFormatter.formatField(this, HOVER_SIGNATURE_OPTIONS.copy(showDefaultValues = false))
+        val evaluated = evaluateFieldConstant(this, loadBinaryClass)
+        if (evaluated != null) "$base = ${evaluated.displayText}" else base
+    }
 
 /**
  * The name of the class that encloses [access] when its receiver is `this`; null for any other receiver, when the

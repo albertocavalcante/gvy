@@ -5,14 +5,21 @@ package com.github.albertocavalcante.gvy.gls.providers.hover
 
 import com.github.albertocavalcante.gvy.gls.documentation.SignatureFormatter
 import com.github.albertocavalcante.gvy.gls.providers.hover.model.BadgeTone
+import com.github.albertocavalcante.gvy.gls.providers.hover.model.CodeFence
 import com.github.albertocavalcante.gvy.gls.providers.hover.model.FooterMetadata
 import com.github.albertocavalcante.gvy.gls.providers.hover.model.HoverModel
 import com.github.albertocavalcante.gvy.gls.providers.hover.model.HoverSymbolKind
 import com.github.albertocavalcante.gvy.gls.providers.hover.model.MAX_DOC_INHERITANCE_DEPTH
 import com.github.albertocavalcante.gvy.gls.providers.hover.model.ProvenanceHeader
 import com.github.albertocavalcante.gvy.gls.providers.hover.model.ProvenanceTag
+import com.github.albertocavalcante.gvy.gls.providers.hover.model.SemanticNote
 import com.github.albertocavalcante.gvy.gls.providers.hover.model.SignatureBlock
+import com.github.albertocavalcante.gvy.gls.services.reflectSafely
+import com.github.albertocavalcante.gvy.semantics.native.EvaluatedConstant
+import com.github.albertocavalcante.gvy.semantics.native.StaticConstantEvaluator
+import com.github.albertocavalcante.gvy.semantics.native.analyzeTypeHierarchy
 import com.github.albertocavalcante.gvy.semantics.native.displayName
+import com.github.albertocavalcante.gvy.semantics.native.isGroovyTrait
 import org.codehaus.groovy.ast.ClassNode
 import org.codehaus.groovy.ast.ConstructorNode
 import org.codehaus.groovy.ast.FieldNode
@@ -33,6 +40,17 @@ internal const val ENUM_CONSTANT_FLAG = 0x4000
 
 /** `ACC_BRIDGE` (0x40) and `ACC_VARARGS` (0x80): they share their bits with `volatile` and `transient`. */
 internal const val METHOD_SYNTHETIC_FLAG_BITS = Modifier.VOLATILE or Modifier.TRANSIENT
+
+private val PRIMITIVE_TYPE_NAMES = setOf(
+    "boolean",
+    "byte",
+    "char",
+    "short",
+    "int",
+    "long",
+    "float",
+    "double",
+)
 
 /**
  * Renders declaration nodes (methods, classes, fields, properties, parameters) into structured [HoverModel] cards.
@@ -56,25 +74,57 @@ internal object DeclarationNodeRenderer {
     }
 
     fun renderClassNode(node: ClassNode): HoverModel {
+        if (node.name == "void") {
+            return HoverModel(
+                kind = HoverSymbolKind.PRIMITIVE_TYPE,
+                signature = SignatureBlock(code = "void"),
+            )
+        }
+        if (node.name in PRIMITIVE_TYPE_NAMES) {
+            return HoverModel(
+                kind = HoverSymbolKind.PRIMITIVE_TYPE,
+                provenance = ProvenanceHeader(tags = listOf(ProvenanceTag("primitive", BadgeTone.TYPE_ACCENT))),
+                signature = SignatureBlock(code = node.name),
+            )
+        }
         val kind = classifyClassNode(node)
         val provenance = node.packageName
             ?.takeIf { it.isNotBlank() }
             ?.let { ProvenanceHeader(container = it) }
         val memberSummary = formatMemberSummary(visibleMethods(node).size, visibleFields(node).size)
+        val hierarchy = analyzeTypeHierarchy(node)
+        val notes = buildList {
+            if (hierarchy.traits.isNotEmpty()) {
+                add(SemanticNote("Traits", hierarchy.traits.joinToString(", ") { CodeFence.inlineCode(it) }))
+            }
+            if (hierarchy.notableInterfaces.isNotEmpty()) {
+                add(
+                    SemanticNote(
+                        "Notable",
+                        hierarchy.notableInterfaces.joinToString(", ") { CodeFence.inlineCode(it) },
+                    ),
+                )
+            }
+        }
         return HoverModel(
             kind = kind,
             provenance = provenance,
             signature = SignatureBlock(code = SignatureFormatter.formatClass(node, HOVER_SIGNATURE_OPTIONS)),
+            semanticNotes = notes,
             footer = memberSummary?.let { FooterMetadata(memberSummary = it) },
         )
     }
 
-    fun renderFieldNode(node: FieldNode): HoverModel {
+    fun renderFieldNode(node: FieldNode, loadBinaryClass: ((String) -> Class<*>?)? = null): HoverModel {
         val isEnumConstant = (node.modifiers and ENUM_CONSTANT_FLAG) != 0
-        val code = if (isEnumConstant) {
-            "${node.type.displayName()} ${node.name}"
-        } else {
-            SignatureFormatter.formatField(node, HOVER_SIGNATURE_OPTIONS)
+        val evaluated = if (!isEnumConstant) evaluateFieldConstant(node, loadBinaryClass) else null
+        val code = when {
+            isEnumConstant -> "${node.type.displayName()} ${node.name}"
+            evaluated != null -> {
+                val base = SignatureFormatter.formatField(node, HOVER_SIGNATURE_OPTIONS.copy(showDefaultValues = false))
+                "$base = ${evaluated.displayText}"
+            }
+            else -> SignatureFormatter.formatField(node, HOVER_SIGNATURE_OPTIONS)
         }
         return HoverModel(
             kind = if (isEnumConstant) HoverSymbolKind.ENUM_CONSTANT else HoverSymbolKind.FIELD,
@@ -85,13 +135,16 @@ internal object DeclarationNodeRenderer {
         )
     }
 
-    fun renderPropertyNode(node: PropertyNode): HoverModel {
-        val code = listOfNotNull(
+    fun renderPropertyNode(node: PropertyNode, loadBinaryClass: ((String) -> Class<*>?)? = null): HoverModel {
+        val base = listOfNotNull(
             "static".takeIf { node.isStatic },
             "final".takeIf { Modifier.isFinal(node.modifiers) },
             node.type.displayName(),
             node.name,
         ).joinToString(" ")
+        val evaluated = StaticConstantEvaluator.evaluateProperty(node)
+            ?: node.field?.let { evaluateFieldConstant(it, loadBinaryClass) }
+        val code = if (evaluated != null) "$base = ${evaluated.displayText}" else base
         return HoverModel(
             kind = HoverSymbolKind.PROPERTY,
             provenance = node.declaringClass?.ownerContainerName()?.let { ProvenanceHeader(container = it) },
@@ -116,6 +169,29 @@ internal object DeclarationNodeRenderer {
     }
 }
 
+internal fun evaluateFieldConstant(
+    field: FieldNode,
+    loadBinaryClass: ((String) -> Class<*>?)? = null,
+): EvaluatedConstant? {
+    val direct = StaticConstantEvaluator.evaluateField(field)
+    if (direct != null) return direct
+    val owner = (field.declaringClass ?: field.owner)?.redirect()
+    val canReadBinary = field.isStatic &&
+        field.isFinal &&
+        (field.modifiers and ENUM_CONSTANT_FLAG) == 0 &&
+        owner != null &&
+        !owner.isPrimaryClassNode
+    return if (canReadBinary) {
+        reflectSafely({ "evaluating binary constant ${owner.name}.${field.name}" }, null) {
+            val decompiled = loadBinaryClass?.invoke(owner.name)?.let(ClassFileClassNodes::readDecompiled)
+                ?: ClassFileClassNodes.readDecompiled(owner.name)
+            decompiled?.getDeclaredField(field.name)?.let(StaticConstantEvaluator::evaluateField)
+        }
+    } else {
+        null
+    }
+}
+
 internal fun ClassNode.ownerContainerName(): String? {
     if (isScript) return null
     val simple = displayName().takeUnless { '$' in it } ?: return null
@@ -132,14 +208,9 @@ private fun ownerProvenance(owner: ClassNode?): ProvenanceHeader? = when {
 private fun classifyClassNode(node: ClassNode): HoverSymbolKind = when {
     node.isAnnotationDefinition -> HoverSymbolKind.ANNOTATION_TYPE
     node.isEnum -> HoverSymbolKind.ENUM
-    node.isTraitNode() -> HoverSymbolKind.TRAIT
+    node.isGroovyTrait() -> HoverSymbolKind.TRAIT
     node.isInterface -> HoverSymbolKind.INTERFACE
     else -> HoverSymbolKind.CLASS
-}
-
-private fun ClassNode.isTraitNode(): Boolean = annotations.any { annotation ->
-    val name = annotation.classNode.name
-    name == "groovy.transform.Trait" || annotation.classNode.nameWithoutPackage == "Trait"
 }
 
 private fun visibleMethods(node: ClassNode): List<MethodNode> = if (node.lineNumber > 0) {

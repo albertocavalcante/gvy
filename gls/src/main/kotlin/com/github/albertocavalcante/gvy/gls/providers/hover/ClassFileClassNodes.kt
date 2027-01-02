@@ -45,6 +45,19 @@ internal object ClassFileClassNodes {
     }
 
     /**
+     * Per-`Class` cache for raw ASM-decompiled nodes (never short-circuiting to `ClassHelper.make`),
+     * preserving bytecode `ConstantValue` attributes and generic signatures while keeping classloaders collectible.
+     */
+    private val decompiledCache = object : ClassValue<CachedClassNode>() {
+        override fun computeValue(type: Class<*>): CachedClassNode = CachedClassNode(
+            readDecompiledUncached(type.name, type.classLoader ?: ClassLoader.getSystemClassLoader()),
+        )
+    }
+
+    private const val MAX_JDK_DECOMPILED_CACHE = 256
+    private val jdkDecompiledCache = java.util.concurrent.ConcurrentHashMap<String, CachedClassNode>()
+
+    /**
      * The node of [type], with supertypes read the same way, or null when the class file of [type] or of one of its
      * supertypes cannot be read.
      */
@@ -58,6 +71,31 @@ internal object ClassFileClassNodes {
         return found?.takeIf { it.isClassNode }?.classNode?.takeIf { it.hierarchyResolves(HashSet()) }
     }
 
+    /**
+     * Reads [type] directly from its `.class` bytecode via ASM (cached per [Class] via [ClassValue]),
+     * preserving bytecode `ConstantValue` attributes and generic signatures even for compiler-cached types.
+     */
+    fun readDecompiled(type: Class<*>): ClassNode? = decompiledCache.get(type).node
+
+    /**
+     * Reads [fqn] directly from its `.class` bytecode via ASM even for compiler-cached JDK types
+     * (`Byte`, `Integer`, `String`), preserving bytecode `ConstantValue` attributes and generic signatures.
+     */
+    fun readDecompiled(fqn: String, loader: ClassLoader = ClassFileClassNodes::class.java.classLoader): ClassNode? {
+        val isDefaultLoader = loader === ClassFileClassNodes::class.java.classLoader
+        if (isDefaultLoader) {
+            jdkDecompiledCache[fqn]?.let { return it.node }
+        }
+        val parsed = readDecompiledUncached(fqn, loader)
+        if (isDefaultLoader && jdkDecompiledCache.size < MAX_JDK_DECOMPILED_CACHE) {
+            jdkDecompiledCache.putIfAbsent(fqn, CachedClassNode(parsed))
+        }
+        return parsed
+    }
+
+    private fun readDecompiledUncached(fqn: String, loader: ClassLoader): ClassNode? =
+        ClassFileResolver(loader).readDecompiledNode(fqn, unit)?.takeIf { it.hierarchyResolves(HashSet()) }
+
     private fun resolve(type: Class<*>): ClassNode? =
         resolve(type.name, type.classLoader ?: ClassLoader.getSystemClassLoader())
 
@@ -65,6 +103,8 @@ internal object ClassFileClassNodes {
     private fun ClassNode.hierarchyResolves(seen: MutableSet<String>): Boolean = try {
         !seen.add(name) || (listOfNotNull(superClass) + interfaces).all { it.hierarchyResolves(seen) }
     } catch (_: LinkageError) {
+        false
+    } catch (_: TypeNotPresentException) {
         false
     }
 }
@@ -81,6 +121,8 @@ private class ClassFileResolver(private val loader: ClassLoader) : ClassNodeReso
         val node = readNode(name, compilationUnit) ?: return null
         return LookupResult(null, node)
     }
+
+    fun readDecompiledNode(name: String, compilationUnit: CompilationUnit): ClassNode? = readNode(name, compilationUnit)
 
     @Suppress("TooGenericExceptionCaught") // ASM reports a truncated or malformed class file as an index error.
     private fun readNode(name: String, compilationUnit: CompilationUnit): ClassNode? = try {

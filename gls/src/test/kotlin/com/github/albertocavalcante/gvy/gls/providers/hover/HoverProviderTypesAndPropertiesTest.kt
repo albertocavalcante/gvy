@@ -149,7 +149,7 @@ class HoverProviderTypesAndPropertiesTest {
 
         val petName = hover("return pet.name")
         assertEquals("Animal\n\n```groovy\nString name\n```\n\n---\n\nThe display name.", petName)
-        assertEquals("static final int MAX", hover("Animal.MAX").firstBlock())
+        assertEquals("static final int MAX = 10 (0xa)", hover("Animal.MAX").firstBlock())
         assertEquals("String name", hover("dog.name").firstBlock(), "inherited property, not its private field")
         assertEquals("protected int legs", hover("pet.legs").firstBlock(), "a field shows its modifiers")
         assertEquals("def name", hover("other.name").firstBlock(), "unknown receiver stays dynamic")
@@ -196,7 +196,7 @@ class HoverProviderTypesAndPropertiesTest {
     @Test
     fun `a static field access renders its declaration and declaring class`(): Unit = runTest {
         val hover = leadHover("Animal.MAX")
-        assertEquals("Animal\n\n```groovy\nstatic final int MAX\n```", hover)
+        assertEquals("Animal\n\n```groovy\nstatic final int MAX = 10 (0xa)\n```", hover)
     }
 
     @Test
@@ -445,9 +445,15 @@ class HoverProviderTypesAndPropertiesTest {
         val superCall = hoverValue("SuperCall", code, Position(4, code.lines()[4].indexOf("super") + 2)).orEmpty()
         val thisCall = hoverValue("SuperCall", code, Position(5, code.lines()[5].indexOf("this") + 2)).orEmpty()
 
-        assertEquals("Animal · super constructor\n\n```groovy\nsuper(name)\n```", superCall)
+        assertEquals(
+            "Animal · super constructor\n\nclass Dog extends Animal\n```groovy\nAnimal(String name)\n```",
+            superCall,
+        )
         assertFalse("Object" in superCall, superCall)
-        assertEquals("Dog · this constructor\n\n```groovy\nthis('Rex')\n```", thisCall)
+        assertEquals(
+            "Dog · this constructor\n\nclass Dog extends Animal\n```groovy\nDog(String name)\n```",
+            thisCall,
+        )
         assertFalse("Object" in thisCall, thisCall)
     }
 

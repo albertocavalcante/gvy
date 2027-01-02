@@ -80,7 +80,7 @@ class JvmClasspathReflection(private val classLoaderProvider: () -> ClassLoader)
         // is closed and unloaded, while avoiding repeated Method[]/Field[] reflection cloning on hot requests.
         private val METHODS_CACHE = object : ClassValue<List<ReflectedMethod>>() {
             override fun computeValue(clazz: Class<*>): List<ReflectedMethod> = Collections.unmodifiableList(
-                clazz.methods.map { method ->
+                filterUserVisibleMethods(clazz.methods).map { method ->
                     ReflectedMethod(
                         name = method.name,
                         returnType = method.returnType.simpleName,
@@ -114,6 +114,28 @@ class JvmClasspathReflection(private val classLoaderProvider: () -> ClassLoader)
         }
     }
 }
+
+private fun filterUserVisibleMethods(methods: Array<java.lang.reflect.Method>): List<java.lang.reflect.Method> {
+    val nonSyntheticByKey = methods
+        .filter { !it.isSynthetic && !it.isBridge }
+        .groupBy { it.name to it.parameterCount }
+    return methods.filter { method ->
+        when {
+            !method.isSynthetic && !method.isBridge -> true
+            !method.isBridge -> false
+            else -> !isShadowedBridge(method, nonSyntheticByKey[method.name to method.parameterCount].orEmpty())
+        }
+    }
+}
+
+private fun isShadowedBridge(bridge: java.lang.reflect.Method, peers: List<java.lang.reflect.Method>): Boolean =
+    peers.any { peer ->
+        Modifier.isStatic(peer.modifiers) == Modifier.isStatic(bridge.modifiers) &&
+            bridge.returnType.isAssignableFrom(peer.returnType) &&
+            bridge.parameterTypes.indices.all { index ->
+                bridge.parameterTypes[index].isAssignableFrom(peer.parameterTypes[index])
+            }
+    }
 
 private val safeReflectionLogger = KotlinLogging.logger {}
 

@@ -9,6 +9,7 @@ import com.github.albertocavalcante.gvy.semantics.native.displayName
 import com.github.albertocavalcante.gvy.semantics.native.displayNameWithArguments
 import com.github.albertocavalcante.gvy.semantics.native.displayText
 import com.github.albertocavalcante.gvy.semantics.native.displayType
+import com.github.albertocavalcante.gvy.semantics.native.isGroovyTrait
 import com.github.albertocavalcante.gvy.semantics.sourceSimpleName
 import org.codehaus.groovy.ast.AnnotationNode
 import org.codehaus.groovy.ast.ClassNode
@@ -122,8 +123,16 @@ object SignatureFormatter {
      * @return Formatted class signature
      */
     fun formatClass(classNode: ClassNode, options: Options = Options()): String = buildString {
-        // Annotations
-        appendAnnotations(classNode.annotations, options, "\n")
+        // Annotations (omit Groovy's synthetic @Trait marker when emitting `trait `)
+        val displayAnnotations = if (classNode.isGroovyTrait()) {
+            classNode.annotations.filterNot { ann ->
+                val annClass = ann.classNode
+                annClass.name == "groovy.transform.Trait" || (!annClass.isResolved && annClass.name == "Trait")
+            }
+        } else {
+            classNode.annotations
+        }
+        appendAnnotations(displayAnnotations, options, "\n")
 
         // Modifiers
         if (options.showModifiers) {
@@ -284,7 +293,7 @@ object SignatureFormatter {
 }
 
 private fun classDisplayModifiers(classNode: ClassNode): Int = when {
-    classNode.isAnnotationDefinition || classNode.isInterface ->
+    classNode.isAnnotationDefinition || classNode.isInterface || classNode.isGroovyTrait() ->
         classNode.modifiers and Modifier.ABSTRACT.inv()
     classNode.isEnum ->
         classNode.modifiers and (Modifier.FINAL or Modifier.ABSTRACT).inv()
@@ -293,6 +302,7 @@ private fun classDisplayModifiers(classNode: ClassNode): Int = when {
 
 private fun classKindPrefix(classNode: ClassNode, options: SignatureFormatter.Options): String = when {
     classNode.isAnnotationDefinition -> "@interface "
+    classNode.isGroovyTrait() -> "trait "
     classNode.isInterface -> "interface "
     classNode.isEnum -> "enum "
     classNode.isAbstract && !options.showModifiers -> "abstract class "

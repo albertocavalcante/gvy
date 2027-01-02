@@ -65,6 +65,8 @@ import com.github.albertocavalcante.gvy.gls.utils.TextIndex
 import com.github.albertocavalcante.gvy.gls.utils.rethrowIfCancellationOrError
 import com.github.albertocavalcante.gvy.jenkins.JenkinsFileDetector
 import com.github.albertocavalcante.gvy.jenkins.WorkspaceRoots
+import com.github.albertocavalcante.gvy.semantics.native.findDestructuringDeclaration
+import com.github.albertocavalcante.gvy.semantics.native.findTypeTokenAt
 import com.github.albertocavalcante.gvy.source.Utf16Offset
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
@@ -240,12 +242,34 @@ class HoverProvider(
     }
 
     private suspend fun resolveHostHover(index: TextIndex, position: Position, request: HoverRenderRequest): Hover? {
-        val groovyPosition = checkNotNull(index.codePointPosition(position)).toGroovyPosition()
-        val selected = resolveHoverNode(request.documentUri, groovyPosition, request.snapshot)
-        val node = selected?.let { parameterTypeHoverNode(it, index, position) }
+        val codePointPos = checkNotNull(index.codePointPosition(position))
+        val groovyPosition = codePointPos.toGroovyPosition()
+        val currentModule = module(request.documentUri, request.snapshot)
+        if (currentModule != null && findImportNodeAtLine(currentModule, codePointPos.line) == null) {
+            val offset = index.offsetOf(position)
+            val typeHit = findTypeTokenAt(currentModule, request.sourceText, offset, codePointPos.line + 1)
+            if (typeHit != null) {
+                val targetType = enrichExternalClassNode(typeHit.type)
+                val tightRange = Range(index.positionOf(typeHit.startOffset), index.positionOf(typeHit.endOffset))
+                return createHoverContent(ClassExpression(targetType), request)?.apply {
+                    range = tightRange
+                }
+            }
+        }
+        val node = resolveHoverNode(request.documentUri, groovyPosition, request.snapshot)
         if (node == null || !node.isHoverable()) return null
         return createHoverContent(node, request)?.apply {
             range = range?.let { index.utf16Range(it) } ?: hoverIdentifierRange(index, position)
+        }
+    }
+
+    private fun enrichExternalClassNode(type: ClassNode): ClassNode {
+        val redirected = type.redirect()
+        if (redirected.isPrimaryClassNode || redirected.isResolved) return type
+        return reflectSafely({ "enriching external class node ${redirected.name}" }, type) {
+            compilationService.classpathService.loadClass(redirected.name)?.let(ClassFileClassNodes::of)
+                ?: ClassFileClassNodes.resolve(redirected.name, ClassFileClassNodes::class.java.classLoader)
+                ?: type
         }
     }
 
@@ -350,7 +374,7 @@ class HoverProvider(
 
         // 2. If we have visitor/symbol table, try enhanced resolution
         if (astVisitor != null && symbolTable != null) {
-            return resolveWithVisitor(importAwareNode, astVisitor, symbolTable)
+            return resolveWithVisitor(importAwareNode, astVisitor, symbolTable, module(documentUri, snapshot))
         }
 
         // 3. Fallback resolution
@@ -384,7 +408,7 @@ class HoverProvider(
 
         // Use strategy pattern to generate the base HoverModel unless a property access resolved to a declaration.
         val baseModel = if (node is PropertyExpression && declaration != null) {
-            buildResolvedPropertyHoverModel(node, declaration)
+            buildResolvedPropertyHoverModel(node, declaration, compilationService.classpathService::loadClass)
         } else {
             strategies
                 .asSequence()
@@ -1060,6 +1084,7 @@ private fun resolveWithVisitor(
     node: ASTNode,
     visitor: GroovyAstModel,
     symbolTable: com.github.albertocavalcante.groovyparser.ast.SymbolTable,
+    moduleNode: ModuleNode?,
 ): ASTNode = when (node) {
     is ClassNode -> {
         // For hover, prefer the import statement container when hovering inside an import.
@@ -1069,7 +1094,7 @@ private fun resolveWithVisitor(
         if (parent is ImportNode) parent else node
     }
 
-    is VariableExpression -> resolveVariable(node, visitor, symbolTable)
+    is VariableExpression -> resolveVariable(node, visitor, symbolTable, moduleNode)
     is ConstantExpression -> resolveFallback(node, visitor)
     else -> node
 }
@@ -1078,21 +1103,22 @@ private fun resolveVariable(
     node: VariableExpression,
     visitor: GroovyAstModel,
     symbolTable: com.github.albertocavalcante.groovyparser.ast.SymbolTable,
+    moduleNode: ModuleNode?,
 ): ASTNode {
-    // If it's a declaration, return the DeclarationExpression for richer hover info
     val parent = visitor.getParent(node)
-    if (parent is DeclarationExpression && parent.leftExpression == node) {
-        return parent // Return parent so GroovySemantics can resolve the type
+    return when {
+        parent is DeclarationExpression && parent.leftExpression == node -> parent
+        findDestructuringDeclaration(node, moduleNode) != null -> node
+        parent is MethodCallExpression && parent.isImplicitThis && parent.objectExpression === node -> parent
+        else -> {
+            val definition = node.resolveToDefinition(visitor, symbolTable, strict = false)
+            when {
+                definition == null -> node
+                definition is DeclarationExpression && definition.isMultipleAssignmentDeclaration -> node
+                else -> definition
+            }
+        }
     }
-
-    // The implicit `this` receiver of `foo(...)` shares the method name's position; hovering the name
-    // means the call, not the script class `this` resolves to.
-    if (parent is MethodCallExpression && parent.isImplicitThis && parent.objectExpression === node) {
-        return parent
-    }
-
-    // Otherwise resolve to definition
-    return node.resolveToDefinition(visitor, symbolTable, strict = false) ?: node
 }
 
 private fun resolveFallback(node: ASTNode, visitor: GroovyAstModel?): ASTNode {

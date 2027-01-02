@@ -36,6 +36,7 @@ class MethodCallMetadataResolverTest {
         every { methodTarget } returns null
         every { getNodeMetaData<Any>("targetMethod") } returns null
         every { isSpreadSafe } returns false
+        every { genericsTypes } returns null
     }
 
     private lateinit var classpathService: ClasspathService
@@ -45,7 +46,9 @@ class MethodCallMetadataResolverTest {
 
     @BeforeEach
     fun setup() {
-        classpathService = mockk()
+        classpathService = mockk {
+            every { loadClass(any()) } returns null
+        }
         gdkProvider = mockk {
             every { getQualifiedMethodsForType(any()) } answers {
                 getMethodsForType(firstArg()).map { method ->

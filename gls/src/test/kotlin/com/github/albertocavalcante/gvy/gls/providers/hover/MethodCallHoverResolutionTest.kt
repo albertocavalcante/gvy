@@ -504,7 +504,7 @@ class MethodCallHoverResolutionTest {
     fun `String receiver renders one unified card with toUpperCase signature`(): Unit = runBlocking {
         val value = callHover("String s = 'a'; s.toUpperCase()", "toUpperCase")
 
-        assertEquals("java.lang.String\n\n```groovy\nString toUpperCase()\n```", value)
+        assertEquals("java.lang.String · +1 overload\n\n```groovy\nString toUpperCase()\n```", value)
         assertFalse("### Method Call" in value, value)
         assertFalse("---" in value, value)
     }
@@ -521,8 +521,9 @@ class MethodCallHoverResolutionTest {
     fun `list literal max renders unified GDK card with provenance tag`(): Unit = runBlocking {
         val value = callHover("[1, 2].max()", "max")
 
-        assertEquals("Object max()", firstFence(value))
-        assertContains(value, " · GDK\n")
+        assertEquals("Integer max()", firstFence(value))
+        assertContains(value, " · GDK")
+        assertContains(value, "overloads\n")
         assertFalse("### Method Call" in value, value)
     }
 
