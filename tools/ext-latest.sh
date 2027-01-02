@@ -508,7 +508,7 @@ ensure_clone_io() {
 }
 
 build_jar_io() {
-    local gradle=(./gradlew :gls:stageEditorServer -Dorg.gradle.daemon.idletimeout=300000)
+    local gradle=(./gradlew :gls:stageEditorServer stageFileExecutionRuntime -Dorg.gradle.daemon.idletimeout=300000)
     if command -v build-slot >/dev/null 2>&1; then
         (cd "${SRC_DIR}" && build-slot -- "${gradle[@]}")
     else
@@ -534,7 +534,7 @@ package_vsix_io() {
         # that could redirect it to a download. (An explicit GLS_LOCAL_JAR is
         # exempt from freshness checks; the provenance check above is the gate.)
         for v in $(build_env_clean); do unset "${v}"; done
-        export GLS_LOCAL_JAR=${JAR} FORCE_DOWNLOAD=true SKIP_PREPARE_SERVER=false GLS_ALLOW_PINNED_FALLBACK=false
+        export GLS_LOCAL_JAR="${JAR}" GVY_RUNTIME_SOURCE="${SRC_DIR}/gls/build/editor-server/runtime" FORCE_DOWNLOAD=true SKIP_PREPARE_SERVER=false GLS_ALLOW_PINNED_FALLBACK=false
         pnpm install --frozen-lockfile
         pnpm run package
     )

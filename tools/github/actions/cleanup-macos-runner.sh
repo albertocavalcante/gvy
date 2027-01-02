@@ -16,7 +16,7 @@
 set -e
 
 REPO_OWNER="albertocavalcante"
-REPO_NAME="groovy-lsp"
+REPO_NAME="gvy"
 
 # Parse arguments
 CLEAN_CACHE=false

@@ -60,6 +60,7 @@ function sourceEnvironment(inherited, jar) {
   return {
     ...env,
     GLS_LOCAL_JAR: jar,
+    GVY_RUNTIME_SOURCE: path.join(path.dirname(jar), "runtime"),
     FORCE_DOWNLOAD: "true",
     SKIP_PREPARE_SERVER: "false",
     GLS_ALLOW_PINNED_FALLBACK: "false",
@@ -101,6 +102,7 @@ function createSourcePlan(root, buildRoot, env) {
     path.join(root, process.platform === "win32" ? "gradlew.bat" : "gradlew"),
     [
       ":gls:stageEditorServer",
+      "stageFileExecutionRuntime",
       ":gls:smokeShadowJar",
       "--init-script",
       init,

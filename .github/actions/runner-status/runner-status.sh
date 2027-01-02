@@ -77,11 +77,11 @@ delete_runner() {
     local runner_id="$1"
     local url="https://api.github.com/repos/${OWNER}/${REPO}/actions/runners/${runner_id}"
 
-    curl -sS -X DELETE \
+    curl -sS --fail-with-body -X DELETE \
         -H "Authorization: Bearer ${GITHUB_TOKEN}" \
         -H "Accept: application/vnd.github+json" \
         -H "X-GitHub-Api-Version: 2022-11-28" \
-        "${url}"
+        "${url}" 2>&1
 }
 
 # Write outputs to GITHUB_OUTPUT
@@ -308,19 +308,40 @@ mode_prune_offline() {
     echo "Found ${count} offline runner(s) with label '${LABEL_NAME}'"
 
     if [[ "${count}" -gt 0 ]]; then
-        echo "${offline_runners}" | jq -c '.[]' | while read -r runner; do
-            local id name
-            id=$(echo "${runner}" | jq -r '.id')
-            name=$(echo "${runner}" | jq -r '.name')
+        local deleted_count=0
+        local failed_runners=()
+        local offline_lines runner id name delete_error
+        offline_lines=$(jq -c '.[]' <<<"${offline_runners}")
+        while IFS= read -r runner; do
+            id=$(jq -r '.id' <<<"${runner}")
+            name=$(jq -r '.name' <<<"${runner}")
 
             echo "Deleting runner: ${name} (ID: ${id})..."
-            delete_runner "${id}"
-        done
+            # delete_runner consists of one curl command and returns its status.
+            # shellcheck disable=SC2310,SC2311
+            if delete_error=$(delete_runner "${id}"); then
+                deleted_count=$((deleted_count + 1))
+            else
+                delete_error="${delete_error//$'\r'/ }"
+                delete_error="${delete_error//$'\n'/ }"
+                echo "::warning::Failed to delete runner ${name} (ID: ${id}): ${delete_error}"
+                failed_runners+=("${name} (ID: ${id})")
+            fi
+        done <<<"${offline_lines}"
 
-        set_output "pruned_count" "${count}"
+        set_output "pruned_count" "${deleted_count}"
         write_summary "## 🗑️ Pruned Offline Runners"
         write_summary ""
-        write_summary "Deleted ${count} offline runner(s) with label \`${LABEL_NAME}\`."
+        write_summary "Deleted ${deleted_count} of ${count} offline runner(s) with label \`${LABEL_NAME}\`."
+        if [[ "${#failed_runners[@]}" -gt 0 ]]; then
+            write_summary ""
+            write_summary "### ⚠️ Failed to Delete"
+            write_summary ""
+            local failed_runner
+            for failed_runner in "${failed_runners[@]}"; do
+                write_summary "- \`${failed_runner}\`"
+            done
+        fi
     else
         echo "No offline runners found."
         set_output "pruned_count" "0"

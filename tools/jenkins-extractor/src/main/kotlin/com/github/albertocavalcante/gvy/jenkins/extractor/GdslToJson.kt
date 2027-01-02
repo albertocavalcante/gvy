@@ -68,16 +68,15 @@ private val jsonEncoder = Json {
 /**
  * Simplifies fully-qualified Java type names to their simple form.
  *
- * Converts `java.lang.String` → `String`, but preserves custom types like
- * `org.jenkinsci.plugins.workflow.cps.EnvActionImpl`.
+ * Converts direct `java.lang.*` classes such as `java.lang.String` → `String`,
+ * while preserving subpackages like `java.lang.reflect.Method` and custom types
+ * like `org.jenkinsci.plugins.workflow.cps.EnvActionImpl`.
  *
  * @param type The fully-qualified or simple type name
  * @return Simplified type name
  */
-fun simplifyType(type: String): String = when {
-    type.startsWith("java.lang.") -> type.substringAfterLast(".")
-    else -> type
-}
+fun simplifyType(type: String): String =
+    type.removePrefix("java.lang.").takeUnless { it.isEmpty() || '.' in it } ?: type
 
 /**
  * Converts GDSL content to PluginMetadata.

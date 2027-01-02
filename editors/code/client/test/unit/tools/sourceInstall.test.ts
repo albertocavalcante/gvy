@@ -68,11 +68,20 @@ describe("source installation contract", () => {
     );
     assert.ok(
       plan.steps[0].args.some(
+        (arg) => arg.replaceAll('"', "") === "stageFileExecutionRuntime",
+      ),
+    );
+    assert.ok(
+      plan.steps[0].args.some(
         (arg) => arg.replaceAll('"', "") === ":gls:smokeShadowJar",
       ),
     );
     const packaging = plan.steps.at(-1)!;
     assert.strictEqual(packaging.env.GLS_LOCAL_JAR, plan.jar);
+    assert.strictEqual(
+      packaging.env.GVY_RUNTIME_SOURCE,
+      path.join(path.dirname(plan.jar), "runtime"),
+    );
     assert.strictEqual(packaging.env.FORCE_DOWNLOAD, "true");
     assert.strictEqual(packaging.env.SKIP_PREPARE_SERVER, "false");
     assert.ok(
@@ -94,6 +103,7 @@ describe("source installation contract", () => {
         USE_LATEST_GLS: "true",
         USE_LATEST_GROOVY_LSP: "true",
         GLS_ALLOW_PINNED_FALLBACK: "true",
+        GVY_RUNTIME_SOURCE: "/stale/runtime",
       },
       "/build/current.jar",
     );
@@ -103,6 +113,7 @@ describe("source installation contract", () => {
     assert.strictEqual(env.USE_LATEST_GROOVY_LSP, undefined);
     assert.strictEqual(env.GLS_ALLOW_PINNED_FALLBACK, "false");
     assert.strictEqual(env.GLS_LOCAL_JAR, "/build/current.jar");
+    assert.strictEqual(env.GVY_RUNTIME_SOURCE, path.join("/build", "runtime"));
   });
 
   it("stops before packaging when the server build fails", () => {

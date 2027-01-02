@@ -152,12 +152,13 @@ cmd_build() {
     mkdir -p "${DIST_DIR}"
 
     log_info "Testing and staging the current server..."
-    GITHUB_REF_TYPE=tag ./gradlew --no-daemon test :gls:stageEditorServer
+    GITHUB_REF_TYPE=tag ./gradlew --no-daemon test :gls:stageEditorServer stageFileExecutionRuntime
     cp "gls/build/editor-server/gls.jar" "${target_jar}"
 
     # The hard local override reaches both postinstall and VSCE prepublish.
     # FORCE_DOWNLOAD replaces any previously bundled JAR; fallback is forbidden.
     export GLS_LOCAL_JAR="${target_jar}"
+    export GVY_RUNTIME_SOURCE="${root_dir}/gls/build/editor-server/runtime"
     export FORCE_DOWNLOAD=true
     export GLS_ALLOW_PINNED_FALLBACK=false
     export SKIP_PREPARE_SERVER=false

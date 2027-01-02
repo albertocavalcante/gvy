@@ -32,7 +32,7 @@ This will automatically:
 4. Install and start the background service
 
 **Verification**: Check that the runner appears online at:\
-[Repository Settings → Actions → Runners](https://github.com/albertocavalcante/groovy-lsp/settings/actions/runners)
+[Repository Settings → Actions → Runners](https://github.com/albertocavalcante/gvy/settings/actions/runners)
 
 ---
 

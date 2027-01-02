@@ -23,7 +23,7 @@ set -e
 # Configuration
 DEFAULT_RUNNER_VERSION="2.329.0"
 REPO_OWNER="albertocavalcante"
-REPO_NAME="groovy-lsp"
+REPO_NAME="gvy"
 REPO_URL="https://github.com/${REPO_OWNER}/${REPO_NAME}"
 
 # Detect Architecture
@@ -159,14 +159,30 @@ for ((i = 1; i <= RUNNER_COUNT; i++)); do
     fi
 
     if [[ -n "${RUNNER_NAME}" ]]; then
-        CURRENT_RUNNER_NAME="${RUNNER_NAME}"
+        if [[ "${RUNNER_COUNT}" -gt 1 ]]; then
+            CURRENT_RUNNER_NAME="${RUNNER_NAME}-${i}"
+        else
+            CURRENT_RUNNER_NAME="${RUNNER_NAME}"
+        fi
     else
         # The generator checks its commands and validates the random suffix.
         # shellcheck disable=SC2310,SC2311
         CURRENT_RUNNER_NAME=$(generate_runner_name) || exit 1
     fi
     if [[ -n "${RUNNER_DIR}" ]]; then
-        CURRENT_RUNNER_DIR="${RUNNER_DIR}"
+        if [[ "${RUNNER_COUNT}" -gt 1 ]]; then
+            base_runner_dir="${RUNNER_DIR}"
+            while [[ "${base_runner_dir}" != "/" && "${base_runner_dir}" == */ ]]; do
+                base_runner_dir="${base_runner_dir%/}"
+            done
+            if [[ "${base_runner_dir}" == "/" ]]; then
+                echo "Error: --dir cannot be '/' when --count > 1" >&2
+                exit 1
+            fi
+            CURRENT_RUNNER_DIR="${base_runner_dir}-${i}"
+        else
+            CURRENT_RUNNER_DIR="${RUNNER_DIR}"
+        fi
     else
         # The generator validates the random suffix before returning.
         # shellcheck disable=SC2310,SC2311
@@ -295,7 +311,11 @@ for ((i = 1; i <= RUNNER_COUNT; i++)); do
     # Download
     if [[ "${DOWNLOAD_NEEDED}" = true ]]; then
         echo "Downloading runner v${RUNNER_VERSION}..."
-        curl -sL -o "${CACHED_FILE}" "${DOWNLOAD_URL}"
+        if ! curl -fsSL -o "${CACHED_FILE}" "${DOWNLOAD_URL}"; then
+            echo "ERROR: Failed to download runner from ${DOWNLOAD_URL}" >&2
+            rm -f "${CACHED_FILE}"
+            exit 1
+        fi
 
         if [[ -n "${EXPECTED_CHECKSUM}" ]]; then
             echo "Verifying download..."

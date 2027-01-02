@@ -371,6 +371,48 @@ pick_target_io 2>/dev/null
 expect "forced green commit accepted" bbbbbbbb "${TARGET_SHA}"
 unset EXT_LATEST_SHA
 
+# ------------------------------------------------ runtime staging & packaging
+
+rt_src="${work}/runtime-src"
+rt_bin="${work}/runtime-bin"
+mkdir -p "${rt_src}/editors/code" "${rt_bin}"
+cat >"${rt_src}/gradlew" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >"${PWD}/gradle.args"
+mkdir -p gls/build/editor-server/runtime
+printf 'fake-jar' >gls/build/editor-server/gls.jar
+STUB
+chmod +x "${rt_src}/gradlew"
+cat >"${rt_bin}/build-slot" <<'STUB'
+#!/usr/bin/env bash
+[[ "${1:-}" == "--" ]] && shift
+exec "$@"
+STUB
+cat >"${rt_bin}/java" <<STUB
+#!/usr/bin/env bash
+printf '{"gitSha":"%s","gitDirty":false}\n' "${full}"
+STUB
+cat >"${rt_bin}/pnpm" <<'STUB'
+#!/usr/bin/env bash
+if [[ "${1:-}" == "run" && "${2:-}" == "package" ]]; then
+    printf '%s\n' "${GVY_RUNTIME_SOURCE:-}" >"${PWD}/runtime-source.env"
+    mkdir -p "${PWD}/tmp-vsix/extension/server"
+    cp "${GLS_LOCAL_JAR}" "${PWD}/tmp-vsix/extension/server/gls.jar"
+    (cd "${PWD}/tmp-vsix" && zip -qr "${OLDPWD}/gvy-0.5.4.vsix" extension)
+    rm -rf "${PWD}/tmp-vsix"
+fi
+STUB
+chmod +x "${rt_bin}/build-slot" "${rt_bin}/java" "${rt_bin}/pnpm"
+SRC_DIR="${rt_src}"
+PATH="${rt_bin}:${PATH}" build_jar_io "${full}" 2>/dev/null
+case "$(cat "${rt_src}/gradle.args")" in
+    *":gls:stageEditorServer"*"stageFileExecutionRuntime"*) r=yes ;;
+    *) r=no ;;
+esac
+expect "build_jar_io runs :gls:stageEditorServer and stageFileExecutionRuntime" yes "${r}"
+PATH="${rt_bin}:${PATH}" GVY_RUNTIME_SOURCE="/stale/runtime" package_vsix_io 2>/dev/null
+expect "package_vsix_io sets GVY_RUNTIME_SOURCE to staged runtime" "${rt_src}/gls/build/editor-server/runtime" "$(cat "${rt_src}/editors/code/runtime-source.env")"
+
 if [[ ${fails} -ne 0 ]]; then
     echo "${fails} failure(s)"
     exit 1

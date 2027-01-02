@@ -179,6 +179,81 @@ expect "count_matches: empty file returns 0" "0" "${actual}"
 actual=$(count_matches "method(name:" "${tmp}/does-not-exist.groovy")
 expect "count_matches: missing file returns 0 without aborting" "0" "${actual}"
 
+# --- relative output_dir & gradlew -p from repo root, subdir, and outside repo ---
+
+fake_repo="${tmp}/fake-repo"
+fake_bin="${tmp}/fake-bin"
+outside_dir="${tmp}/outside"
+mkdir -p "${fake_repo}/tools/jenkins-extractor" "${fake_bin}" "${outside_dir}"
+cp "${script}" "${fake_repo}/tools/jenkins-extractor/extract.sh"
+printf 'workflow-cps:1.0\n' >"${fake_repo}/tools/jenkins-extractor/plugins.txt"
+
+cat >"${fake_repo}/gradlew" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >"${FAKE_GRADLE_LOG:?}"
+STUB
+chmod +x "${fake_repo}/gradlew"
+
+cat >"${fake_bin}/docker" <<'STUB'
+#!/usr/bin/env bash
+exit 0
+STUB
+cat >"${fake_bin}/curl" <<'STUB'
+#!/usr/bin/env bash
+url=""
+for arg in "$@"; do
+    case "${arg}" in
+        http://*|https://*) url="${arg}" ;;
+    esac
+done
+case "${url}" in
+    */api/json)
+        printf 'HTTP/1.1 200 OK\r\nX-Jenkins: 2.504.1\r\n\r\n'
+        ;;
+    */pipeline-syntax/gdsl)
+        printf '// GDSL\nmethod(name: "sh", type: "Object")\n'
+        ;;
+    */pipeline-syntax/globals)
+        printf '<html><body>globals</body></html>\n'
+        ;;
+esac
+STUB
+chmod +x "${fake_bin}/docker" "${fake_bin}/curl"
+
+fake_repo_real=$(cd "${fake_repo}" && pwd)
+for label_dir in \
+    "repo-root:${fake_repo_real}" \
+    "extractor-dir:${fake_repo_real}/tools/jenkins-extractor" \
+    "outside-repo:${outside_dir}"; do
+    label="${label_dir%%:*}"
+    run_cwd="${label_dir#*:}"
+    run_cwd_real=$(cd "${run_cwd}" && pwd)
+    gradle_log="${tmp}/gradle-${label}.log"
+    (
+        cd "${run_cwd_real}"
+        PATH="${fake_bin}:${PATH}" FAKE_GRADLE_LOG="${gradle_log}" \
+            bash "${fake_repo_real}/tools/jenkins-extractor/extract.sh" "out-${label}" >/dev/null 2>&1
+    )
+    expected_out="${run_cwd_real}/out-${label}"
+    gradle_args=$(cat "${gradle_log}")
+    case "${gradle_args}" in
+        *"-p ${fake_repo_real} :tools:jenkins-extractor:convertGdsl"*) r="ok" ;;
+        *) r="missing -p: ${gradle_args}" ;;
+    esac
+    expect "extract.sh (${label}): passes -p repo_root to gradlew" "ok" "${r}"
+    case "${gradle_args}" in
+        *"-PgdslFile=${expected_out}/gdsl-output.groovy"*"-PoutputDir=${expected_out}/json"*) r="ok" ;;
+        *) r="wrong paths: ${gradle_args}" ;;
+    esac
+    expect "extract.sh (${label}): resolves relative output_dir to absolute path" "ok" "${r}"
+    if [[ -f "${expected_out}/gdsl-output.groovy" && -f "${expected_out}/extraction-info.json" ]]; then
+        r="ok"
+    else
+        r="missing output files"
+    fi
+    expect "extract.sh (${label}): writes outputs in caller relative directory" "ok" "${r}"
+done
+
 if [[ "${fails}" -gt 0 ]]; then
     echo "${fails} assertion(s) failed" >&2
     exit 1

@@ -25,6 +25,7 @@ interface RecordedCall {
   tool: string;
   args: string[];
   local?: string;
+  runtime?: string;
   force?: string;
   fallback?: string;
   skip?: string;
@@ -137,7 +138,7 @@ const path = require('node:path');
 const {spawnSync} = require('node:child_process');
 const root = process.env.FIXTURE_ROOT;
 const args = process.argv.slice(2);
-fs.appendFileSync(path.join(root,'calls.jsonl'), JSON.stringify({tool:'pnpm',args,local:process.env.GLS_LOCAL_JAR,force:process.env.FORCE_DOWNLOAD,fallback:process.env.GLS_ALLOW_PINNED_FALLBACK,skip:process.env.SKIP_PREPARE_SERVER})+'\\n');
+fs.appendFileSync(path.join(root,'calls.jsonl'), JSON.stringify({tool:'pnpm',args,local:process.env.GLS_LOCAL_JAR,runtime:process.env.GVY_RUNTIME_SOURCE,force:process.env.FORCE_DOWNLOAD,fallback:process.env.GLS_ALLOW_PINNED_FALLBACK,skip:process.env.SKIP_PREPARE_SERVER})+'\\n');
 if (args[0] === 'install') fs.mkdirSync('node_modules', {recursive:true});
 if (args[0] === 'install' || args[0] === 'run') {
   if (process.env.GLS_LOCAL_JAR) {
@@ -390,8 +391,12 @@ test('release build prepares and packages the exact current server despite inher
   const jar = readFileSync(join(f.root, 'dist/gls-0.5.4.jar'));
   assert.ok(readZipEntry(join(f.root, 'dist/gvy-0.5.4.vsix'), 'extension/server/gls.jar').equals(jar),
     'the embedded server must be byte-identical to the standalone artifact');
+  const gradleCalls = f.calls().filter(c => c.tool === 'gradle');
+  assert.ok(gradleCalls.some(c => c.args.includes(':gls:stageEditorServer') && c.args.includes('stageFileExecutionRuntime')),
+    'release build must stage both the editor server and the file execution runtime');
   for (const call of f.calls().filter(c => c.tool === 'pnpm')) {
     assert.equal(call.local, join(f.root, 'dist/gls-0.5.4.jar'));
+    assert.equal(call.runtime, join(f.root, 'gls/build/editor-server/runtime'));
     assert.equal(call.force, 'true');
     assert.equal(call.fallback, 'false');
     assert.equal(call.skip, 'false');

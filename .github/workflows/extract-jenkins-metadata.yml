@@ -41,7 +41,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
-      contents: write
+      contents: read
       packages: read
 
     steps:
@@ -64,10 +64,6 @@ jobs:
           gradle-home-cache-excludes: |
             caches/transforms-*
             caches/*/transforms
-
-      - name: Build Jenkins extractor image
-        run: |
-          docker build -t jenkins-extractor tools/jenkins-extractor
 
       - name: Start Jenkins and extract GDSL
         run: |

@@ -25,6 +25,18 @@ class GdslToJsonTest {
         }
 
         @Test
+        fun `preserves java lang subpackage types`() {
+            assertThat(simplifyType("java.lang.reflect.Method"))
+                .isEqualTo("java.lang.reflect.Method")
+            assertThat(simplifyType("java.lang.invoke.MethodHandle"))
+                .isEqualTo("java.lang.invoke.MethodHandle")
+            assertThat(simplifyType("java.lang.annotation.Retention"))
+                .isEqualTo("java.lang.annotation.Retention")
+            assertThat(simplifyType("java.lang."))
+                .isEqualTo("java.lang.")
+        }
+
+        @Test
         fun `preserves simple types`() {
             assertThat(simplifyType("String")).isEqualTo("String")
             assertThat(simplifyType("boolean")).isEqualTo("boolean")
