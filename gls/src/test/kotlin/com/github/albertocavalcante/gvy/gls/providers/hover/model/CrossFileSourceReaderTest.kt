@@ -158,4 +158,149 @@ class CrossFileSourceReaderTest {
         )
         assertTrue(stringMissing.isEmpty(), "Untyped def must not match typed String overload")
     }
+
+    @Test
+    fun `extracts docs after slashy and dollar-slashy strings containing braces`() {
+        val source = """
+            class TemplateHelper {
+                String parse(String s) {
+                    def openSlashy = s =~ /\{(\w+)/
+                    def closeSlashy = s =~ /\}/
+                    def openDollar = $/\{(\w+)/$
+                    def closeDollar = $/}/$
+                    return "${'$'}openSlashy ${'$'}closeSlashy ${'$'}openDollar ${'$'}closeDollar"
+                }
+
+                /** Member declared after slashy and dollar-slashy regexes. */
+                String after() { "ok" }
+            }
+
+            /** Class declared after a class containing slashy braces. */
+            class TrailingClass {}
+        """.trimIndent()
+
+        val afterDoc = CrossFileSourceReader.extractAtLineOrShifted(
+            sourceText = source,
+            lineNumber = 1,
+            columnNumber = 1,
+            descriptor = DeclarationLookupDescriptor(
+                simpleName = "after",
+                isType = false,
+                isMethod = true,
+                parameterCount = 0,
+                enclosingClassName = "TemplateHelper",
+            ),
+        )
+        assertEquals("Member declared after slashy and dollar-slashy regexes", afterDoc.summary)
+
+        val trailingClassDoc = CrossFileSourceReader.extractAtLineOrShifted(
+            sourceText = source,
+            lineNumber = 1,
+            columnNumber = 1,
+            descriptor = DeclarationLookupDescriptor(
+                simpleName = "TrailingClass",
+                isType = true,
+                isMethod = false,
+            ),
+        )
+        assertEquals("Class declared after a class containing slashy braces", trailingClassDoc.summary)
+    }
+
+    @Test
+    fun `extracts docs for methods with list, map, and closure default values containing commas`() {
+        val source = """
+            class DefaultsHelper {
+                /** Formats options with list, map, and closure defaults. */
+                void opts(
+                    String a,
+                    List b = [1, 2],
+                    Map m = [a: 1, b: 2],
+                    Closure fn = { x, y -> x < y }
+                ) {}
+            }
+        """.trimIndent()
+
+        val optsDoc = CrossFileSourceReader.extractAtLineOrShifted(
+            sourceText = source,
+            lineNumber = 1,
+            columnNumber = 1,
+            descriptor = DeclarationLookupDescriptor(
+                simpleName = "opts",
+                isType = false,
+                isMethod = true,
+                parameterCount = 4,
+                parameterTypes = listOf("java.lang.String", "java.util.List", "java.util.Map", "groovy.lang.Closure"),
+                enclosingClassName = "DefaultsHelper",
+            ),
+        )
+        assertEquals("Formats options with list, map, and closure defaults", optsDoc.summary)
+    }
+
+    @Test
+    fun `handles top-level comparison or shift defaults and parameterized parameter annotations`() {
+        val source = """
+            class OperatorDefaults {
+                /** Comparison default. */
+                void compare(boolean ok = a < b, String name) {}
+
+                /** Bit-shift default. */
+                void shift(int mask = 1 << 4, String name) {}
+
+                /** Spaceship default. */
+                void order(int c = a <=> b, String name) {}
+
+                /** Annotated parameter with equals inside annotation arguments. */
+                void annotated(@RequestParam(value = "id") String id, int count = 1) {}
+            }
+        """.trimIndent()
+
+        fun lookup(method: String, types: List<String>) = CrossFileSourceReader.extractAtLineOrShifted(
+            sourceText = source,
+            lineNumber = 1,
+            columnNumber = 1,
+            descriptor = DeclarationLookupDescriptor(
+                simpleName = method,
+                isType = false,
+                isMethod = true,
+                parameterCount = types.size,
+                parameterTypes = types,
+                enclosingClassName = "OperatorDefaults",
+            ),
+        )
+
+        assertEquals("Comparison default", lookup("compare", listOf("boolean", "java.lang.String")).summary)
+        assertEquals("Bit-shift default", lookup("shift", listOf("int", "java.lang.String")).summary)
+        assertEquals("Spaceship default", lookup("order", listOf("int", "java.lang.String")).summary)
+        assertEquals(
+            "Annotated parameter with equals inside annotation arguments",
+            lookup("annotated", listOf("java.lang.String", "int")).summary,
+        )
+    }
+
+    @Test
+    fun `falls back cleanly to line scanner when file has incomplete lexical coverage`() {
+        val incompleteSource = """
+            class Partial {
+                /** Valid method before syntax error. */
+                String greet(String name) { name }
+
+                String broken = "unterminated
+            }
+        """.trimIndent()
+
+        val greetDoc = CrossFileSourceReader.extractAtLineOrShifted(
+            sourceText = incompleteSource,
+            lineNumber = 1,
+            columnNumber = 1,
+            descriptor = DeclarationLookupDescriptor(
+                simpleName = "greet",
+                isType = false,
+                isMethod = true,
+                parameterCount = 1,
+                parameterTypes = listOf("java.lang.String"),
+                enclosingClassName = "Partial",
+            ),
+        )
+        assertEquals("Valid method before syntax error", greetDoc.summary)
+    }
 }

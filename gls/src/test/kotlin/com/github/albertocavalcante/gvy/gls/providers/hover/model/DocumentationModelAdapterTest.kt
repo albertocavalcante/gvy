@@ -4,6 +4,7 @@
 package com.github.albertocavalcante.gvy.gls.providers.hover.model
 
 import com.github.albertocavalcante.gvy.gls.documentation.Documentation
+import com.github.albertocavalcante.gvy.gls.sources.JavaSourceInspector
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -237,5 +238,67 @@ class DocumentationModelAdapterTest {
         assertEquals("if input is invalid", structured.throws.single().description)
         assertEquals(DeprecationNotice("Use [v2 API](https://example.com/v2)."), adapted.deprecation)
         assertEquals(listOf("[JSON Spec](https://example.com/spec)"), structured.seeAlso)
+    }
+
+    @Test
+    fun `does not duplicate wrapped or inline-tagged Java Javadoc first sentence`() {
+        val inspector = JavaSourceInspector()
+        val wrappedSource = """
+            package com.example;
+
+            /**
+             * First sentence that
+             * wraps across two lines. Second sentence follows.
+             */
+            public class WrappedDoc {}
+        """.trimIndent()
+        val wrappedDoc = assertNotNull(inspector.inspectClassFromContent(wrappedSource, "com.example.WrappedDoc"))
+            .documentation
+        val wrappedStructured = assertNotNull(DocumentationModelAdapter.adapt(wrappedDoc).documentation)
+        assertNull(wrappedStructured.body, "Wrapped first sentence must not duplicate into body")
+        assertEquals(1, wrappedStructured.summary.split("First sentence that").size - 1, wrappedStructured.summary)
+
+        val inlineTagSource = """
+            package com.example;
+
+            /**
+             * The {@link java.lang.System} class provides <code>out</code>
+             * and {@code err} streams. It cannot be instantiated.
+             */
+            public class TaggedDoc {}
+        """.trimIndent()
+        val taggedDoc = assertNotNull(inspector.inspectClassFromContent(inlineTagSource, "com.example.TaggedDoc"))
+            .documentation
+        val taggedStructured = assertNotNull(DocumentationModelAdapter.adapt(taggedDoc).documentation)
+        assertNull(taggedStructured.body, "Inline-tagged first sentence must not duplicate into body")
+        assertTrue(taggedStructured.summary.contains("The `System` class provides `out`"), taggedStructured.summary)
+        assertTrue(
+            taggedStructured.summary.contains("`err` streams. It cannot be instantiated."),
+            taggedStructured.summary,
+        )
+        assertEquals(
+            1,
+            taggedStructured.summary.split("It cannot be instantiated.").size - 1,
+            taggedStructured.summary,
+        )
+
+        val oneLineSource = """
+            package com.example;
+
+            /**
+             * Concise one-line summary. Extra detail.
+             */
+            public class OneLineDoc {}
+        """.trimIndent()
+        val oneLineDoc = assertNotNull(inspector.inspectClassFromContent(oneLineSource, "com.example.OneLineDoc"))
+            .documentation
+        val oneLineStructured = assertNotNull(DocumentationModelAdapter.adapt(oneLineDoc).documentation)
+        assertNull(oneLineStructured.body)
+        assertEquals("Concise one-line summary. Extra detail.", oneLineStructured.summary)
+
+        val punctuationOnlySummary = Documentation(summary = "...", description = "Actual description.")
+        val adaptedPunctuation = assertNotNull(DocumentationModelAdapter.adapt(punctuationOnlySummary).documentation)
+        assertEquals("...", adaptedPunctuation.summary)
+        assertEquals("Actual description.", adaptedPunctuation.body)
     }
 }

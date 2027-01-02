@@ -7,6 +7,7 @@ import com.github.albertocavalcante.gvy.gls.documentation.Documentation
 import com.github.albertocavalcante.gvy.gls.documentation.InlineTagRenderer
 
 private val PUNCTUATION = Regex("""\p{P}""")
+private val WHITESPACE_RUN = Regex("""\s+""")
 private const val ELLIPSIS_SUFFIX = "..."
 
 /**
@@ -120,14 +121,22 @@ object DocumentationModelAdapter {
 
     private fun isSummaryCoveredByDescription(rawSummary: String, rawDescription: String): Boolean {
         if (rawSummary.isBlank() || rawDescription.isBlank()) return false
-        val truncatedMatch = rawSummary.endsWith(ELLIPSIS_SUFFIX) &&
-            rawSummary.length > ELLIPSIS_SUFFIX.length &&
-            rawDescription.startsWith(rawSummary.removeSuffix(ELLIPSIS_SUFFIX))
+        if (matchesSummaryPrefix(rawSummary, rawDescription)) return true
+        val collapsedSummary = WHITESPACE_RUN.replace(rawSummary, " ")
+        val collapsedDescription = WHITESPACE_RUN.replace(rawDescription, " ")
+        return matchesSummaryPrefix(collapsedSummary, collapsedDescription)
+    }
+
+    private fun matchesSummaryPrefix(summary: String, description: String): Boolean {
+        val truncatedMatch = summary.endsWith(ELLIPSIS_SUFFIX) &&
+            summary.length > ELLIPSIS_SUFFIX.length &&
+            description.startsWith(summary.removeSuffix(ELLIPSIS_SUFFIX))
         if (truncatedMatch) return true
 
-        val summaryPrefix = rawSummary.trimEnd('.', '?', '!')
-        val boundary = rawDescription.getOrNull(summaryPrefix.length)
-        return rawDescription.startsWith(summaryPrefix) &&
+        val summaryPrefix = summary.trimEnd('.', '?', '!')
+        if (summaryPrefix.isEmpty()) return false
+        val boundary = description.getOrNull(summaryPrefix.length)
+        return description.startsWith(summaryPrefix) &&
             (boundary == null || boundary.isWhitespace() || PUNCTUATION.matches(boundary.toString()))
     }
 

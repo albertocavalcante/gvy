@@ -145,7 +145,7 @@ private fun extractFromFilename(fileName: String): SourceNavigationService.Maven
 
 internal fun findPatternInGroovyFile(sourcePath: Path, pattern: Regex): Int? {
     val content = runCatching { Files.readString(sourcePath, StandardCharsets.UTF_8) }.getOrNull() ?: return null
-    val masked = maskGroovyCommentsAndStringsPreservingColumns(content.lines())
+    val masked = maskGroovyCommentsAndStringsPreservingColumns(content)
     for ((index, line) in masked.withIndex()) {
         if (pattern.containsMatchIn(line)) return index + 1
     }

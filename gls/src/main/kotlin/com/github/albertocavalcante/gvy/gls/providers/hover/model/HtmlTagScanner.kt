@@ -132,28 +132,6 @@ internal fun parseHtmlTagAt(text: String, start: Int): ParsedHtmlTag? {
 }
 
 /**
- * Strips only recognized non-generic HTML tags from [text], preserving Groovy generics (`List<String>`,
- * `Map<String, Object>`) and comparison operators (`a<b && c>d`) verbatim.
- */
-internal fun stripKnownHtmlTags(text: String): String {
-    if ('<' !in text) return text
-    val out = StringBuilder(text.length)
-    var pos = 0
-    while (pos < text.length) {
-        val tag = if (text[pos] == '<') parseHtmlTagAt(text, pos) else null
-        if (tag == null) {
-            out.append(text[pos])
-            pos++
-        } else if (tag.name in DANGEROUS_HTML_TAGS && !tag.isClosing && !tag.isSelfClosing) {
-            pos = findRawBlockCloseEnd(text, tag.endExclusive, tag.name)
-        } else {
-            pos = tag.endExclusive
-        }
-    }
-    return out.toString()
-}
-
-/**
  * Finds the matching closing tag `</tagName>` respecting nested tags of the same name,
  * while skipping HTML comments (`<!-- ... -->`) and Markdown-escaped angle brackets (`\<...`).
  * Returns a pair of `(innerEndExclusive, afterClosingTag)` or null if unclosed.
@@ -307,6 +285,28 @@ internal fun findInlineJavadocTagEnd(text: String, start: Int): Int? {
         pos++
     }
     return if (depth == 0) pos else null
+}
+
+/**
+ * Computes matching end-exclusive indices for every balanced `{@...}` inline Javadoc tag in [text]
+ * in a single linear pass, avoiding quadratic rescanning on repeated unclosed `{@` sequences.
+ */
+internal fun computeInlineJavadocTagEnds(text: String): Map<Int, Int> {
+    if ("{@" !in text) return emptyMap()
+    val openStack = ArrayDeque<Int>()
+    val ends = HashMap<Int, Int>()
+    for (pos in text.indices) {
+        when (text[pos]) {
+            '{' -> openStack.addLast(pos)
+            '}' -> {
+                val openPos = openStack.removeLastOrNull() ?: continue
+                if (text.getOrNull(openPos + 1) == '@') {
+                    ends[openPos] = pos + 1
+                }
+            }
+        }
+    }
+    return ends
 }
 
 private fun skipSpaces(text: String, start: Int): Int {

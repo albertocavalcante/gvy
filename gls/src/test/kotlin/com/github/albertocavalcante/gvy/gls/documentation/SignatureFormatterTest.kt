@@ -3,6 +3,7 @@
 
 package com.github.albertocavalcante.gvy.gls.documentation
 
+import org.codehaus.groovy.ast.AnnotationNode
 import org.codehaus.groovy.ast.ClassHelper
 import org.codehaus.groovy.ast.ClassNode
 import org.codehaus.groovy.ast.CompileUnit
@@ -13,7 +14,10 @@ import org.codehaus.groovy.ast.InnerClassNode
 import org.codehaus.groovy.ast.MethodNode
 import org.codehaus.groovy.ast.ModuleNode
 import org.codehaus.groovy.ast.Parameter
+import org.codehaus.groovy.ast.expr.AnnotationConstantExpression
+import org.codehaus.groovy.ast.expr.ClassExpression
 import org.codehaus.groovy.ast.expr.ConstantExpression
+import org.codehaus.groovy.ast.expr.ListExpression
 import org.codehaus.groovy.control.CompilationUnit
 import org.codehaus.groovy.control.Phases
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -569,5 +573,133 @@ class SignatureFormatterTest {
         val formatted = SignatureFormatter.formatMethod(method, options)
         assertTrue(formatted.contains("\n    String sourceAccount,"), formatted)
         assertTrue(formatted.contains("\n    String targetAccount\n)"), formatted)
+    }
+
+    @Test
+    fun `formatClass omits classfile ACC_SUPER bit as synchronized while keeping method synchronized`() {
+        // Classfile ACC_SUPER (0x0020) shares its bit value with Modifier.SYNCHRONIZED.
+        val binaryWithSuper = ClassNode(
+            "java.lang.System",
+            Modifier.PUBLIC or Modifier.FINAL or Modifier.SYNCHRONIZED,
+            ClassHelper.OBJECT_TYPE,
+        )
+        assertEquals("public final class System", SignatureFormatter.formatClass(binaryWithSuper))
+        assertFalse(SignatureFormatter.formatClass(ClassHelper.make(System::class.java)).contains("synchronized"))
+
+        val syncMethod = MethodNode(
+            "syncOp",
+            Modifier.PUBLIC or Modifier.SYNCHRONIZED,
+            ClassHelper.VOID_TYPE,
+            Parameter.EMPTY_ARRAY,
+            ClassNode.EMPTY_ARRAY,
+            null,
+        )
+        assertEquals("public synchronized void syncOp()", SignatureFormatter.formatMethod(syncMethod))
+    }
+
+    @Test
+    fun `formatClass emits extends for interfaces extending one or more parent interfaces`() {
+        val singleParent = ClassNode(
+            "demo.Shape",
+            Modifier.PUBLIC or Modifier.INTERFACE or Modifier.ABSTRACT,
+            ClassHelper.OBJECT_TYPE,
+            arrayOf(ClassHelper.make(java.io.Serializable::class.java)),
+            null,
+        )
+        assertEquals("public interface Shape extends Serializable", SignatureFormatter.formatClass(singleParent))
+
+        val multiParent = ClassNode(
+            "demo.Combined",
+            Modifier.PUBLIC or Modifier.INTERFACE or Modifier.ABSTRACT,
+            ClassHelper.OBJECT_TYPE,
+            arrayOf(
+                ClassHelper.make(Runnable::class.java),
+                ClassHelper.make(java.io.Serializable::class.java),
+            ),
+            null,
+        )
+        assertEquals(
+            "public interface Combined extends Runnable, Serializable",
+            SignatureFormatter.formatClass(multiParent),
+        )
+    }
+
+    @Test
+    fun `formatClass quotes string and list-of-string annotation values while keeping numbers and classes valid`() {
+        val classNode = ClassNode("demo.Legacy", Modifier.PUBLIC, ClassHelper.OBJECT_TYPE)
+        val deprecated = AnnotationNode(ClassHelper.make("java.lang.Deprecated")).apply {
+            addMember("since", ConstantExpression("1.0"))
+            addMember("forRemoval", ConstantExpression(true))
+        }
+        val suppress = AnnotationNode(ClassHelper.make("java.lang.SuppressWarnings")).apply {
+            addMember("value", ListExpression(listOf(ConstantExpression("A"), ConstantExpression("B"))))
+        }
+        val custom = AnnotationNode(ClassHelper.make("demo.Meta")).apply {
+            addMember("priority", ConstantExpression(10))
+            addMember("target", ClassExpression(ClassHelper.STRING_TYPE))
+        }
+        classNode.addAnnotation(deprecated)
+        classNode.addAnnotation(suppress)
+        classNode.addAnnotation(custom)
+
+        val formatted = SignatureFormatter.formatClass(classNode)
+        assertEquals(
+            "@Deprecated(since = '1.0', forRemoval = true)\n" +
+                "@SuppressWarnings(value = ['A', 'B'])\n" +
+                "@Meta(priority = 10, target = String)\n" +
+                "public class Legacy",
+            formatted,
+        )
+    }
+
+    @Test
+    fun `formatClass quotes char and recursively formats nested annotation member values`() {
+        val classNode = ClassNode("demo.Configured", Modifier.PUBLIC, ClassHelper.OBJECT_TYPE)
+        val innerA = AnnotationNode(ClassHelper.make("demo.Inner")).apply {
+            addMember("name", ConstantExpression("a"))
+            addMember("sep", ConstantExpression('\''))
+        }
+        val innerB = AnnotationNode(ClassHelper.make("demo.Inner")).apply {
+            addMember("name", ConstantExpression("b"))
+        }
+        val outer = AnnotationNode(ClassHelper.make("demo.Outer")).apply {
+            addMember("delimiter", ConstantExpression(','))
+            addMember("primary", AnnotationConstantExpression(innerA))
+            addMember(
+                "items",
+                ListExpression(listOf(AnnotationConstantExpression(innerA), AnnotationConstantExpression(innerB))),
+            )
+        }
+        classNode.addAnnotation(outer)
+
+        val formatted = SignatureFormatter.formatClass(classNode)
+        assertEquals(
+            "@Outer(delimiter = ',', primary = @Inner(name = 'a', sep = '\\''), " +
+                "items = [@Inner(name = 'a', sep = '\\''), @Inner(name = 'b')])\n" +
+                "public class Configured",
+            formatted,
+        )
+    }
+
+    @Test
+    fun `formatClass formats enum implementing interface with constant-specific body without abstract`() {
+        val unit = CompilationUnit()
+        unit.addSource(
+            "Color.groovy",
+            """
+            package demo
+            enum Color implements Runnable {
+                RED {
+                    void run() {}
+                }
+            }
+            """.trimIndent(),
+        )
+        unit.compile(Phases.SEMANTIC_ANALYSIS)
+        val color = unit.ast.modules.single().classes.single { it.name == "demo.Color" }
+        // Ensure ACC_SUPER bit is also stripped alongside ACC_ABSTRACT/ACC_FINAL on enums.
+        color.modifiers = color.modifiers or Modifier.SYNCHRONIZED
+
+        assertEquals("public enum Color implements Runnable", SignatureFormatter.formatClass(color))
     }
 }

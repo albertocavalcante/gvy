@@ -493,6 +493,83 @@ class JavaSourceInspectorMemberDocTest {
     }
 
     @Test
+    fun `Groovy source matcher finds opts with bracketed defaults and after following slashy strings`() {
+        val groovy = """
+            package com.example
+
+            class PatternHolder {
+                def regexes(String s) {
+                    def a = s =~ /\{(\w+)/
+                    def b = s =~ /foo}/
+                    def c = $/\{(\w+)/$
+                    def d = $/foo}/$
+                    [a, b, c, d]
+                }
+
+                /** Options method with list, map, and closure defaults. */
+                void opts(String a, List b = [1, 2], Map m = [k: 1, v: 2], Closure fn = { x, y -> x }) {}
+
+                /** Method after slashy strings and opts. */
+                void after() {}
+            }
+        """.trimIndent()
+
+        val optsMatch = assertNotNull(
+            findGroovyMethodMatchInContent(
+                content = groovy,
+                className = "com.example.PatternHolder",
+                methodName = "opts",
+                parameterCount = 4,
+                parameterTypes = listOf("java.lang.String", "java.util.List", "java.util.Map", "groovy.lang.Closure"),
+            ),
+        )
+        assertEquals(13, optsMatch.lineNumber)
+
+        val afterMatch = assertNotNull(
+            findGroovyMethodMatchInContent(
+                content = groovy,
+                className = "com.example.PatternHolder",
+                methodName = "after",
+                parameterCount = 0,
+                parameterTypes = emptyList(),
+            ),
+        )
+        assertEquals(16, afterMatch.lineNumber)
+    }
+
+    @Test
+    fun `Groovy source matcher handles angle operators in defaults and parameterized param annotations`() {
+        val groovy = """
+            package com.example
+
+            class EdgeParams {
+                void compare(boolean ok = a < b, String name) {}
+                void shift(int mask = 1 << 4, String name) {}
+                void spaceship(int cmp = a <=> b, String name) {}
+                void annotated(@RequestParam(value = "id") String id) {}
+            }
+        """.trimIndent()
+
+        fun assertMethodLine(methodName: String, parameterTypes: List<String>, expectedLine: Int) {
+            val match = assertNotNull(
+                findGroovyMethodMatchInContent(
+                    groovy,
+                    "com.example.EdgeParams",
+                    methodName,
+                    parameterTypes.size,
+                    parameterTypes,
+                ),
+            )
+            assertEquals(expectedLine, match.lineNumber)
+        }
+
+        assertMethodLine("compare", listOf("boolean", "java.lang.String"), 4)
+        assertMethodLine("shift", listOf("int", "java.lang.String"), 5)
+        assertMethodLine("spaceship", listOf("int", "java.lang.String"), 6)
+        assertMethodLine("annotated", listOf("java.lang.String"), 7)
+    }
+
+    @Test
     fun `Groovy source JAR member lookup handles overloads, same-line docs, class scoping, and fallback lines`(): Unit =
         runBlocking {
             val binaryJar = createDemoSourceJarFixture()

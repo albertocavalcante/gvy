@@ -3,6 +3,7 @@
 
 package com.github.albertocavalcante.gvy.gls.sources
 
+import com.github.albertocavalcante.groovyparser.tokens.GroovyTokenIndex
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
@@ -35,7 +36,7 @@ internal fun findGroovyClassMatchInContent(
 ): GroovyDeclarationMatch? {
     val targetChain = className.substringAfterLast('.').split('$').filter { it.isNotEmpty() }
     if (targetChain.isEmpty()) return null
-    val masked = maskGroovyCommentsAndStringsPreservingColumns(content.lines(), checkCancelled)
+    val masked = maskGroovyCommentsAndStringsPreservingColumns(content, checkCancelled)
     val tracker = GroovyScopeTracker(targetChain, checkCancelled)
     masked.forEachIndexed(tracker::processLine)
     return tracker.targetClassDeclaration
@@ -68,7 +69,7 @@ internal fun findGroovyMethodMatchInContent(
     parameterTypes: List<String>?,
     checkCancelled: () -> Unit = {},
 ): GroovyDeclarationMatch? {
-    val masked = maskGroovyCommentsAndStringsPreservingColumns(content.lines(), checkCancelled)
+    val masked = maskGroovyCommentsAndStringsPreservingColumns(content, checkCancelled)
     val scopedLines = collectScopedGroovyBodyLines(masked, className, checkCancelled)
     val escapedMethod = Regex.escape(methodName)
     val pattern = Regex(
@@ -120,7 +121,7 @@ internal fun findGroovyFieldMatchInContent(
     fieldName: String,
     checkCancelled: () -> Unit = {},
 ): GroovyDeclarationMatch? {
-    val masked = maskGroovyCommentsAndStringsPreservingColumns(content.lines(), checkCancelled)
+    val masked = maskGroovyCommentsAndStringsPreservingColumns(content, checkCancelled)
     val scopedLines = collectScopedGroovyBodyLines(masked, className, checkCancelled)
     val escapedField = Regex.escape(fieldName)
     val pattern = Regex(
@@ -154,18 +155,71 @@ internal fun findGroovyFieldMatchInContent(
 }
 
 /**
- * Replaces `/* ... */` block comments, `// ...` line comments, and single/double/triple-quoted
- * string literals with spaces of identical length so every remaining token keeps its exact
- * 1-based column coordinate in the original file.
+ * Replaces comments and string literals (including Groovy slashy and dollar-slashy strings when lexing
+ * succeeds) with spaces of identical length so every remaining code token keeps its exact 1-based column
+ * coordinate in the original file. Falls back to the line-based scanner on incomplete lexical coverage.
  */
 internal fun maskGroovyCommentsAndStringsPreservingColumns(
-    lines: List<String>,
+    content: String,
     checkCancelled: () -> Unit = {},
 ): List<String> {
+    checkCancelled()
+    val tokens = GroovyTokenIndex.build(content)
+    if (tokens.hasCompleteLexicalCoverage) {
+        return GroovyTokenMasker.maskLines(content, tokens, checkCancelled)
+    }
     val state = GroovyMaskState()
-    return lines.map { line ->
+    return content.lines().map { line ->
         checkCancelled()
         maskLinePreservingColumns(line, state)
+    }
+}
+
+private object GroovyTokenMasker {
+    fun maskLines(content: String, tokens: GroovyTokenIndex, checkCancelled: () -> Unit): List<String> {
+        val maskedChars = CharArray(content.length) { ' ' }
+        tokens.visitDefaultChannelTokens { _, start, end ->
+            checkCancelled()
+            applyTokenSpan(content, maskedChars, tokens, start, end)
+            true
+        }
+        return sliceLines(content, maskedChars, checkCancelled)
+    }
+
+    private fun applyTokenSpan(
+        content: String,
+        maskedChars: CharArray,
+        tokens: GroovyTokenIndex,
+        start: Int,
+        end: Int,
+    ) {
+        if (start !in 0 until end || end > content.length) return
+        if (!tokens.isCodeAt(start)) {
+            maskedChars.fill(' ', start, end)
+            return
+        }
+        for (offset in start until end) {
+            val ch = content[offset]
+            if (!ch.isWhitespace()) maskedChars[offset] = ch
+        }
+    }
+
+    private fun sliceLines(content: String, maskedChars: CharArray, checkCancelled: () -> Unit): List<String> {
+        val masked = mutableListOf<String>()
+        var lineStart = 0
+        var index = 0
+        while (index <= content.length) {
+            val atEnd = index == content.length
+            val isNewline = !atEnd && (content[index] == '\n' || content[index] == '\r')
+            if (atEnd || isNewline) {
+                checkCancelled()
+                masked += String(maskedChars, lineStart, index - lineStart)
+                if (!atEnd && content[index] == '\r' && content.getOrNull(index + 1) == '\n') index++
+                lineStart = index + 1
+            }
+            index++
+        }
+        return masked
     }
 }
 
@@ -375,20 +429,82 @@ private fun appendParamChar(ch: Char, currentDepth: Int, sb: StringBuilder): Pai
     }
 }
 
-private fun splitGroovyOutsideBrackets(text: String, isSeparator: (Char) -> Boolean): List<String> {
+private class BracketDepthState {
+    var angle: Int = 0
+    var paren: Int = 0
+    var bracket: Int = 0
+    var brace: Int = 0
+    var quote: Char? = null
+    var escaped: Boolean = false
+    var inDefaultValue: Boolean = false
+
+    val isTopLevel: Boolean
+        get() = quote == null && angle == 0 && paren == 0 && bracket == 0 && brace == 0
+
+    fun resetDefaultValue() {
+        inDefaultValue = false
+    }
+
+    fun advance(ch: Char) {
+        if (quote != null) {
+            advanceInsideQuote(ch)
+            return
+        }
+        if (ch == '\'' || ch == '"') {
+            quote = ch
+            return
+        }
+        if (ch == '=' && isTopLevel) {
+            inDefaultValue = true
+            return
+        }
+        updateDelimiterDepth(ch)
+    }
+
+    private fun updateDelimiterDepth(ch: Char) {
+        when (ch) {
+            '(' -> paren++
+            ')' -> paren = (paren - 1).coerceAtLeast(0)
+            '[' -> bracket++
+            ']' -> bracket = (bracket - 1).coerceAtLeast(0)
+            '{' -> brace++
+            '}' -> brace = (brace - 1).coerceAtLeast(0)
+            '<' -> updateAngleDepth(delta = 1)
+            '>' -> updateAngleDepth(delta = -1)
+        }
+    }
+
+    private val isOutsideGroup: Boolean
+        get() = paren == 0 && bracket == 0 && brace == 0
+
+    private fun updateAngleDepth(delta: Int) {
+        if (!inDefaultValue && isOutsideGroup) {
+            angle = (angle + delta).coerceAtLeast(0)
+        }
+    }
+
+    private fun advanceInsideQuote(ch: Char) {
+        when {
+            escaped -> escaped = false
+            ch == '\\' -> escaped = true
+            ch == quote -> quote = null
+        }
+    }
+}
+
+internal fun splitGroovyOutsideBrackets(text: String, isSeparator: (Char) -> Boolean): List<String> {
     if (text.isBlank()) return emptyList()
     val parts = mutableListOf<String>()
     val current = StringBuilder()
-    var angleDepth = 0
-    var parenDepth = 0
+    val depth = BracketDepthState()
     for (ch in text) {
-        angleDepth = updateGroovyDepth(ch, '<', '>', angleDepth)
-        parenDepth = updateGroovyDepth(ch, '(', ')', parenDepth)
-        if (angleDepth == 0 && parenDepth == 0 && isSeparator(ch)) {
+        if (depth.isTopLevel && isSeparator(ch)) {
             val part = current.toString().trim()
             if (part.isNotEmpty()) parts += part
             current.clear()
+            depth.resetDefaultValue()
         } else {
+            depth.advance(ch)
             current.append(ch)
         }
     }
@@ -397,14 +513,8 @@ private fun splitGroovyOutsideBrackets(text: String, isSeparator: (Char) -> Bool
     return parts
 }
 
-private fun updateGroovyDepth(ch: Char, open: Char, close: Char, depth: Int): Int = when (ch) {
-    open -> depth + 1
-    close -> (depth - 1).coerceAtLeast(0)
-    else -> depth
-}
-
 private fun parseGroovyParameter(rawParam: String): GroovyParsedParam {
-    val withoutDefault = rawParam.substringBefore('=').trim()
+    val withoutDefault = splitGroovyOutsideBrackets(rawParam) { it == '=' }.firstOrNull().orEmpty().trim()
     val tokens = splitGroovyOutsideBrackets(withoutDefault) { it.isWhitespace() }
         .dropWhile { it.startsWith("@") || it in GROOVY_PARAM_MODIFIERS }
     if (tokens.size < 2) return GroovyParsedParam(simpleType = "", isVarArgs = false)
