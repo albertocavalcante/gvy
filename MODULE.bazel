@@ -203,7 +203,7 @@ maven.install(
         "io.github.oshai:kotlin-logging-jvm:7.0.14",
         "org.slf4j:slf4j-api:2.0.20",
         "org.slf4j:jul-to-slf4j:2.0.20",
-        "ch.qos.logback:logback-classic:1.6.9",
+        "ch.qos.logback:logback-classic:1.6.10",
 
         # Testing - JUnit 6 (released Jan 2026)
         # Note: JUnit jars downloaded via http_file due to GMM cycle bugs
