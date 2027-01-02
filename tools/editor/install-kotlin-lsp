@@ -72,6 +72,20 @@ check_cmd() {
     fi
 }
 
+sha256_file() {
+    local file="$1"
+    if command -v sha256sum >/dev/null 2>&1; then
+        sha256sum "${file}" | awk '{print $1}'
+        return
+    fi
+    if command -v shasum >/dev/null 2>&1; then
+        shasum -a 256 "${file}" | awk '{print $1}'
+        return
+    fi
+    log_error "No SHA-256 tool found (need sha256sum or shasum)." >&2
+    return 1
+}
+
 # Wrapper for curl with robust flags
 # Usage: fetch_url <url> [output_file]
 fetch_url() {
@@ -267,7 +281,9 @@ while [[ "${RETRY_COUNT}" -le "${MAX_RETRIES}" ]]; do
             fail "Could not fetch checksum from ${CHECKSUM_URL}"
         fi
 
-        CURRENT_SUM=$(sha256sum "${FILE_PATH}" | awk '{print $1}')
+        # sha256_file returns the exit status of the underlying hash pipeline.
+        # shellcheck disable=SC2311
+        CURRENT_SUM=$(sha256_file "${FILE_PATH}")
 
         if [[ "${EXPECTED_SUM}" == "${CURRENT_SUM}" ]]; then
             log_success "Checksum verified."

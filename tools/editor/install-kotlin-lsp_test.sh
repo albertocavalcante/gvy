@@ -42,3 +42,44 @@ if [[ -e "${LSP_TEST_MARKER}" ]]; then
     exit 1
 fi
 echo 'A failed checksum fetch cannot install an extension.'
+
+# Verify checksum verification succeeds without sha256sum by falling back to shasum -a 256.
+fallback_dir="${test_dir}/fallback"
+mkdir -p "${fallback_dir}/tools/editor" "${fallback_dir}/.devcontainer" "${fallback_dir}/bin"
+cp "${script_dir}/install-kotlin-lsp" "${fallback_dir}/tools/editor/install-kotlin-lsp"
+for tool in jq awk sed uname dirname mkdir rm; do
+    tool_path=$(command -v "${tool}")
+    ln -s "${tool_path}" "${fallback_dir}/bin/${tool}"
+done
+cat >"${fallback_dir}/bin/curl" <<'STUB'
+#!/bin/sh
+case "$*" in
+    *.sha256*) printf 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  file.vsix\n'; exit 0 ;;
+esac
+while [ "$#" -gt 0 ]; do
+    if [ "$1" = -o ]; then shift; printf 'payload\n' > "$1"; exit 0; fi
+    shift
+done
+exit 1
+STUB
+cat >"${fallback_dir}/bin/shasum" <<'STUB'
+#!/bin/sh
+if [ "$1" != "-a" ] || [ "$2" != "256" ]; then
+    echo "unexpected shasum args: $*" >&2
+    exit 1
+fi
+printf 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  %s\n' "$3"
+STUB
+cat >"${fallback_dir}/bin/test-editor" <<'STUB'
+#!/bin/sh
+: "${LSP_FALLBACK_MARKER:?}"
+: >"${LSP_FALLBACK_MARKER}"
+STUB
+chmod +x "${fallback_dir}/bin/curl" "${fallback_dir}/bin/shasum" "${fallback_dir}/bin/test-editor"
+PATH="${fallback_dir}/bin" LSP_FALLBACK_MARKER="${fallback_dir}/installed" \
+    "${BASH}" "${fallback_dir}/tools/editor/install-kotlin-lsp" --version 261.13587.0 --no-update-config test-editor >"${fallback_dir}/out" 2>&1
+if [[ ! -e "${fallback_dir}/installed" ]]; then
+    echo 'Install did not complete via shasum fallback.' >&2
+    exit 1
+fi
+echo 'Install succeeds without sha256sum via shasum -a 256 fallback.'

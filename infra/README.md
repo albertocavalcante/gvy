@@ -129,20 +129,20 @@ The `gh` CLI doesn't have direct environment commands, but we can use the GitHub
 
 ```bash
 # 1. Create the 'production' environment (requires manual approval)
-gh api -X PUT /repos/albertocavalcante/groovy-lsp/environments/production
+gh api -X PUT /repos/albertocavalcante/gvy/environments/production
 
 # 2. Add yourself as required reviewer for 'production'
 #    Replace YOUR_GITHUB_USER_ID with your numeric user ID
 #    To find your user ID: gh api /users/albertocavalcante --jq '.id'
-gh api -X PUT /repos/albertocavalcante/groovy-lsp/environments/production \
+gh api -X PUT /repos/albertocavalcante/gvy/environments/production \
   -f 'reviewers[][type]=User' \
   -F 'reviewers[][id]=YOUR_GITHUB_USER_ID'
 
 # 3. Create the 'cleanup' environment (no approval needed)
-gh api -X PUT /repos/albertocavalcante/groovy-lsp/environments/cleanup
+gh api -X PUT /repos/albertocavalcante/gvy/environments/cleanup
 
 # 4. Verify environments exist
-gh api /repos/albertocavalcante/groovy-lsp/environments --jq '.environments[].name'
+gh api /repos/albertocavalcante/gvy/environments --jq '.environments[].name'
 ```
 
 <details>
@@ -278,7 +278,7 @@ terraform output runner_config
 #   machine_type = "BV4-16-10"
 #   name_prefix  = "groovy-lsp-ci"
 #   region       = "br-ne1"
-#   repo_url     = "https://github.com/albertocavalcante/groovy-lsp"
+#   repo_url     = "https://github.com/albertocavalcante/gvy"
 # }
 ```
 

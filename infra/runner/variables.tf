@@ -35,7 +35,7 @@ variable "mgc_region" {
 variable "github_repo_url" {
   description = "GitHub repository URL to register the runner with"
   type        = string
-  default     = "https://github.com/albertocavalcante/groovy-lsp"
+  default     = "https://github.com/albertocavalcante/gvy"
 }
 
 variable "machine_type" {

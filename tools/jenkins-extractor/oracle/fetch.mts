@@ -17,8 +17,16 @@ import {
 } from './oracle.mts';
 
 export type DownloadFn = (url: string, options: { signal: AbortSignal }) => Promise<Response>;
+export type DiskGuardFn = (path: string) => Promise<void>;
 
-export async function fetchArtifact(artifact: unknown, cache: string, download: DownloadFn = fetch): Promise<void> {
+const DISK_GUARD_INTERVAL_BYTES = 4 * 1024 * 1024;
+
+export async function fetchArtifact(
+  artifact: unknown,
+  cache: string,
+  download: DownloadFn = fetch,
+  guard: DiskGuardFn = diskGuard,
+): Promise<void> {
   const { file, url, sha256 } = artifactIdentity(artifact);
   const destination = join(cache, file);
   try {
@@ -28,7 +36,7 @@ export async function fetchArtifact(artifact: unknown, cache: string, download: 
   } catch (error: unknown) {
     if (!isNodeError(error) || error.code !== 'ENOENT') throw error;
   }
-  await diskGuard(cache);
+  await guard(cache);
   await withHome(cache, async (temporary, signal) => {
     const partial = join(temporary, 'artifact');
     const response = await download(url, {
@@ -38,12 +46,19 @@ export async function fetchArtifact(artifact: unknown, cache: string, download: 
     const output = await open(partial, 'wx', 0o600);
     try {
       let size = 0;
+      let checkedBeforeWrite = false;
+      let bytesSinceGuard = 0;
       for await (const chunk of response.body) {
         signal.throwIfAborted();
         size += chunk.length;
         if (size > 256 * 1024 * 1024) throw Error('artifact exceeds 256 MiB');
-        await diskGuard(cache);
+        if (!checkedBeforeWrite || bytesSinceGuard >= DISK_GUARD_INTERVAL_BYTES) {
+          await guard(cache);
+          checkedBeforeWrite = true;
+          bytesSinceGuard = 0;
+        }
         await output.writeFile(chunk);
+        bytesSinceGuard += chunk.length;
       }
     } finally { await output.close(); }
     await verifyArtifact(partial, sha256);

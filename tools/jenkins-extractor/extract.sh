@@ -224,8 +224,10 @@ main() {
     # Set trap for cleanup
     trap cleanup EXIT
 
-    # Create output directory
-    mkdir -p "${output_dir}"
+    # Create output directory and resolve to an absolute path so relative paths
+    # stay valid regardless of the caller's or Gradle's working directory.
+    mkdir -p -- "${output_dir}"
+    output_dir="$(CDPATH='' cd -- "${output_dir}" && pwd)"
 
     # Build the image if needed
     log_info "Building Jenkins extractor image..."
@@ -384,7 +386,7 @@ EOF
     json_output_dir="${output_dir}/json"
     mkdir -p "${json_output_dir}"
 
-    "${repo_root}/gradlew" :tools:jenkins-extractor:convertGdsl \
+    "${repo_root}/gradlew" -p "${repo_root}" :tools:jenkins-extractor:convertGdsl \
         -PgdslFile="${output_dir}/gdsl-output.groovy" \
         -PoutputDir="${json_output_dir}" \
         -PjenkinsVersion="${jenkins_version}" \
