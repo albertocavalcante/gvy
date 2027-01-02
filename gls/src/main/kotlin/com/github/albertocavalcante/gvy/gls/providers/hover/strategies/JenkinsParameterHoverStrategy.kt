@@ -26,6 +26,11 @@ import com.github.albertocavalcante.gvy.gls.providers.jenkins.credentialBindingS
 import com.github.albertocavalcante.gvy.jenkins.metadata.MergedGlobalVariable
 import com.github.albertocavalcante.gvy.jenkins.metadata.MergedJenkinsMetadata
 import com.github.albertocavalcante.gvy.jenkins.metadata.MergedParameter
+import com.github.albertocavalcante.gvy.semantics.native.JenkinsWorkspaceEnvDeclaration
+import com.github.albertocavalcante.gvy.semantics.native.JenkinsWorkspaceParamDeclaration
+import com.github.albertocavalcante.gvy.semantics.native.JenkinsWorkspaceSymbolHit
+import com.github.albertocavalcante.gvy.semantics.native.isJenkinsEnvOrParamAccessNode
+import com.github.albertocavalcante.gvy.semantics.native.resolveJenkinsWorkspaceEnvOrParam
 import org.codehaus.groovy.ast.ASTNode
 import org.codehaus.groovy.ast.DynamicVariable
 import org.codehaus.groovy.ast.expr.ClosureExpression
@@ -51,11 +56,14 @@ class JenkinsParameterHoverStrategy(
     private val modeResolver: ModeResolver,
 ) : HoverStrategy {
 
-    override fun canHandle(node: ASTNode): Boolean =
-        jenkinsCapabilities != null && (node is ConstantExpression || node is VariableExpression)
+    override fun canHandle(node: ASTNode): Boolean = jenkinsCapabilities != null &&
+        (node is ConstantExpression || node is VariableExpression || isJenkinsEnvOrParamAccessNode(node))
 
     override fun generateHover(node: ASTNode, context: HoverContext): HoverModel? {
         if (!modeResolver.isJenkinsModeEnabled(context.documentUri)) return null
+        resolveJenkinsWorkspaceEnvOrParam(node, context.moduleNode, context.sourceText)?.let { hit ->
+            return buildWorkspaceSymbolModel(hit, rangeOf(hit.keyNode))
+        }
         val metadata = jenkinsCapabilities?.getAllMetadata(context.documentUri) ?: return null
         return when (node) {
             is ConstantExpression -> context.astModel?.let { astModel ->
@@ -232,3 +240,59 @@ private fun buildGlobalVariableModel(global: MergedGlobalVariable, range: Range?
     footer = global.documentationUrl?.takeIf { it.isNotBlank() }?.let { FooterMetadata(externalDocsUrl = it) },
     range = range,
 )
+
+private fun buildWorkspaceSymbolModel(hit: JenkinsWorkspaceSymbolHit, range: Range?): HoverModel = when (hit) {
+    is JenkinsWorkspaceSymbolHit.Env -> buildWorkspaceEnvModel(hit.declaration, range)
+    is JenkinsWorkspaceSymbolHit.Param -> buildWorkspaceParamModel(hit.declaration, range)
+}
+
+private fun buildWorkspaceEnvModel(decl: JenkinsWorkspaceEnvDeclaration, range: Range?): HoverModel {
+    val notes = buildList {
+        add(SemanticNote("Scope", CodeFence.inlineCode(decl.scope)))
+        if (decl.isCredentials) {
+            add(SemanticNote("Binding", "Jenkins credentials binding (value masked at runtime)"))
+        }
+    }
+    return HoverModel(
+        kind = HoverSymbolKind.JENKINS_GLOBAL_VARIABLE,
+        provenance = ProvenanceHeader(
+            container = "env",
+            tags = listOf(ProvenanceTag("Jenkins Environment")),
+        ),
+        signature = SignatureBlock(code = "String ${decl.name} = ${decl.displayValue}"),
+        semanticNotes = notes,
+        range = range,
+    )
+}
+
+private fun buildWorkspaceParamModel(decl: JenkinsWorkspaceParamDeclaration, range: Range?): HoverModel {
+    val defaultPart = decl.defaultValue?.let { " = $it" }.orEmpty()
+    val notes = buildList {
+        add(SemanticNote("Kind", CodeFence.inlineCode(decl.paramKind)))
+        if (decl.choices.isNotEmpty()) {
+            add(SemanticNote("Choices", decl.choices.joinToString(", ") { CodeFence.inlineCode(it) }))
+        }
+        if (decl.isSecret) {
+            val label = if (decl.paramKind == "credentials") {
+                "Masked credentials parameter"
+            } else {
+                "Masked password parameter"
+            }
+            add(SemanticNote("Security", label))
+        }
+    }
+    return HoverModel(
+        kind = HoverSymbolKind.JENKINS_PARAMETER,
+        provenance = ProvenanceHeader(
+            container = "params",
+            tags = listOf(ProvenanceTag("Jenkins Parameter")),
+        ),
+        signature = SignatureBlock(code = "${decl.displayType} ${decl.name}$defaultPart"),
+        semanticNotes = notes,
+        documentation = decl.description
+            ?.let(HtmlToMarkdownNormalizer::normalize)
+            ?.takeIf { it.isNotBlank() }
+            ?.let { StructuredDocumentation(summary = it) },
+        range = range,
+    )
+}

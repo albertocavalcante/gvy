@@ -14,11 +14,16 @@ import com.github.albertocavalcante.gvy.gls.providers.hover.model.ProvenanceHead
 import com.github.albertocavalcante.gvy.gls.providers.hover.model.ProvenanceTag
 import com.github.albertocavalcante.gvy.gls.providers.hover.model.SemanticNote
 import com.github.albertocavalcante.gvy.gls.providers.hover.model.SignatureBlock
+import com.github.albertocavalcante.gvy.gls.providers.hover.model.StructuredDocumentation
 import com.github.albertocavalcante.gvy.semantics.SemanticType
 import com.github.albertocavalcante.gvy.semantics.SemanticTypeFormatter
+import com.github.albertocavalcante.gvy.semantics.native.ClosureHoverInfo
+import com.github.albertocavalcante.gvy.semantics.native.ClosureSpecialVariableInfo
+import com.github.albertocavalcante.gvy.semantics.native.ClosureSpecialVariableKind
 import com.github.albertocavalcante.gvy.semantics.native.CompositeTraitInfo
 import com.github.albertocavalcante.gvy.semantics.native.DestructuredVariableInfo
 import com.github.albertocavalcante.gvy.semantics.native.GroovySemantics
+import com.github.albertocavalcante.gvy.semantics.native.OperatorHoverHit
 import com.github.albertocavalcante.gvy.semantics.native.detectCompositeTraitBinding
 import com.github.albertocavalcante.gvy.semantics.native.detectCompositeTraitExpression
 import com.github.albertocavalcante.gvy.semantics.native.displayName
@@ -38,6 +43,8 @@ import org.codehaus.groovy.ast.expr.GStringExpression
 import org.codehaus.groovy.ast.expr.MapExpression
 import org.codehaus.groovy.ast.expr.PropertyExpression
 import org.codehaus.groovy.ast.expr.VariableExpression
+import org.eclipse.lsp4j.Position
+import org.eclipse.lsp4j.Range
 import java.math.BigInteger
 
 private val HEX_LITERAL_REGEX = Regex("""^[-+]?0[xX][0-9a-fA-F_]+[lLgGiI]?$""")
@@ -57,7 +64,9 @@ internal object ExpressionNodeRenderer {
         moduleNode: ModuleNode?,
         semantics: GroovySemantics,
         loadClassFileNode: ((String) -> ClassNode?)? = null,
+        closureSpecialInfo: ClosureSpecialVariableInfo? = null,
     ): HoverModel {
+        if (closureSpecialInfo != null) return buildClosureSpecialVariableModel(closureSpecialInfo)
         val special = moduleNode?.let { renderSpecialVariableModel(node, it, semantics, loadClassFileNode) }
         if (special != null) return special
 
@@ -199,7 +208,8 @@ internal object ExpressionNodeRenderer {
         )
     }
 
-    fun renderBinaryExpression(node: BinaryExpression): HoverModel {
+    fun renderBinaryExpression(node: BinaryExpression, operatorHit: OperatorHoverHit? = null): HoverModel {
+        if (operatorHit != null) return renderOperatorHit(operatorHit)
         val leftType = node.leftExpression.writtenType().displayName()
         val rightType = node.rightExpression.writtenType().displayName()
         return HoverModel(
@@ -209,23 +219,57 @@ internal object ExpressionNodeRenderer {
         )
     }
 
-    fun renderClosureExpression(node: ClosureExpression): HoverModel {
+    fun renderOperatorHit(hit: OperatorHoverHit, range: Range? = null): HoverModel {
+        val tone = if (hit.isStructural) BadgeTone.TYPE_ACCENT else BadgeTone.MUTED
+        return HoverModel(
+            kind = HoverSymbolKind.OPERATOR,
+            provenance = ProvenanceHeader(
+                container = hit.container,
+                tags = listOf(ProvenanceTag(hit.tagLabel, tone)),
+            ),
+            signature = SignatureBlock(hit.signature),
+            semanticNotes = hit.dispatchNote?.let { listOf(SemanticNote("Dispatch", it)) }.orEmpty(),
+            documentation = hit.description?.let { StructuredDocumentation(summary = it) },
+            range = range,
+        )
+    }
+
+    fun renderClosureExpression(node: ClosureExpression, info: ClosureHoverInfo? = null): HoverModel {
         // Groovy represents an explicit zero-parameter closure (`{ -> 1 }`) with `parameters == null`,
         // while an implicit `it` closure (`{ it + 1 }`) has an empty parameter array.
         val signature = when {
             node.parameters == null -> "{ -> ... }"
-            node.parameters.isEmpty() -> "{ it -> ... }"
+            node.parameters.isEmpty() -> {
+                val itType = info?.inferredItType
+                if (itType != null) "{ $itType it -> ... }" else "{ it -> ... }"
+            }
             else -> {
-                val formatted = node.parameters.joinToString(", ") {
-                    SignatureFormatter.formatParameter(it, HOVER_SIGNATURE_OPTIONS)
-                }
+                val formatted = node.parameters.mapIndexed { idx, param ->
+                    val inferred = info?.inferredParamTypes?.getOrNull(idx)
+                    if (param.isDynamicTyped && inferred != null) {
+                        "$inferred ${param.name}"
+                    } else {
+                        SignatureFormatter.formatParameter(param, HOVER_SIGNATURE_OPTIONS)
+                    }
+                }.joinToString(", ")
                 "{ $formatted -> ... }"
             }
+        }
+        val notes = buildClosureNotes(info)
+        val openBraceRange = if (node.lineNumber > 0 && node.columnNumber > 0) {
+            Range(
+                Position(node.lineNumber - 1, node.columnNumber - 1),
+                Position(node.lineNumber - 1, node.columnNumber),
+            )
+        } else {
+            null
         }
         return HoverModel(
             kind = HoverSymbolKind.CLOSURE,
             provenance = ProvenanceHeader(tags = listOf(ProvenanceTag("closure", BadgeTone.TYPE_ACCENT))),
             signature = SignatureBlock(signature),
+            semanticNotes = notes,
+            range = openBraceRange,
         )
     }
 
@@ -264,6 +308,72 @@ internal object ExpressionNodeRenderer {
         )
     }
 }
+
+private fun buildClosureNotes(info: ClosureHoverInfo?): List<SemanticNote> {
+    if (info == null) return emptyList()
+    return buildList {
+        info.delegateType?.let { delegate ->
+            val strategySuffix = info.delegationStrategy
+                ?.let { " (${CodeFence.inlineCode(it.constantName)})" }
+                .orEmpty()
+            add(SemanticNote("Delegate", "${CodeFence.inlineCode(delegate)}$strategySuffix"))
+        }
+        info.ownerType?.let { owner ->
+            add(SemanticNote("Owner", CodeFence.inlineCode(owner)))
+        }
+    }
+}
+
+private fun buildClosureSpecialVariableModel(info: ClosureSpecialVariableInfo): HoverModel {
+    val type = info.resolvedType ?: "Object"
+    return when (info.kind) {
+        ClosureSpecialVariableKind.IT -> {
+            val tag = if (info.resolvedType != null) {
+                ProvenanceTag("inferred", BadgeTone.TYPE_ACCENT)
+            } else {
+                ProvenanceTag("implicit", BadgeTone.MUTED)
+            }
+            HoverModel(
+                kind = HoverSymbolKind.PARAMETER,
+                provenance = ProvenanceHeader(container = "closure parameter", tags = listOf(tag)),
+                signature = SignatureBlock("$type it"),
+            )
+        }
+        ClosureSpecialVariableKind.DELEGATE -> buildClosureContextVarModel(
+            tag = "delegate",
+            signature = "$type delegate",
+            notes = listOfNotNull(
+                info.closureInfo.delegationStrategy?.let {
+                    SemanticNote("Strategy", CodeFence.inlineCode(it.constantName))
+                },
+                info.closureInfo.ownerType?.let { SemanticNote("Owner", CodeFence.inlineCode(it)) },
+            ),
+        )
+        ClosureSpecialVariableKind.OWNER -> buildClosureContextVarModel(
+            tag = "owner",
+            signature = "$type owner",
+            notes = info.closureInfo.thisObjectType
+                ?.takeIf { it != type }
+                ?.let { listOf(SemanticNote("thisObject", CodeFence.inlineCode(it))) }
+                .orEmpty(),
+        )
+        ClosureSpecialVariableKind.THIS_OBJECT -> buildClosureContextVarModel("thisObject", "$type thisObject")
+    }
+}
+
+private fun buildClosureContextVarModel(
+    tag: String,
+    signature: String,
+    notes: List<SemanticNote> = emptyList(),
+): HoverModel = HoverModel(
+    kind = HoverSymbolKind.LOCAL_VARIABLE,
+    provenance = ProvenanceHeader(
+        container = "closure",
+        tags = listOf(ProvenanceTag(tag, BadgeTone.TYPE_ACCENT)),
+    ),
+    signature = SignatureBlock(signature),
+    semanticNotes = notes,
+)
 
 private fun buildDestructuredVariableModel(info: DestructuredVariableInfo): HoverModel {
     val rhsDisplay = info.rhsDisplayType

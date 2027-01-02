@@ -30,8 +30,18 @@ import com.github.albertocavalcante.gvy.gls.providers.hover.model.ProvenanceHead
 import com.github.albertocavalcante.gvy.gls.providers.hover.model.ProvenanceTag
 import com.github.albertocavalcante.gvy.gls.providers.hover.model.SignatureBlock
 import com.github.albertocavalcante.gvy.gls.sources.SourceDocMemberKind
+import com.github.albertocavalcante.gvy.semantics.native.ClosureHoverContext
 import com.github.albertocavalcante.gvy.semantics.native.GroovySemantics
+import com.github.albertocavalcante.gvy.semantics.native.OperatorHoverContext
+import com.github.albertocavalcante.gvy.semantics.native.analyzeAnnotationDefinition
+import com.github.albertocavalcante.gvy.semantics.native.analyzeAnnotationUsage
+import com.github.albertocavalcante.gvy.semantics.native.analyzeBinaryOperator
+import com.github.albertocavalcante.gvy.semantics.native.analyzeClosure
+import com.github.albertocavalcante.gvy.semantics.native.analyzeClosureSpecialVariable
+import com.github.albertocavalcante.gvy.semantics.native.analyzeStarImportUsage
 import com.github.albertocavalcante.gvy.semantics.native.detectCompositeTraitExpression
+import com.github.albertocavalcante.gvy.semantics.native.findOperatorHoverAt
+import com.github.albertocavalcante.gvy.semantics.native.inferClosureParameterType
 import org.codehaus.groovy.ast.ASTNode
 import org.codehaus.groovy.ast.AnnotationNode
 import org.codehaus.groovy.ast.ClassHelper
@@ -56,6 +66,7 @@ import org.codehaus.groovy.ast.expr.MethodCallExpression
 import org.codehaus.groovy.ast.expr.PropertyExpression
 import org.codehaus.groovy.ast.expr.StaticMethodCallExpression
 import org.codehaus.groovy.ast.expr.VariableExpression
+import org.eclipse.lsp4j.Range
 import java.lang.reflect.Modifier
 
 /**
@@ -63,8 +74,8 @@ import java.lang.reflect.Modifier
  * Delegates rendering to specialized renderer objects for different node types.
  */
 class HoverContentGenerator(
-    private val semantics: GroovySemantics,
-    private val methodCallMetadataResolver: MethodCallMetadataResolver? = null,
+    internal val semantics: GroovySemantics,
+    internal val methodCallMetadataResolver: MethodCallMetadataResolver? = null,
 ) {
 
     /**
@@ -78,9 +89,9 @@ class HoverContentGenerator(
     ): HoverModel? {
         val displayNode = if (node is StaticMethodCallExpression) node.asClassCall() else node
         return when {
-            displayNode.isDeclarationNode() -> renderDeclarationNode(displayNode)
+            displayNode.isDeclarationNode() -> renderDeclarationNode(displayNode, moduleNode, model)
             displayNode.isExpressionNode() -> renderExpressionNode(displayNode, moduleNode, model, sourceText)
-            displayNode.isMetadataNode() -> renderMetadataNode(displayNode)
+            displayNode.isMetadataNode() -> renderMetadataNode(displayNode, moduleNode, sourceText)
             else -> detectCompositeTraitExpression(
                 node = displayNode,
                 resolveReceiverClass = { expr ->
@@ -105,14 +116,29 @@ class HoverContentGenerator(
             it.copyNodeMetaData(this)
         }
 
-    private fun renderDeclarationNode(node: ASTNode): HoverModel? = when (node) {
-        is MethodNode -> renderMethodNode(node)
-        is ClassNode -> renderClassNode(node)
-        is FieldNode -> renderFieldNode(node, methodCallMetadataResolver?.let { it::loadBinaryClass })
-        is PropertyNode -> renderPropertyNode(node, methodCallMetadataResolver?.let { it::loadBinaryClass })
-        is Parameter -> renderParameter(node)
-        else -> defaultRender(node)
-    }
+    private fun renderDeclarationNode(node: ASTNode, moduleNode: ModuleNode?, model: GroovyAstModel?): HoverModel? =
+        when (node) {
+            is MethodNode -> renderMethodNode(node)
+            is ClassNode -> {
+                val meta = if (node.isAnnotationDefinition) {
+                    analyzeAnnotationDefinition(node, decompiledClassLoader())
+                } else {
+                    null
+                }
+                renderClassNode(node, meta)
+            }
+            is FieldNode -> renderFieldNode(node, methodCallMetadataResolver?.let { it::loadBinaryClass })
+            is PropertyNode -> renderPropertyNode(node, methodCallMetadataResolver?.let { it::loadBinaryClass })
+            is Parameter -> {
+                val inferred = if (node.isDynamicTyped && moduleNode != null) {
+                    inferClosureParameterType(node, closureHoverContext(moduleNode, model))
+                } else {
+                    null
+                }
+                renderParameter(node, inferred)
+            }
+            else -> defaultRender(node)
+        }
 
     private fun renderExpressionNode(
         node: ASTNode,
@@ -123,14 +149,14 @@ class HoverContentGenerator(
         val binaryLoader = methodCallMetadataResolver?.let { it::loadClassFileNode }
         return when (node) {
             is ClassExpression -> renderClassExpression(node)
-            is VariableExpression -> renderVariableExpression(node, moduleNode, semantics, binaryLoader)
+            is VariableExpression -> renderVariableHover(node, moduleNode, model, binaryLoader)
             is DeclarationExpression -> renderDeclarationExpression(node, moduleNode, semantics, binaryLoader)
             is MethodCallExpression ->
                 renderMethodCallExpression(node, moduleNode, methodCallMetadataResolver, model, semantics)
             is ConstructorCallExpression -> renderConstructorCallExpression(node, model, binaryLoader)
             is PropertyExpression -> renderPropertyExpression(node, moduleNode, semantics, model)
-            is BinaryExpression -> renderBinaryExpression(node)
-            is ClosureExpression -> renderClosureExpression(node)
+            is BinaryExpression -> renderBinaryHover(node, moduleNode)
+            is ClosureExpression -> renderClosureHover(node, moduleNode, model)
             is ListExpression, is MapExpression -> null
             is ConstantExpression -> renderConstantExpression(node, model, sourceText)
             is GStringExpression -> renderGStringExpression(node, model)
@@ -146,15 +172,37 @@ class HoverContentGenerator(
                 signature = SignatureBlock(code = node.type.name),
             )
         } else {
-            renderClassNode(node.type.redirect())
+            val target = node.type.redirect()
+            val meta = if (target.isAnnotationDefinition) {
+                analyzeAnnotationDefinition(target, decompiledClassLoader())
+            } else {
+                null
+            }
+            renderClassNode(target, meta)
         }
 
-    private fun renderMetadataNode(node: ASTNode): HoverModel? = when (node) {
-        is ImportNode -> renderImportNode(node)
-        is PackageNode -> renderPackageNode(node)
-        is AnnotationNode -> renderAnnotationNode(node)
-        else -> defaultRender(node)
-    }
+    private fun renderMetadataNode(node: ASTNode, moduleNode: ModuleNode?, sourceText: String?): HoverModel? =
+        when (node) {
+            is ImportNode -> {
+                val starUsage = if (node.isStar) {
+                    analyzeStarImportUsage(
+                        importNode = node,
+                        moduleNode = moduleNode,
+                        sourceText = sourceText,
+                        loadClassFileNode = methodCallMetadataResolver?.let { it::loadClassFileNode },
+                    )
+                } else {
+                    null
+                }
+                renderImportNode(node, starUsage)
+            }
+            is PackageNode -> renderPackageNode(node)
+            is AnnotationNode -> renderAnnotationNode(
+                node,
+                analyzeAnnotationUsage(node, decompiledClassLoader(), moduleNode),
+            )
+            else -> defaultRender(node)
+        }
 
     private fun defaultRender(node: ASTNode): HoverModel? {
         val preview = node.text
@@ -707,4 +755,73 @@ private fun enqueueSupertypes(owner: ClassNode, queue: ArrayDeque<Pair<ClassNode
     owner.interfaces.orEmpty()
         .filter { it.name != "groovy.lang.GroovyObject" }
         .forEach { queue.addLast(it to true) }
+}
+
+private fun HoverContentGenerator.decompiledClassLoader(): (String) -> ClassNode? = { fqn ->
+    methodCallMetadataResolver?.loadDecompiledClassNode(fqn) ?: ClassFileClassNodes.readDecompiled(fqn)
+}
+
+private fun HoverContentGenerator.closureHoverContext(
+    moduleNode: ModuleNode,
+    model: GroovyAstModel?,
+): ClosureHoverContext {
+    val resolver = methodCallMetadataResolver
+    val targetLookup: ((MethodCallExpression) -> MethodNode?)? = if (resolver != null) {
+        { call -> resolver.resolveDecompiledMethodTarget(call, moduleNode, model) }
+    } else {
+        null
+    }
+    return ClosureHoverContext(
+        moduleNode = moduleNode,
+        semantics = semantics,
+        loadClassFileNode = decompiledClassLoader(),
+        resolveCallTarget = targetLookup,
+    )
+}
+
+private fun HoverContentGenerator.renderVariableHover(
+    node: VariableExpression,
+    moduleNode: ModuleNode?,
+    model: GroovyAstModel?,
+    binaryLoader: ((String) -> ClassNode?)?,
+): HoverModel {
+    val specialInfo = moduleNode?.let { analyzeClosureSpecialVariable(node, closureHoverContext(it, model)) }
+    return renderVariableExpression(node, moduleNode, semantics, binaryLoader, specialInfo)
+}
+
+private fun HoverContentGenerator.renderBinaryHover(node: BinaryExpression, moduleNode: ModuleNode?): HoverModel =
+    renderBinaryExpression(node, moduleNode?.let { analyzeBinaryOperator(node, operatorHoverContext(it)) })
+
+private fun HoverContentGenerator.renderClosureHover(
+    node: ClosureExpression,
+    moduleNode: ModuleNode?,
+    model: GroovyAstModel?,
+): HoverModel = renderClosureExpression(node, moduleNode?.let { analyzeClosure(node, closureHoverContext(it, model)) })
+
+private fun HoverContentGenerator.operatorHoverContext(moduleNode: ModuleNode): OperatorHoverContext =
+    OperatorHoverContext(
+        moduleNode = moduleNode,
+        semantics = semantics,
+        loadClassFileNode = decompiledClassLoader(),
+    )
+
+internal fun HoverContentGenerator.findOperatorHoverModel(
+    moduleNode: ModuleNode,
+    sourceText: String,
+    cursorOffset: Int,
+    cursorLine1Based: Int,
+    toRange: (Int, Int) -> Range,
+): HoverModel? {
+    val hit = findOperatorHoverAt(
+        context = operatorHoverContext(moduleNode),
+        sourceText = sourceText,
+        cursorOffset = cursorOffset,
+        cursorLine1Based = cursorLine1Based,
+    ) ?: return null
+    val range = if (hit.startOffset >= 0 && hit.endOffset > hit.startOffset) {
+        toRange(hit.startOffset, hit.endOffset)
+    } else {
+        null
+    }
+    return ExpressionNodeRenderer.renderOperatorHit(hit, range)
 }

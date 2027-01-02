@@ -1,9 +1,5 @@
 name: repro-hover-closure-it
 description: Hover on the implicit closure parameter `it` shows the element type of the receiver
-xfail:
-  issue: 1531
-  reason: hover on implicit `it` in a closure over a List<Shape> reports Object
-  match: 'Actual: ".*Object it'
 workspace:
   fixture: empty-workspace
   files:

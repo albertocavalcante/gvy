@@ -548,7 +548,12 @@ class HoverContentGeneratorTest {
 
         val contents = renderMarkdown(annotation)
 
-        assertEquals("java.lang · annotation\n\n```groovy\n@SuppressWarnings(value = 'unused')\n```", contents)
+        assertTrue(
+            contents.startsWith("java.lang · annotation\n\n```groovy\n@SuppressWarnings(value = 'unused')\n```"),
+            "Expected quoted String annotation value header, got:\n$contents",
+        )
+        assertTrue(contents.contains("**Target:**"), "Expected @Target metadata, got:\n$contents")
+        assertTrue(contents.contains("**Retention:** `SOURCE`"), "Expected @Retention metadata, got:\n$contents")
     }
 
     private companion object {

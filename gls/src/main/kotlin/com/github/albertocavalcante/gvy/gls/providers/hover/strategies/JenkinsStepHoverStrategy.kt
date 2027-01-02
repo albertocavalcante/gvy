@@ -12,6 +12,7 @@ import com.github.albertocavalcante.gvy.gls.project.JenkinsCapabilities
 import com.github.albertocavalcante.gvy.gls.providers.completion.JenkinsStepCompletionProvider
 import com.github.albertocavalcante.gvy.gls.providers.hover.HoverContext
 import com.github.albertocavalcante.gvy.gls.providers.hover.HoverStrategy
+import com.github.albertocavalcante.gvy.gls.providers.hover.model.BadgeTone
 import com.github.albertocavalcante.gvy.gls.providers.hover.model.CodeFence
 import com.github.albertocavalcante.gvy.gls.providers.hover.model.DeprecationNotice
 import com.github.albertocavalcante.gvy.gls.providers.hover.model.DocumentedParam
@@ -27,6 +28,8 @@ import com.github.albertocavalcante.gvy.gls.providers.hover.model.StructuredDocu
 import com.github.albertocavalcante.gvy.gls.providers.jenkins.CredentialBindingSite
 import com.github.albertocavalcante.gvy.gls.providers.jenkins.credentialBindingSite
 import com.github.albertocavalcante.gvy.gls.providers.jenkins.isDeclarativeNodeAgentPath
+import com.github.albertocavalcante.gvy.jenkins.GlobalVariable
+import com.github.albertocavalcante.gvy.jenkins.GlobalVariableCallSignature
 import com.github.albertocavalcante.gvy.jenkins.metadata.MergedDeclarativeOption
 import com.github.albertocavalcante.gvy.jenkins.metadata.MergedParameter
 import com.github.albertocavalcante.gvy.jenkins.metadata.MergedStepMetadata
@@ -34,6 +37,7 @@ import com.github.albertocavalcante.gvy.jenkins.metadata.SymbolKind
 import com.github.albertocavalcante.gvy.jenkins.metadata.TypedParameter
 import com.github.albertocavalcante.gvy.jenkins.metadata.TypedSymbol
 import com.github.albertocavalcante.gvy.jenkins.metadata.declarative.DeclarativePipelineSchema
+import com.github.albertocavalcante.gvy.semantics.native.extractCallArguments
 import org.codehaus.groovy.ast.ASTNode
 import org.codehaus.groovy.ast.expr.ClosureExpression
 import org.codehaus.groovy.ast.expr.MapEntryExpression
@@ -240,23 +244,15 @@ class JenkinsStepHoverStrategy(
 
     /**
      * Try to create a hover for a vars/ global variable call.
-     * Shows the documentation from the companion .txt file if available; omits Band 3 when undocumented.
+     * Shows real `call(...)` signatures (including overloads) alongside companion .txt documentation.
      */
     private fun tryCreateVarsGlobalVariableHover(varName: String, node: MethodCallExpression): HoverModel? {
         val globalVariables = jenkinsCapabilities?.getGlobalVariables() ?: return null
         val globalVar = globalVariables.find { it.name == varName } ?: return null
-
-        return HoverModel(
-            kind = HoverSymbolKind.JENKINS_SHARED_LIBRARY,
-            provenance = ProvenanceHeader(tags = listOf(ProvenanceTag("Jenkins Shared Library"))),
-            signature = SignatureBlock(code = "$varName(...)"),
-            documentation = HtmlToMarkdownNormalizer.normalize(globalVar.documentation)
-                .takeIf { it.isNotEmpty() }
-                ?.let { StructuredDocumentation(summary = it) },
-            footer = FooterMetadata(artifact = "vars/${globalVar.path.fileName}"),
-            // Only the method name: block calls like `myPipeline { ... }` span the entire block.
-            range = hoverRangeOf(node.method) ?: hoverRangeOf(node),
-        )
+        val argCount = extractCallArguments(node).size
+        // Only the method name: block calls like `myPipeline { ... }` span the entire block.
+        val range = hoverRangeOf(node.method) ?: hoverRangeOf(node)
+        return buildVarsGlobalVariableModel(varName, globalVar, argCount, range)
     }
 
     /**
@@ -520,4 +516,59 @@ private fun buildStepDocumentation(
         },
         omittedParamCount = omittedCount,
     )
+}
+
+private fun buildVarsGlobalVariableModel(
+    varName: String,
+    globalVar: GlobalVariable,
+    argCount: Int,
+    range: Range?,
+): HoverModel {
+    val signatures = globalVar.callSignatures
+    val primary = signatures.firstOrNull { sig ->
+        val required = sig.parameters.count { it.defaultValue == null }
+        argCount in required..sig.parameters.size
+    } ?: signatures.firstOrNull()
+    val others = signatures.filterNot { it === primary }
+
+    val signatureCode = primary?.let { formatVarsCallSignature(varName, it, wrap = true) } ?: "$varName(...)"
+    val tags = buildList {
+        add(ProvenanceTag("Jenkins Shared Library"))
+        if (others.isNotEmpty()) {
+            val noun = if (others.size == 1) "overload" else "overloads"
+            add(ProvenanceTag("+${others.size} $noun", BadgeTone.MUTED))
+        }
+    }
+    val notes = if (others.isNotEmpty()) {
+        val formattedOthers = others.joinToString(", ") {
+            CodeFence.inlineCode(formatVarsCallSignature(varName, it, wrap = false))
+        }
+        listOf(SemanticNote("Overloads", formattedOthers))
+    } else {
+        emptyList()
+    }
+    return HoverModel(
+        kind = HoverSymbolKind.JENKINS_SHARED_LIBRARY,
+        provenance = ProvenanceHeader(tags = tags),
+        signature = SignatureBlock(code = signatureCode),
+        semanticNotes = notes,
+        documentation = HtmlToMarkdownNormalizer.normalize(globalVar.documentation)
+            .takeIf { it.isNotEmpty() }
+            ?.let { StructuredDocumentation(summary = it) },
+        footer = FooterMetadata(artifact = "vars/${globalVar.path.fileName}"),
+        range = range,
+    )
+}
+
+private fun formatVarsCallSignature(varName: String, sig: GlobalVariableCallSignature, wrap: Boolean): String {
+    val formattedParams = sig.parameters.map { param ->
+        val base = "${param.type} ${param.name}"
+        if (param.defaultValue != null) "$base = ${param.defaultValue}" else base
+    }
+    val prefix = "${sig.returnType} $varName"
+    val singleLine = "$prefix(${formattedParams.joinToString(", ")})"
+    if (!wrap || singleLine.length <= MAX_SIGNATURE_LINE_LENGTH || formattedParams.size <= 1) {
+        return singleLine
+    }
+    return "$prefix(\n${formattedParams.joinToString(",\n") { "    $it" }}\n)"
 }

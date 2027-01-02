@@ -23,18 +23,34 @@ import java.nio.file.attribute.BasicFileAttributes
 import java.nio.file.attribute.FileTime
 
 /**
+ * Represents a parameter of a `call(...)` method parsed from a `vars/<name>.groovy` script.
+ */
+data class GlobalVariableParameter(val name: String, val type: String = "def", val defaultValue: String? = null)
+
+/**
+ * Represents a `call(...)` overload parsed from a `vars/<name>.groovy` script.
+ */
+data class GlobalVariableCallSignature(
+    val parameters: List<GlobalVariableParameter> = emptyList(),
+    val returnType: String = "def",
+    val lineNumber: Int = 1,
+)
+
+/**
  * Represents a global variable from the vars/ directory.
  *
  * @param name The variable name (file basename without .groovy)
  * @param path Path to the .groovy file
  * @param documentation Documentation from companion .txt file (if any)
  * @param callLineNumber Line number of `call(...)` method (1-indexed), or 1 if not found
+ * @param callSignatures Real `call(...)` signatures parsed from the `.groovy` script (including overloads)
  */
 data class GlobalVariable(
     val name: String,
     val path: Path,
     val documentation: String = "",
     val callLineNumber: Int = 1,
+    val callSignatures: List<GlobalVariableCallSignature> = emptyList(),
 )
 
 class VarsGlobalVariableProvider internal constructor(
@@ -60,6 +76,11 @@ class VarsGlobalVariableProvider internal constructor(
     private data class LoadedVariables(val variables: List<GlobalVariable>, val cacheable: Boolean)
 
     private data class ReadOutcome<T>(val value: T, val succeeded: Boolean)
+
+    private data class CallMetadata(
+        val callLineNumber: Int = DEFAULT_CALL_LINE,
+        val callSignatures: List<GlobalVariableCallSignature> = emptyList(),
+    )
 
     private data class CachedNames(val fileNames: List<String>, val names: Set<String>)
 
@@ -190,57 +211,99 @@ class VarsGlobalVariableProvider internal constructor(
                 } else {
                     ReadOutcome("", succeeded = true)
                 }
-                val callLineOutcome = findCallMethodLine(entry.path)
-                if (!docOutcome.succeeded || !callLineOutcome.succeeded) {
+                val callOutcome = findCallMetadata(entry.path)
+                if (!docOutcome.succeeded || !callOutcome.succeeded) {
                     cacheable = false
                 }
-                GlobalVariable(entry.name, entry.path, docOutcome.value, callLineOutcome.value)
+                GlobalVariable(
+                    name = entry.name,
+                    path = entry.path,
+                    documentation = docOutcome.value,
+                    callLineNumber = callOutcome.value.callLineNumber,
+                    callSignatures = callOutcome.value.callSignatures,
+                )
             }
             .sortedWith(compareBy(NAME_COMPARATOR) { it.name })
         return LoadedVariables(variables, cacheable)
     }
 
     /**
-     * Find the 1-based line number of the first non-synthetic `call(...)` method in a vars file.
-     * Returns 1 if not found or if the file cannot be parsed.
+     * Parses `call(...)` method signatures and line numbers from a vars script using [UntrustedAstParser].
+     * Falls back to line 1 with no signatures if not found or if the file cannot be parsed.
      */
-    private fun findCallMethodLine(path: Path): ReadOutcome<Int> = try {
+    private fun findCallMetadata(path: Path): ReadOutcome<CallMetadata> = try {
         val source = ConfinedFiles.readBoundedUtf8(path, MAX_VARS_SOURCE_BYTES)
         if (source == null) {
             logger.debug { "Skipping non-regular or oversized vars script $path" }
-            ReadOutcome(DEFAULT_CALL_LINE, succeeded = true)
+            ReadOutcome(CallMetadata(), succeeded = true)
         } else {
             ReadOutcome(
-                value = findCallMethodLineInSource(source, path.fileName?.toString() ?: path.toString()),
+                value = findCallMetadataInSource(source, path.fileName?.toString() ?: path.toString()),
                 succeeded = true,
             )
         }
     } catch (e: IOException) {
         logger.debug { "Failed to read $path for call method: ${e.message}" }
-        ReadOutcome(DEFAULT_CALL_LINE, succeeded = false)
+        ReadOutcome(CallMetadata(), succeeded = false)
     }
 
-    private fun findCallMethodLineInSource(source: String, fileName: String): Int {
+    private fun findCallMetadataInSource(source: String, fileName: String): CallMetadata {
         val preprocessed = ShebangUtils.replaceShebangWithEmptyLine(source)
         return when (val parsed = UntrustedAstParser.parse(preprocessed, fileName, CALL_PARSE_LIMITS)) {
-            is UntrustedParseResult.Parsed -> {
-                val module = parsed.module
-                val scriptMethods = module.methods.orEmpty().asSequence()
-                val classMethods = module.classes.orEmpty().asSequence()
-                    .flatMap { classNode -> classNode.methods.orEmpty().asSequence() }
-                (scriptMethods + classMethods)
-                    .firstOrNull { method ->
-                        method.name == CALL_METHOD_NAME && !method.isSynthetic && method.lineNumber > 0
-                    }
-                    ?.lineNumber
-                    ?: DEFAULT_CALL_LINE
-            }
+            is UntrustedParseResult.Parsed -> extractCallMetadata(parsed, preprocessed)
 
             is UntrustedParseResult.Rejected -> {
                 logger.debug { "Failed to parse $fileName for call method: ${parsed.reason}" }
-                DEFAULT_CALL_LINE
+                CallMetadata()
             }
         }
+    }
+
+    private fun extractCallMetadata(parsed: UntrustedParseResult.Parsed, source: String): CallMetadata {
+        val module = parsed.module
+        val sourceLines = source.lines()
+        val allMethods = module.methods.orEmpty().asSequence() +
+            module.classes.orEmpty().asSequence()
+                .filter { it.isScript }
+                .flatMap { it.methods.orEmpty().asSequence() }
+        val signatures = allMethods
+            .filter { it.name == CALL_METHOD_NAME && !it.isSynthetic && it.lineNumber > 0 }
+            .map { method ->
+                val returnType = if (method.isDynamicReturnType) {
+                    "def"
+                } else {
+                    val ret = method.returnType
+                    val base = if (ret.isArray) "${ret.componentType.nameWithoutPackage}[]" else ret.nameWithoutPackage
+                    val args = ret.genericsTypes.orEmpty().map { it.type?.nameWithoutPackage ?: it.name ?: "?" }
+                    formatTypeWithGenerics(base, args)
+                }
+                val params = method.parameters.orEmpty().map { param ->
+                    val typeName = if (param.isDynamicTyped) {
+                        "def"
+                    } else {
+                        val t = param.type
+                        val base = if (t.isArray) "${t.componentType.nameWithoutPackage}[]" else t.nameWithoutPackage
+                        val args = t.genericsTypes.orEmpty().map { it.type?.nameWithoutPackage ?: it.name ?: "?" }
+                        formatTypeWithGenerics(base, args)
+                    }
+                    val defaultValue = param.takeIf { it.hasInitialExpression() }?.initialExpression?.let { init ->
+                        val raw = sliceSingleLine(
+                            sourceLines,
+                            init.lineNumber,
+                            init.columnNumber,
+                            init.lastLineNumber,
+                            init.lastColumnNumber,
+                        ) ?: init.text
+                        boundDefaultPreview(raw)
+                    }
+                    GlobalVariableParameter(name = param.name, type = typeName, defaultValue = defaultValue)
+                }
+                GlobalVariableCallSignature(params, returnType, method.lineNumber)
+            }
+            .distinctBy { Triple(it.lineNumber, it.returnType, it.parameters) }
+            .sortedWith(compareBy<GlobalVariableCallSignature>({ it.lineNumber }, { it.parameters.size }))
+            .toList()
+        return CallMetadata(signatures.firstOrNull()?.lineNumber ?: DEFAULT_CALL_LINE, signatures)
     }
 
     /**
@@ -306,5 +369,44 @@ class VarsGlobalVariableProvider internal constructor(
         )
         private val NAME_COMPARATOR = compareBy<String>({ it.lowercase() }, { it })
         private val HTML_TAG_PATTERN = Regex("<[^>]+>")
+    }
+}
+
+private const val MAX_DEFAULT_PREVIEW_CHARS = 32
+private const val ELLIPSIS_LENGTH = 3
+private val WHITESPACE_RUN_REGEX = Regex("\\s+")
+
+private fun formatTypeWithGenerics(base: String, genericArgs: List<String>): String =
+    if (genericArgs.isEmpty()) base else "$base<${genericArgs.joinToString(", ")}>"
+
+private fun sliceSingleLine(lines: List<String>, startLine: Int, startCol: Int, endLine: Int, endCol: Int): String? {
+    val invalidOrigin = startLine < 1 || startCol < 1
+    if (invalidOrigin || endLine != startLine || endCol < startCol) return null
+    val line = lines.getOrNull(startLine - 1) ?: return null
+    val from = codePointColumnToUtf16Offset(line, startCol)
+    val utf16SpanEnd = (from + (endCol - startCol)).coerceIn(from, line.length)
+    val cpEnd = codePointColumnToUtf16Offset(line, endCol).coerceAtLeast(from)
+    val quote = line.getOrNull(from)?.takeIf { it == '\'' || it == '"' }
+    val to = if (quote != null && utf16SpanEnd > from + 1 && line[utf16SpanEnd - 1] == quote) utf16SpanEnd else cpEnd
+    return line.substring(from, to).takeIf { it.isNotBlank() }
+}
+
+private fun codePointColumnToUtf16Offset(line: String, col1Based: Int): Int {
+    val targetCodePoints = (col1Based - 1).coerceAtLeast(0)
+    var offset = 0
+    var count = 0
+    while (offset < line.length && count < targetCodePoints) {
+        offset += Character.charCount(line.codePointAt(offset))
+        count++
+    }
+    return offset
+}
+
+private fun boundDefaultPreview(raw: String): String {
+    val collapsed = raw.replace(WHITESPACE_RUN_REGEX, " ").trim()
+    return if (collapsed.length > MAX_DEFAULT_PREVIEW_CHARS) {
+        collapsed.take(MAX_DEFAULT_PREVIEW_CHARS - ELLIPSIS_LENGTH) + "..."
+    } else {
+        collapsed
     }
 }
