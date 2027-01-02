@@ -454,6 +454,18 @@ class HtmlToMarkdownNormalizerTest {
             "```\na b\n```",
             HtmlToMarkdownNormalizer.normalize("<pre>a{@literal  }b</pre>"),
         )
+        assertEquals(
+            "`A & B`",
+            HtmlToMarkdownNormalizer.normalize("<code>{@link Foo A &amp; B}</code>"),
+        )
+        assertEquals(
+            "`A & B`",
+            HtmlToMarkdownNormalizer.normalize("<code>{@linkplain Foo <i>A</i> &amp; B}</code>"),
+        )
+        assertEquals(
+            "`A &amp; B`",
+            HtmlToMarkdownNormalizer.normalize("<code>{@code A &amp; B}</code>"),
+        )
     }
 
     @Test

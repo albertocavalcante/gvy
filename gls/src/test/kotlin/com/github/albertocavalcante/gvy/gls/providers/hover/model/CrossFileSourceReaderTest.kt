@@ -160,50 +160,84 @@ class CrossFileSourceReaderTest {
     }
 
     @Test
-    fun `extracts docs after slashy and dollar-slashy strings containing braces`() {
-        val source = """
-            class TemplateHelper {
-                String parse(String s) {
-                    def openSlashy = s =~ /\{(\w+)/
-                    def closeSlashy = s =~ /\}/
-                    def openDollar = $/\{(\w+)/$
-                    def closeDollar = $/}/$
-                    return "${'$'}openSlashy ${'$'}closeSlashy ${'$'}openDollar ${'$'}closeDollar"
+    fun `extracts docs after unbalanced slashy and dollar-slashy braces independently`() {
+        val cases = listOf(
+            "slashy-open" to "def r = s =~ /\\{(\\w+)/",
+            "slashy-close" to "def r = s =~ /foo}/",
+            "dollar-slashy-open" to "def r = \$/\\{(\\w+)/\$",
+            "dollar-slashy-close" to "def r = \$/foo}/\$",
+        )
+        for ((label, regexLine) in cases) {
+            val source = """
+                class TemplateHelper {
+                    String parse(String s) {
+                        $regexLine
+                        return r.toString()
+                    }
+
+                    /** Member declared after unbalanced regex brace. */
+                    String after() { "ok" }
                 }
 
-                /** Member declared after slashy and dollar-slashy regexes. */
-                String after() { "ok" }
-            }
+                /** Class declared after a class containing an unbalanced regex brace. */
+                class TrailingClass {}
+            """.trimIndent()
 
-            /** Class declared after a class containing slashy braces. */
-            class TrailingClass {}
+            val afterDoc = CrossFileSourceReader.extractAtLineOrShifted(
+                sourceText = source,
+                lineNumber = 1,
+                columnNumber = 1,
+                descriptor = DeclarationLookupDescriptor(
+                    simpleName = "after",
+                    isType = false,
+                    isMethod = true,
+                    parameterCount = 0,
+                    enclosingClassName = "TemplateHelper",
+                ),
+            )
+            assertEquals("Member declared after unbalanced regex brace", afterDoc.summary, label)
+
+            val trailingClassDoc = CrossFileSourceReader.extractAtLineOrShifted(
+                sourceText = source,
+                lineNumber = 1,
+                columnNumber = 1,
+                descriptor = DeclarationLookupDescriptor(
+                    simpleName = "TrailingClass",
+                    isType = true,
+                    isMethod = false,
+                ),
+            )
+            assertEquals(
+                "Class declared after a class containing an unbalanced regex brace",
+                trailingClassDoc.summary,
+                label,
+            )
+        }
+    }
+
+    @Test
+    fun `ignores GString interpolation tokens when matching field declarations`() {
+        val source = """
+            class Greeting {
+                String label = "${'$'}first ${'$'}last"
+
+                /** Actual last field doc. */
+                String last = "Doe"
+            }
         """.trimIndent()
 
-        val afterDoc = CrossFileSourceReader.extractAtLineOrShifted(
+        val lastDoc = CrossFileSourceReader.extractAtLineOrShifted(
             sourceText = source,
             lineNumber = 1,
             columnNumber = 1,
             descriptor = DeclarationLookupDescriptor(
-                simpleName = "after",
+                simpleName = "last",
                 isType = false,
-                isMethod = true,
-                parameterCount = 0,
-                enclosingClassName = "TemplateHelper",
-            ),
-        )
-        assertEquals("Member declared after slashy and dollar-slashy regexes", afterDoc.summary)
-
-        val trailingClassDoc = CrossFileSourceReader.extractAtLineOrShifted(
-            sourceText = source,
-            lineNumber = 1,
-            columnNumber = 1,
-            descriptor = DeclarationLookupDescriptor(
-                simpleName = "TrailingClass",
-                isType = true,
                 isMethod = false,
+                enclosingClassName = "Greeting",
             ),
         )
-        assertEquals("Class declared after a class containing slashy braces", trailingClassDoc.summary)
+        assertEquals("Actual last field doc", lastDoc.summary)
     }
 
     @Test
@@ -249,6 +283,12 @@ class CrossFileSourceReaderTest {
                 /** Spaceship default. */
                 void order(int c = a <=> b, String name) {}
 
+                /** Generic constructor call default. */
+                void configure(Map opts = new HashMap<String, Integer>(), String name) {}
+
+                /** Generic static call default. */
+                void emptyMap(Map opts = Collections.<String, Integer>emptyMap(), String name) {}
+
                 /** Annotated parameter with equals inside annotation arguments. */
                 void annotated(@RequestParam(value = "id") String id, int count = 1) {}
             }
@@ -271,6 +311,14 @@ class CrossFileSourceReaderTest {
         assertEquals("Comparison default", lookup("compare", listOf("boolean", "java.lang.String")).summary)
         assertEquals("Bit-shift default", lookup("shift", listOf("int", "java.lang.String")).summary)
         assertEquals("Spaceship default", lookup("order", listOf("int", "java.lang.String")).summary)
+        assertEquals(
+            "Generic constructor call default",
+            lookup("configure", listOf("java.util.Map", "java.lang.String")).summary,
+        )
+        assertEquals(
+            "Generic static call default",
+            lookup("emptyMap", listOf("java.util.Map", "java.lang.String")).summary,
+        )
         assertEquals(
             "Annotated parameter with equals inside annotation arguments",
             lookup("annotated", listOf("java.lang.String", "int")).summary,

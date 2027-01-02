@@ -4,7 +4,9 @@
 package com.github.albertocavalcante.groovyparser.tokens
 
 import org.junit.jupiter.api.Test
+import java.util.concurrent.CancellationException
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
@@ -301,6 +303,39 @@ class GroovyTokenIndexTest {
 
         assertTrue("RollBackOne" in rawProbedTokens, "$label padding range should probe RollBackOne")
         assertTrue("GStringEnd" in rawProbedTokens, "$label padding range should probe GStringEnd")
+    }
+
+    @Test
+    fun `visitCodeTokensOutsideGStrings excludes simple, braced, and nested GString interpolations`() {
+        val source = """
+            class Sample {
+                String label = "${'$'}first ${'$'}last ${'$'}{expr + "${'$'}nested"}"
+                String last = "value"
+            }
+        """.trimIndent()
+        val index = GroovyTokenIndex.build(source)
+        val visited = mutableListOf<String>()
+        index.visitCodeTokensOutsideGStrings { start, end ->
+            visited += source.substring(start, end)
+            true
+        }
+
+        assertFalse("first" in visited, "Simple GString interpolation must be excluded: $visited")
+        assertFalse("expr" in visited, "Braced GString interpolation must be excluded: $visited")
+        assertFalse("nested" in visited, "Nested GString interpolation must be excluded: $visited")
+        assertEquals(1, visited.count { it == "last" }, "Only the real field name `last` should remain: $visited")
+    }
+
+    @Test
+    fun `build checks cancellation periodically during lexing and rethrows CancellationException`() {
+        val largeSource = "class Big {\n" + "    int x = 1 + 2\n".repeat(300) + "}\n"
+        var checks = 0
+        assertFailsWith<CancellationException> {
+            GroovyTokenIndex.build(largeSource) {
+                if (++checks == 3) throw CancellationException("cancelled mid-lex")
+            }
+        }
+        assertEquals(3, checks)
     }
 
     private fun assertContextSpan(source: String, index: GroovyTokenIndex, token: String, expected: TokenContext) {

@@ -164,7 +164,7 @@ internal fun maskGroovyCommentsAndStringsPreservingColumns(
     checkCancelled: () -> Unit = {},
 ): List<String> {
     checkCancelled()
-    val tokens = GroovyTokenIndex.build(content)
+    val tokens = GroovyTokenIndex.build(content, checkCancelled)
     if (tokens.hasCompleteLexicalCoverage) {
         return GroovyTokenMasker.maskLines(content, tokens, checkCancelled)
     }
@@ -178,26 +178,16 @@ internal fun maskGroovyCommentsAndStringsPreservingColumns(
 private object GroovyTokenMasker {
     fun maskLines(content: String, tokens: GroovyTokenIndex, checkCancelled: () -> Unit): List<String> {
         val maskedChars = CharArray(content.length) { ' ' }
-        tokens.visitDefaultChannelTokens { _, start, end ->
+        tokens.visitCodeTokensOutsideGStrings { start, end ->
             checkCancelled()
-            applyTokenSpan(content, maskedChars, tokens, start, end)
+            copyCodeSpan(content, maskedChars, start, end)
             true
         }
         return sliceLines(content, maskedChars, checkCancelled)
     }
 
-    private fun applyTokenSpan(
-        content: String,
-        maskedChars: CharArray,
-        tokens: GroovyTokenIndex,
-        start: Int,
-        end: Int,
-    ) {
+    private fun copyCodeSpan(content: String, maskedChars: CharArray, start: Int, end: Int) {
         if (start !in 0 until end || end > content.length) return
-        if (!tokens.isCodeAt(start)) {
-            maskedChars.fill(' ', start, end)
-            return
-        }
         for (offset in start until end) {
             val ch = content[offset]
             if (!ch.isWhitespace()) maskedChars[offset] = ch
@@ -430,7 +420,6 @@ private fun appendParamChar(ch: Char, currentDepth: Int, sb: StringBuilder): Pai
 }
 
 private class BracketDepthState {
-    var angle: Int = 0
     var paren: Int = 0
     var bracket: Int = 0
     var brace: Int = 0
@@ -439,10 +428,40 @@ private class BracketDepthState {
     var inDefaultValue: Boolean = false
 
     val isTopLevel: Boolean
-        get() = quote == null && angle == 0 && paren == 0 && bracket == 0 && brace == 0
+        get() = quote == null && paren == 0 && bracket == 0 && brace == 0
 
     fun resetDefaultValue() {
         inDefaultValue = false
+    }
+
+    fun canStartGenericAt(text: String, index: Int): Boolean {
+        if (!isTopLevel) return false
+        if (!inDefaultValue) return true
+        val prev = text.getOrNull(index - 1) ?: return false
+        return prev.isJavaIdentifierPart() || prev == '.'
+    }
+
+    @Suppress("ReturnCount")
+    fun findMatchingGenericClose(text: String, openIndex: Int): Int? {
+        if (!isSimpleAngleOpen(text, openIndex)) return null
+        var depth = 1
+        var pos = openIndex + 1
+        while (pos < text.length) {
+            val ch = text[pos]
+            when {
+                ch == '<' -> if (isSimpleAngleOpen(text, pos)) depth++ else return null
+                ch == '>' -> if (--depth == 0) return pos
+                ch == '&' -> if (text.getOrNull(pos + 1) == '&') return null
+                !isGenericArgChar(ch) -> return null
+            }
+            pos++
+        }
+        return null
+    }
+
+    private fun isSimpleAngleOpen(text: String, index: Int): Boolean {
+        val next = text.getOrNull(index + 1) ?: return false
+        return next != '<' && next != '=' && text.getOrNull(index - 1) != '<'
     }
 
     fun advance(ch: Char) {
@@ -469,19 +488,10 @@ private class BracketDepthState {
             ']' -> bracket = (bracket - 1).coerceAtLeast(0)
             '{' -> brace++
             '}' -> brace = (brace - 1).coerceAtLeast(0)
-            '<' -> updateAngleDepth(delta = 1)
-            '>' -> updateAngleDepth(delta = -1)
         }
     }
 
-    private val isOutsideGroup: Boolean
-        get() = paren == 0 && bracket == 0 && brace == 0
-
-    private fun updateAngleDepth(delta: Int) {
-        if (!inDefaultValue && isOutsideGroup) {
-            angle = (angle + delta).coerceAtLeast(0)
-        }
-    }
+    private fun isGenericArgChar(ch: Char): Boolean = ch.isJavaIdentifierPart() || ch.isWhitespace() || ch in ".,?[]"
 
     private fun advanceInsideQuote(ch: Char) {
         when {
@@ -497,15 +507,28 @@ internal fun splitGroovyOutsideBrackets(text: String, isSeparator: (Char) -> Boo
     val parts = mutableListOf<String>()
     val current = StringBuilder()
     val depth = BracketDepthState()
-    for (ch in text) {
+    var index = 0
+    while (index < text.length) {
+        val ch = text[index]
         if (depth.isTopLevel && isSeparator(ch)) {
             val part = current.toString().trim()
             if (part.isNotEmpty()) parts += part
             current.clear()
             depth.resetDefaultValue()
+            index++
+        } else if (ch == '<' && depth.canStartGenericAt(text, index)) {
+            val closeIndex = depth.findMatchingGenericClose(text, index)
+            if (closeIndex != null) {
+                current.append(text, index, closeIndex + 1)
+                index = closeIndex + 1
+            } else {
+                current.append(ch)
+                index++
+            }
         } else {
             depth.advance(ch)
             current.append(ch)
+            index++
         }
     }
     val tail = current.toString().trim()

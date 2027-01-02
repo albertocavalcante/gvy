@@ -6,6 +6,9 @@ package com.github.albertocavalcante.gvy.gls.providers.hover.model
 import com.github.albertocavalcante.gvy.gls.documentation.InlineTagRenderer
 
 private const val JAVADOC_CODE_PREFIX = "{@code"
+private const val JAVADOC_LINK_PREFIX = "{@link"
+private const val JAVADOC_LINKPLAIN_PREFIX = "{@linkplain"
+private const val MAX_CODE_TAG_NESTING = 8
 
 /**
  * Unwraps a whole-block `{@code ...}` wrapper inside an HTML `<pre>` element only when its
@@ -28,24 +31,38 @@ internal fun unwrapWholeJavadocCodeBlock(rawInner: String): String? {
  * inline tags (`{@code}`, `{@literal}`, `{@link}`, `{@linkplain}`, `{@value}`), stripping known HTML
  * tags, and decoding HTML entities in a single pass while keeping `{@code}` / `{@literal}` verbatim.
  */
-internal fun normalizeHtmlCodeText(raw: String): String {
+internal fun normalizeHtmlCodeText(raw: String, nestingDepth: Int = 0): String {
+    if (nestingDepth >= MAX_CODE_TAG_NESTING) return raw
     if ('<' !in raw && '&' !in raw && "{@" !in raw) return raw
     val inlineTagEnds = computeInlineJavadocTagEnds(raw)
     val out = StringBuilder(raw.length)
     var pos = 0
     while (pos < raw.length) {
-        pos = appendNextHtmlCodeToken(raw, pos, inlineTagEnds, out)
+        pos = appendNextHtmlCodeToken(raw, pos, inlineTagEnds, nestingDepth, out)
     }
     return out.toString()
 }
 
 @Suppress("ReturnCount")
-private fun appendNextHtmlCodeToken(raw: String, pos: Int, inlineTagEnds: Map<Int, Int>, out: StringBuilder): Int {
+private fun appendNextHtmlCodeToken(
+    raw: String,
+    pos: Int,
+    inlineTagEnds: Map<Int, Int>,
+    nestingDepth: Int,
+    out: StringBuilder,
+): Int {
     val ch = raw[pos]
     if (ch == '{' && raw.getOrNull(pos + 1) == '@') {
         val tagEnd = inlineTagEnds[pos]
         if (tagEnd != null) {
-            out.append(InlineTagRenderer.renderCodeInlineTag(raw.substring(pos, tagEnd)))
+            val rawTag = raw.substring(pos, tagEnd)
+            val rendered = InlineTagRenderer.renderCodeInlineTag(rawTag)
+            val normalized = if (isHtmlLinkInlineTag(rawTag)) {
+                normalizeHtmlCodeText(rendered, nestingDepth + 1)
+            } else {
+                rendered
+            }
+            out.append(normalized)
             return tagEnd
         }
     }
@@ -68,4 +85,12 @@ private fun appendNextHtmlCodeToken(raw: String, pos: Int, inlineTagEnds: Map<In
     }
     out.append(ch)
     return pos + 1
+}
+
+private fun isHtmlLinkInlineTag(rawTag: String): Boolean =
+    hasInlineTagPrefix(rawTag, JAVADOC_LINK_PREFIX) || hasInlineTagPrefix(rawTag, JAVADOC_LINKPLAIN_PREFIX)
+
+private fun hasInlineTagPrefix(rawTag: String, prefix: String): Boolean {
+    val after = if (rawTag.startsWith(prefix)) rawTag.getOrNull(prefix.length) else null
+    return after != null && (after.isWhitespace() || after == '}')
 }
