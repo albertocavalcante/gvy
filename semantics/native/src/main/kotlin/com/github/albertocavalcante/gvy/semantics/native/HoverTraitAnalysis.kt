@@ -12,6 +12,7 @@ import org.codehaus.groovy.ast.ClassNode
 import org.codehaus.groovy.ast.CodeVisitorSupport
 import org.codehaus.groovy.ast.MethodNode
 import org.codehaus.groovy.ast.ModuleNode
+import org.codehaus.groovy.ast.Parameter
 import org.codehaus.groovy.ast.expr.CastExpression
 import org.codehaus.groovy.ast.expr.ClassExpression
 import org.codehaus.groovy.ast.expr.DeclarationExpression
@@ -203,14 +204,24 @@ private fun hasDeclaredWithTraitsMethod(receiverType: ClassNode, argCount: Int, 
     }
 
 private fun acceptsClassArguments(method: MethodNode, argCount: Int): Boolean {
-    if (argCount !in methodArityRange(method)) return false
     val params = method.parameters.orEmpty()
-    val hasVarargs = params.lastOrNull()?.let { it.isVarargs() || it.type.isArray } == true
+    val defaultIndices = params.indices.filter { params[it].hasInitialExpression() }
+    return (0..defaultIndices.size).any { omittedCount ->
+        val omitted = defaultIndices.takeLast(omittedCount).toSet()
+        val variant = params.filterIndexed { index, _ -> index !in omitted }
+        variantAcceptsClassArguments(variant, argCount)
+    }
+}
+
+private fun variantAcceptsClassArguments(params: List<Parameter>, argCount: Int): Boolean {
+    val lastParam = params.lastOrNull()
+    val hasVarargs = lastParam != null && (lastParam.isVarargs() || lastParam.type.isArray)
     val fixedCount = if (hasVarargs) params.lastIndex else params.size
-    val activeFixed = selectActiveFixedParameters(params, fixedCount, minOf(argCount, fixedCount))
-    val fixedOk = activeFixed.all { isClassCompatibleParam(it.type) }
-    val varargSupplied = hasVarargs && argCount > activeFixed.size
-    val varargOk = !varargSupplied || isClassCompatibleParam(params.last().type.componentType)
+    val arityMatches = if (hasVarargs) argCount >= fixedCount else argCount == fixedCount
+    if (!arityMatches) return false
+    val fixedOk = (0 until fixedCount).all { isClassCompatibleParam(params[it].type) }
+    val varargSupplied = hasVarargs && argCount > fixedCount
+    val varargOk = !varargSupplied || isClassCompatibleParam(lastParam.type.componentType)
     return fixedOk && varargOk
 }
 
@@ -255,6 +266,7 @@ private fun findVariableDeclarationInModule(
     if (found == null) {
         moduleNode.classes.forEach { cls ->
             cls.fields.forEach { it.initialExpression?.visit(visitor) }
+            cls.objectInitializerStatements.orEmpty().forEach { it.visit(visitor) }
             cls.methods.forEach { it.code?.visit(visitor) }
             cls.declaredConstructors.forEach { it.code?.visit(visitor) }
         }

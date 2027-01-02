@@ -178,6 +178,7 @@ fun findDestructuringDeclaration(variable: VariableExpression, module: ModuleNod
     if (found == null) {
         module.classes.forEach { cls ->
             cls.fields.forEach { it.initialExpression?.visit(visitor) }
+            cls.objectInitializerStatements.orEmpty().forEach { it.visit(visitor) }
             cls.methods.forEach { it.code?.visit(visitor) }
             cls.declaredConstructors.forEach { it.code?.visit(visitor) }
         }
@@ -235,13 +236,9 @@ private fun inferFromClassNode(node: ClassNode, index: Int): SemanticType? {
 }
 
 private fun inferIterableElementType(node: ClassNode, fqn: String, typeArgs: Array<out GenericsType>): SemanticType? {
-    val fromHierarchy = resolveAncestorTypeArguments(
-        node,
-        "java.lang.Iterable",
-        unwrapCovariantWildcards = true,
-    ).values.singleOrNull()
+    val fromHierarchy = resolveAncestorGenericsType(node, "java.lang.Iterable")
     if (fromHierarchy != null) {
-        return classNodeToSemanticTypeWithGenerics(fromHierarchy, depth = 0)
+        return genericsTypeToSemanticType(fromHierarchy, depth = 0)
     }
     return if (fqn in KNOWN_ITERABLE_FQNS && typeArgs.size == 1) {
         genericsTypeToSemanticType(typeArgs.single(), depth = 0)
@@ -262,19 +259,21 @@ private fun inferFromSemanticType(type: SemanticType, index: Int): SemanticType?
     else -> null
 }
 
-private fun genericsTypeToSemanticType(gt: GenericsType, depth: Int): SemanticType? {
-    if (depth >= MAX_DESTRUCTURE_TYPE_DEPTH || gt.isPlaceholder) return null
-    if (gt.isWildcard) {
-        val upper = gt.upperBounds?.filter { it.name != "java.lang.Object" }.orEmpty()
-        return if (gt.lowerBound == null && upper.size == 1) {
-            classNodeToSemanticTypeWithGenerics(upper.single(), depth + 1)
+private fun genericsTypeToSemanticType(gt: GenericsType, depth: Int): SemanticType? = when {
+    depth >= MAX_DESTRUCTURE_TYPE_DEPTH || gt.isPlaceholder -> null
+    gt.isWildcard ->
+        if (depth == 0 && gt.lowerBound == null) {
+            val upper = gt.upperBounds
+                ?.filter { !it.isGenericsPlaceHolder && it.name != "java.lang.Object" }
+                .orEmpty()
+            upper.singleOrNull()?.let { classNodeToSemanticTypeWithGenerics(it, depth + 1) }
         } else {
             null
         }
-    }
-    return gt.type
-        ?.takeUnless { it.isGenericsPlaceHolder }
-        ?.let { classNodeToSemanticTypeWithGenerics(it, depth + 1) }
+    else ->
+        gt.type
+            ?.takeUnless { it.isGenericsPlaceHolder }
+            ?.let { classNodeToSemanticTypeWithGenerics(it, depth + 1) }
 }
 
 private fun classNodeToSemanticTypeWithGenerics(node: ClassNode, depth: Int): SemanticType {

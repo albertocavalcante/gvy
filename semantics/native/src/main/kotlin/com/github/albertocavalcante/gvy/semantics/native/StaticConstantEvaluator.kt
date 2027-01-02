@@ -23,6 +23,7 @@ import java.lang.reflect.Modifier
 import java.math.BigDecimal
 import java.math.BigInteger
 import kotlin.math.abs
+import kotlin.math.truncate
 
 private const val ACC_ENUM = 0x4000
 private const val SMALL_DECIMAL_MAX = 9L
@@ -33,6 +34,7 @@ private const val HEX_ESCAPE_WIDTH = 4
 private const val MAX_BIGDECIMAL_PRECISION = 64
 private const val MAX_BIGDECIMAL_SCALE_DIFF = 64L
 private const val MAX_BIGDECIMAL_OP_SCALE = 1000L
+private const val MAX_INTEGRAL_QUOTIENT_DIGITS = 20L
 private const val MAX_PLAIN_DECIMAL_LENGTH = 32L
 private const val MAX_SCIENTIFIC_DECIMAL_LENGTH = 40
 private const val MAX_BIGINTEGER_BITS = 256
@@ -186,7 +188,8 @@ private fun evalCast(
     visited: MutableSet<FieldNode>,
     depth: Int,
 ): Any? {
-    val inner = evalExpr(expr.expression, owner, targetType, visited, depth + 1) ?: return null
+    val innerTarget = if (ConstantFieldCoercion.sameBoxedType(expr.type, targetType)) targetType else null
+    val inner = evalExpr(expr.expression, owner, innerTarget, visited, depth + 1) ?: return null
     val target = expr.type
     if (target == ClassHelper.STRING_TYPE) {
         return inner.toString().takeIf { it.length <= StaticConstantEvaluator.MAX_STRING_LENGTH }
@@ -266,11 +269,11 @@ private object ConstantBitwiseOps {
 private object ConstantArithmeticOps {
     fun evaluate(op: Int, left: Number, right: Number, targetType: ClassNode?): Number? = when {
         left is Double || right is Double || left is Float || right is Float ->
-            evalDouble(op, left.toDouble(), right.toDouble())
-        left is BigDecimal || right is BigDecimal -> evalBigDecimal(op, left, right)
+            evalDouble(op, left.toDouble(), right.toDouble(), targetType)
+        left is BigDecimal || right is BigDecimal -> evalBigDecimal(op, left, right, targetType)
         left is BigInteger || right is BigInteger -> evalBigInteger(op, left, right, targetType)
         isJvmIntegral(left) && isJvmIntegral(right) -> evalJvmIntegral(op, left, right, targetType)
-        else -> evalDouble(op, left.toDouble(), right.toDouble())
+        else -> evalDouble(op, left.toDouble(), right.toDouble(), targetType)
     }
 
     private fun evalJvmIntegral(op: Int, left: Number, right: Number, targetType: ClassNode?): Number? {
@@ -293,11 +296,11 @@ private object ConstantArithmeticOps {
         val expectsPrimitiveIntegral = targetType in PRIMITIVE_INTEGRAL_TYPES
         return when {
             isExact || expectsPrimitiveIntegral -> if (isLong) l / r else (l.toInt() / r.toInt())
-            else -> tryExactBigDecimalDivide(BigDecimal.valueOf(l), BigDecimal.valueOf(r))
+            else -> tryBigDecimalDivide(BigDecimal.valueOf(l), BigDecimal.valueOf(r), targetType = null)
         }
     }
 
-    private fun evalBigDecimal(op: Int, left: Number, right: Number): Number? {
+    private fun evalBigDecimal(op: Int, left: Number, right: Number, targetType: ClassNode?): Number? {
         val l = ConstantFieldCoercion.coerceBigDecimal(left) ?: return null
         val r = ConstantFieldCoercion.coerceBigDecimal(right) ?: return null
         if (!isSafeBigDecimalOperands(op, l, r)) return null
@@ -305,10 +308,10 @@ private object ConstantArithmeticOps {
             Types.PLUS -> l.add(r)
             Types.MINUS -> l.subtract(r)
             Types.MULTIPLY -> l.multiply(r)
-            Types.DIVIDE -> tryExactBigDecimalDivide(l, r)
+            Types.DIVIDE -> tryBigDecimalDivide(l, r, targetType)
             Types.MOD -> if (r.compareTo(BigDecimal.ZERO) == 0) null else l.remainder(r)
             else -> null
-        }?.takeIf { it.precision() <= MAX_BIGDECIMAL_PRECISION }
+        }?.takeIf { it !is BigDecimal || it.precision() <= MAX_BIGDECIMAL_PRECISION }
     }
 
     private fun isSafeBigDecimalOperands(op: Int, l: BigDecimal, r: BigDecimal): Boolean {
@@ -339,22 +342,44 @@ private object ConstantArithmeticOps {
         return if (exact || targetType in PRIMITIVE_INTEGRAL_TYPES) {
             l.divide(r)
         } else {
-            tryExactBigDecimalDivide(BigDecimal(l), BigDecimal(r))
+            tryBigDecimalDivide(BigDecimal(l), BigDecimal(r), targetType = null)
         }
     }
 
-    private fun tryExactBigDecimalDivide(l: BigDecimal, r: BigDecimal): BigDecimal? =
-        if (r.compareTo(BigDecimal.ZERO) == 0) {
+    private fun tryBigDecimalDivide(l: BigDecimal, r: BigDecimal, targetType: ClassNode?): Number? {
+        if (r.compareTo(BigDecimal.ZERO) == 0) return null
+        if (targetType in PRIMITIVE_INTEGRAL_TYPES) {
+            return tryTruncatedBigDecimalDivide(l, r, targetType)
+        }
+        return try {
+            l.divide(r)
+        } catch (_: ArithmeticException) {
             null
-        } else {
-            try {
-                l.divide(r)
+        }
+    }
+
+    private fun tryTruncatedBigDecimalDivide(l: BigDecimal, r: BigDecimal, targetType: ClassNode?): Number? {
+        val isLongTarget = targetType == ClassHelper.long_TYPE
+        val leftMagnitude = l.precision().toLong() - l.scale().toLong()
+        val rightMagnitude = r.precision().toLong() - r.scale().toLong()
+        val exact = when {
+            l.compareTo(BigDecimal.ZERO) == 0 -> 0L
+            leftMagnitude - rightMagnitude > MAX_INTEGRAL_QUOTIENT_DIGITS -> null
+            else -> try {
+                l.divideToIntegralValue(r).longValueExact()
             } catch (_: ArithmeticException) {
                 null
             }
         }
+        return when {
+            exact == null -> null
+            isLongTarget -> exact
+            exact in Int.MIN_VALUE.toLong()..Int.MAX_VALUE.toLong() -> exact.toInt()
+            else -> null
+        }
+    }
 
-    private fun evalDouble(op: Int, l: Double, r: Double): Double? {
+    private fun evalDouble(op: Int, l: Double, r: Double, targetType: ClassNode?): Number? {
         val result = when (op) {
             Types.PLUS -> l + r
             Types.MINUS -> l - r
@@ -362,8 +387,12 @@ private object ConstantArithmeticOps {
             Types.DIVIDE -> if (r == 0.0) null else l / r
             Types.MOD -> if (r == 0.0) null else l % r
             else -> null
+        }?.takeIf { it.isFinite() } ?: return null
+        return if (op == Types.DIVIDE && targetType != null && targetType in PRIMITIVE_INTEGRAL_TYPES) {
+            truncateDoubleQuotient(result, targetType)
+        } else {
+            result
         }
-        return result?.takeIf { it.isFinite() }
     }
 
     private fun evalInt(op: Int, l: Int, r: Int): Int? = try {
@@ -419,6 +448,9 @@ private fun evalPropertyConstant(
 }
 
 private object ConstantFieldCoercion {
+    fun sameBoxedType(a: ClassNode, b: ClassNode?): Boolean =
+        b != null && ClassHelper.getWrapper(a).redirect().name == ClassHelper.getWrapper(b).redirect().name
+
     fun coerce(raw: Any, fieldType: ClassNode): Any? {
         val target = fieldType.redirect()
         return when (target) {
@@ -571,6 +603,16 @@ private object ConstantDisplayFormatter {
                 }
             }
         }
+    }
+}
+
+private fun truncateDoubleQuotient(value: Double, targetType: ClassNode): Number? {
+    val truncated = truncate(value)
+    return when {
+        targetType == ClassHelper.long_TYPE ->
+            truncated.takeIf { it >= Long.MIN_VALUE.toDouble() && it < Long.MAX_VALUE.toDouble() }?.toLong()
+        truncated >= Int.MIN_VALUE.toDouble() && truncated <= Int.MAX_VALUE.toDouble() -> truncated.toInt()
+        else -> null
     }
 }
 

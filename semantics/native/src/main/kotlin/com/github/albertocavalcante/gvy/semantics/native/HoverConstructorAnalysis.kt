@@ -4,6 +4,7 @@
 package com.github.albertocavalcante.gvy.semantics.native
 
 import com.github.albertocavalcante.groovyparser.api.internal.ast.implementsInterfaceSafe
+import com.github.albertocavalcante.groovyparser.api.internal.ast.isDerivedFromSafe
 import com.github.albertocavalcante.groovyparser.api.internal.ast.superClassChain
 import org.codehaus.groovy.ast.ClassHelper
 import org.codehaus.groovy.ast.ClassNode
@@ -238,18 +239,38 @@ private object MapConstructorPropertyResolver {
         }.distinctBy { it.redirect().name }
         if (paramTypes.size <= 1) return paramTypes.singleOrNull()
 
-        val isNullValue = valueExpression is ConstantExpression && valueExpression.isNullExpression
-        val valueType = valueExpression?.type?.takeUnless { isNullValue || ClassHelper.isDynamicTyped(it) }
-            ?: return null
-
-        val exact = paramTypes.filter { paramType ->
-            val boxedParam = ClassHelper.getWrapper(paramType)
-            val boxedValue = ClassHelper.getWrapper(valueType)
-            paramType == valueType || boxedParam.redirect().name == boxedValue.redirect().name
-        }
-        return exact.singleOrNull()
-            ?: paramTypes.filter { isAssignableToSetter(valueType, it) }.singleOrNull()
+        val valueType = resolvedSetterValueType(valueExpression) ?: return null
+        val assignable = paramTypes.filter { isAssignableToSetter(valueType, it) }
+        return selectExactSetter(paramTypes, valueType)
+            ?: assignable.filter { candidate ->
+                assignable.none { other -> other !== candidate && isMoreSpecificSetter(other, candidate) }
+            }.singleOrNull()
     }
+
+    private fun resolvedSetterValueType(valueExpression: Expression?): ClassNode? {
+        if (valueExpression == null || (valueExpression is ConstantExpression && valueExpression.isNullExpression)) {
+            return null
+        }
+        val rawType = effectiveCallArgumentType(valueExpression)
+        val explicitVarType = (valueExpression as? VariableExpression)
+            ?.accessedVariable
+            ?.takeUnless { it.isDynamicTyped }
+            ?.originType
+        val type = if (ClassHelper.isDynamicTyped(rawType)) explicitVarType ?: rawType else rawType
+        val isExplicitObject = valueExpression is ConstructorCallExpression || explicitVarType != null
+        return type.takeUnless { ClassHelper.isDynamicTyped(it) && !isExplicitObject }
+    }
+
+    private fun selectExactSetter(paramTypes: List<ClassNode>, valueType: ClassNode): ClassNode? {
+        val direct = paramTypes.filter { it.redirect().name == valueType.redirect().name }
+        if (direct.size == 1) return direct.single()
+        val boxedValueName = ClassHelper.getWrapper(valueType).redirect().name
+        val boxed = paramTypes.filter { ClassHelper.getWrapper(it).redirect().name == boxedValueName }
+        return boxed.singleOrNull()
+    }
+
+    private fun isMoreSpecificSetter(candidate: ClassNode, other: ClassNode): Boolean =
+        isAssignableToSetter(candidate, other) && !isAssignableToSetter(other, candidate)
 
     private fun isAssignableToSetter(valueType: ClassNode, paramType: ClassNode): Boolean {
         val actual = ClassHelper.getWrapper(valueType).redirect()
@@ -258,7 +279,7 @@ private object MapConstructorPropertyResolver {
             boxedTarget.name == "java.lang.Object" -> true
             actual.name == boxedTarget.name -> true
             boxedTarget.isInterface -> actual.implementsInterfaceSafe(boxedTarget)
-            else -> actual.isDerivedFrom(boxedTarget)
+            else -> actual.isDerivedFromSafe(boxedTarget)
         }
     }
 }

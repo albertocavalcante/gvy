@@ -142,19 +142,12 @@ fun matchDecompiledMethod(
 }
 
 /**
- * Walks [type]'s actual supertype and interface hierarchy to [ancestorFqn] and returns its bound
- * generic type arguments, or empty when [ancestorFqn] is not an ancestor or has no concrete bindings.
+ * Walks [type]'s actual supertype and interface hierarchy to [ancestorFqn] and returns its single
+ * bound [GenericsType] (preserving wildcards inside nested invariant arguments), or null when
+ * [ancestorFqn] is not an ancestor or has no concrete binding.
  */
-internal fun resolveAncestorTypeArguments(
-    type: ClassNode,
-    ancestorFqn: String,
-    unwrapCovariantWildcards: Boolean = false,
-): Map<String, ClassNode> = GenericBindingResolver.collectOwnerBindings(
-    receiver = type,
-    owner = null,
-    targetNameOverride = ancestorFqn,
-    unwrapCovariantWildcards = unwrapCovariantWildcards,
-)
+internal fun resolveAncestorGenericsType(type: ClassNode, ancestorFqn: String): GenericsType? =
+    AncestorGenericsResolver.resolve(type, ancestorFqn).values.singleOrNull()
 
 /**
  * Counts distinct non-synthetic, non-bridge callable overloads in [methods], deduplicating
@@ -202,13 +195,6 @@ fun methodArityRange(method: MethodNode): IntRange {
     return min..max
 }
 
-/** Selects the active fixed parameters for [argCount], omitting trailing defaulted parameters right-to-left. */
-internal fun selectActiveFixedParameters(
-    parameters: Array<out Parameter>,
-    fixedCount: Int,
-    argCount: Int,
-): List<Parameter> = GenericTypeHelpers.selectActiveFixedParameters(parameters, fixedCount, argCount)
-
 fun defaultHoverDisplayModifiers(method: MethodNode): Int {
     val extension = method as? ExtensionMethodNode
     val isInstanceExtension = extension != null && !extension.isStaticExtension
@@ -223,7 +209,6 @@ private object GenericBindingResolver {
         owner: ClassNode?,
         method: MethodNode?,
         callSite: HoverCallSite,
-        isVarArgsOverride: Boolean = false,
     ): Map<String, ClassNode> {
         val result = LinkedHashMap<String, ClassNode>()
         val extension = method as? ExtensionMethodNode
@@ -244,7 +229,7 @@ private object GenericBindingResolver {
             GenericTypeHelpers.bindExplicitMethodTypeArgs(methodTypeParams, callSite.explicitTypeArguments, result)
             val remainingParams = shadowed - result.keys
             if (remainingParams.isNotEmpty()) {
-                inferMethodTypeParams(method.parameters, remainingParams, callSite.arguments, isVarArgsOverride, result)
+                inferMethodTypeParams(method.parameters, remainingParams, callSite.arguments, result)
             }
         }
         return result
@@ -254,7 +239,6 @@ private object GenericBindingResolver {
         extensionMethod: MethodNode,
         receiver: ClassNode,
         callSite: HoverCallSite,
-        isVarArgsOverride: Boolean,
     ): Map<String, ClassNode> {
         val result = LinkedHashMap<String, ClassNode>()
         val selfParamType = extensionMethod.parameters.firstOrNull()?.type
@@ -266,30 +250,21 @@ private object GenericBindingResolver {
         val remaining = methodTypeParams.mapNotNull { it.name }.toSet() - result.keys
         if (remaining.isNotEmpty()) {
             val userParams = extensionMethod.parameters.drop(1).toTypedArray()
-            inferMethodTypeParams(userParams, remaining, callSite.arguments, isVarArgsOverride, result)
+            inferMethodTypeParams(userParams, remaining, callSite.arguments, result)
         }
         return result
     }
 
-    private data class AncestorQuery(
-        val targetName: String,
-        val owner: ClassNode?,
-        val unwrapCovariantWildcards: Boolean = false,
-    )
+    private data class AncestorQuery(val targetName: String, val owner: ClassNode?)
 
-    fun collectOwnerBindings(
-        receiver: ClassNode,
-        owner: ClassNode?,
-        targetNameOverride: String? = null,
-        unwrapCovariantWildcards: Boolean = false,
-    ): Map<String, ClassNode> {
-        val targetName = targetNameOverride ?: owner?.redirect()?.name
+    fun collectOwnerBindings(receiver: ClassNode, owner: ClassNode?): Map<String, ClassNode> {
+        val targetName = owner?.redirect()?.name
         val formalSource = if (owner != null && receiver.redirect().name == owner.redirect().name) owner else receiver
-        val initialBindings = extractDirectBindings(receiver, formalSource, emptyMap(), unwrapCovariantWildcards)
+        val initialBindings = extractDirectBindings(receiver, formalSource, emptyMap())
         if (targetName == null || receiver.redirect().name == targetName) {
             return initialBindings
         }
-        val query = AncestorQuery(targetName, owner, unwrapCovariantWildcards)
+        val query = AncestorQuery(targetName, owner)
         return bfsAncestorBindings(receiver, initialBindings, query).orEmpty()
     }
 
@@ -328,7 +303,7 @@ private object GenericBindingResolver {
         for (superRef in superRefs) {
             val isTarget = superRef.redirect().name == query.targetName
             val nextFormal = if (isTarget && query.owner != null) query.owner else superRef
-            val nextBindings = extractDirectBindings(superRef, nextFormal, bindings, query.unwrapCovariantWildcards)
+            val nextBindings = extractDirectBindings(superRef, nextFormal, bindings)
             if (isTarget) return nextBindings
             queue.addLast(superRef to nextBindings)
         }
@@ -369,7 +344,6 @@ private object GenericBindingResolver {
         actualNode: ClassNode,
         formalNode: ClassNode,
         parentBindings: Map<String, ClassNode>,
-        unwrapCovariantWildcards: Boolean = false,
     ): Map<String, ClassNode> {
         if (actualNode === actualNode.redirect()) return emptyMap()
         val formalParams = formalNode.redirect().genericsTypes.orEmpty()
@@ -382,7 +356,7 @@ private object GenericBindingResolver {
             val paramName = formalParams[index].name
             val arg = actualArgs[index]
             val resolved = if (paramName != null) {
-                GenericTypeHelpers.resolveGenericArg(arg, parentBindings, unwrapCovariantWildcards)
+                GenericTypeHelpers.resolveGenericArg(arg, parentBindings)
             } else {
                 null
             }
@@ -399,13 +373,12 @@ private object GenericBindingResolver {
         parameters: Array<Parameter>,
         paramNames: Set<String>,
         arguments: List<Expression>,
-        isVarArgsOverride: Boolean,
         out: MutableMap<String, ClassNode>,
     ) {
         if (arguments.isEmpty() || parameters.isEmpty()) return
         val hasSpread = arguments.any { it is SpreadExpression }
         val lastParam = parameters.last()
-        val hasVarArgs = lastParam.type.isArray && (lastParam.isVarargs() || isVarArgsOverride)
+        val hasVarArgs = lastParam.type.isArray
         val fixedCount = if (hasVarArgs) parameters.lastIndex else parameters.size
         val hasDefaults = (0 until fixedCount).any { parameters[it].hasInitialExpression() }
         if (hasSpread && hasDefaults) return
@@ -421,8 +394,8 @@ private object GenericBindingResolver {
         for (index in 0 until minOf(activeFixed.size, positionalArgs.size)) {
             unifyArgumentIfConcrete(activeFixed[index].type, positionalArgs[index], paramNames, candidates)
         }
-        if (hasVarArgs && !hasSpread && positionalArgs.size >= parameters.size) {
-            unifyVarargsArguments(lastParam.type, positionalArgs.drop(fixedCount), paramNames, candidates)
+        if (hasVarArgs && positionalArgs.size >= parameters.size) {
+            unifyVarargsArguments(lastParam.type, positionalArgs.drop(fixedCount), hasSpread, paramNames, candidates)
         }
 
         GenericTypeHelpers.commitUnambiguousInferred(candidates, out)
@@ -431,12 +404,15 @@ private object GenericBindingResolver {
     private fun unifyVarargsArguments(
         varargsArrayType: ClassNode,
         varargsArgs: List<Expression>,
+        hasSpread: Boolean,
         paramNames: Set<String>,
         candidates: MutableMap<String, MutableList<ClassNode>>,
     ) {
         val singleArg = varargsArgs.singleOrNull()
         if (singleArg != null && singleArg.type.isArray) {
-            unifyArgumentIfConcrete(varargsArrayType, singleArg, paramNames, candidates)
+            if (!hasSpread) {
+                unifyArgumentIfConcrete(varargsArrayType, singleArg, paramNames, candidates)
+            }
         } else {
             val component = varargsArrayType.componentType
             for (arg in varargsArgs) {
@@ -608,28 +584,12 @@ private object GenericTypeHelpers {
         return argExpr.type
     }
 
-    fun resolveGenericArg(
-        arg: GenericsType,
-        bindings: Map<String, ClassNode>,
-        unwrapCovariantWildcards: Boolean = false,
-    ): ClassNode? = when {
-        arg.isWildcard -> resolveWildcardArg(arg, bindings, unwrapCovariantWildcards)
+    fun resolveGenericArg(arg: GenericsType, bindings: Map<String, ClassNode>): ClassNode? = when {
+        arg.isWildcard -> null
         arg.isPlaceholder -> bindings[arg.name]
         arg.type == null -> null
         arg.type.isGenericsPlaceHolder -> bindings[arg.type.unresolvedName]
         else -> substituteTypeNode(arg.type, bindings, depth = 0)
-    }
-
-    private fun resolveWildcardArg(
-        arg: GenericsType,
-        bindings: Map<String, ClassNode>,
-        unwrapCovariantWildcards: Boolean,
-    ): ClassNode? {
-        if (!unwrapCovariantWildcards || arg.lowerBound != null) return null
-        val upper = arg.upperBounds
-            ?.filter { it.isGenericsPlaceHolder || it.name != "java.lang.Object" }
-            .orEmpty()
-        return if (upper.size == 1) substituteTypeNode(upper.single(), bindings, depth = 0) else null
     }
 
     private fun substituteTypeNode(type: ClassNode, bindings: Map<String, ClassNode>, depth: Int): ClassNode {
@@ -655,6 +615,162 @@ private object GenericTypeHelpers {
     }
 }
 
+private object AncestorGenericsResolver {
+    fun resolve(receiver: ClassNode, targetName: String): Map<String, GenericsType> {
+        val initial = extractBindings(receiver, emptyMap())
+        if (receiver.redirect().name == targetName) return initial
+        return bfs(receiver, initial, targetName).orEmpty()
+    }
+
+    private fun bfs(
+        receiver: ClassNode,
+        initial: Map<String, GenericsType>,
+        targetName: String,
+    ): Map<String, GenericsType>? {
+        val visited = HashSet<String>()
+        val queue = ArrayDeque<Pair<ClassNode, Map<String, GenericsType>>>()
+        queue.addLast(receiver to initial)
+        var steps = 0
+
+        while (queue.isNotEmpty() && steps < MAX_HIERARCHY_WALK_DEPTH) {
+            val (current, bindings) = queue.removeFirst()
+            val declared = current.redirect()
+            if (visited.add(declared.name)) {
+                steps++
+                val match = expandSuperTypes(declared, bindings, targetName, queue)
+                if (match != null) return match
+            }
+        }
+        return null
+    }
+
+    private fun expandSuperTypes(
+        declared: ClassNode,
+        bindings: Map<String, GenericsType>,
+        targetName: String,
+        queue: ArrayDeque<Pair<ClassNode, Map<String, GenericsType>>>,
+    ): Map<String, GenericsType>? {
+        val superRefs = buildList {
+            declared.getUnresolvedSuperClass(false)?.takeIf { it.name != "java.lang.Object" }?.let(::add)
+            declared.interfaces.orEmpty().forEach(::add)
+        }
+        for (superRef in superRefs) {
+            val nextBindings = extractBindings(superRef, bindings)
+            if (superRef.redirect().name == targetName) return nextBindings
+            queue.addLast(superRef to nextBindings)
+        }
+        return null
+    }
+
+    private fun extractBindings(
+        actualNode: ClassNode,
+        parentBindings: Map<String, GenericsType>,
+    ): Map<String, GenericsType> {
+        if (actualNode === actualNode.redirect()) return emptyMap()
+        val formalParams = actualNode.redirect().genericsTypes.orEmpty()
+        val actualArgs = actualNode.genericsTypes.orEmpty()
+        if (formalParams.isEmpty() || actualArgs.isEmpty()) return emptyMap()
+
+        val mapped = LinkedHashMap<String, GenericsType>()
+        val count = minOf(formalParams.size, actualArgs.size)
+        for (index in 0 until count) {
+            val paramName = formalParams[index].name
+            val resolved = if (paramName != null) {
+                substituteGenericsType(actualArgs[index], parentBindings, depth = 0)
+            } else {
+                null
+            }
+            if (paramName != null && resolved != null) {
+                mapped[paramName] = resolved
+            }
+        }
+        return mapped
+    }
+
+    private fun substituteGenericsType(
+        arg: GenericsType,
+        bindings: Map<String, GenericsType>,
+        depth: Int,
+    ): GenericsType? {
+        if (depth >= MAX_TYPE_FORMAT_DEPTH) return null
+        return when {
+            arg.isWildcard -> substituteWildcard(arg, bindings, depth)
+            arg.isPlaceholder -> bindings[arg.name]
+            arg.type == null -> null
+            arg.type.isGenericsPlaceHolder -> bindings[arg.type.unresolvedName]
+            else -> substituteClassNode(arg.type, bindings, depth)?.let(::GenericsType)
+        }
+    }
+
+    private fun substituteWildcard(arg: GenericsType, bindings: Map<String, GenericsType>, depth: Int): GenericsType {
+        val lower = arg.lowerBound
+        if (lower != null) {
+            return substituteClassNode(lower, bindings, depth + 1)?.let { resolvedLower ->
+                GenericsType(ClassHelper.OBJECT_TYPE.plainNodeReference, null, resolvedLower).apply {
+                    isWildcard = true
+                }
+            } ?: unboundedWildcard()
+        }
+        val singleUpper = arg.upperBounds
+            ?.filter { it.isGenericsPlaceHolder || it.name != "java.lang.Object" }
+            .orEmpty()
+            .singleOrNull()
+            ?: return unboundedWildcard()
+        return substituteWildcardUpper(singleUpper, bindings, depth)
+    }
+
+    private fun substituteWildcardUpper(
+        upper: ClassNode,
+        bindings: Map<String, GenericsType>,
+        depth: Int,
+    ): GenericsType = if (upper.isGenericsPlaceHolder) {
+        val bound = bindings[upper.unresolvedName]
+        when {
+            bound == null -> unboundedWildcard()
+            bound.isWildcard -> if (bound.lowerBound == null) bound else unboundedWildcard()
+            else -> bound.type?.let(::covariantWildcard) ?: unboundedWildcard()
+        }
+    } else {
+        substituteClassNode(upper, bindings, depth + 1)?.let(::covariantWildcard) ?: unboundedWildcard()
+    }
+
+    private fun substituteClassNode(type: ClassNode, bindings: Map<String, GenericsType>, depth: Int): ClassNode? =
+        when {
+            depth >= MAX_TYPE_FORMAT_DEPTH -> type
+            type.isGenericsPlaceHolder ->
+                bindings[type.unresolvedName]?.takeUnless { it.isWildcard || it.isPlaceholder }?.type
+            type.isArray -> substituteClassNode(type.componentType, bindings, depth + 1)?.let { comp ->
+                if (comp === type.componentType) type else comp.makeArray()
+            }
+            else -> substituteParameterizedClassNode(type, bindings, depth)
+        }
+
+    private fun substituteParameterizedClassNode(
+        type: ClassNode,
+        bindings: Map<String, GenericsType>,
+        depth: Int,
+    ): ClassNode {
+        val args = type.genericsTypes?.takeIf { it.isNotEmpty() } ?: return type
+        if (bindings.isEmpty()) return type
+        var changed = false
+        val newArgs = Array(args.size) { index ->
+            val gt = args[index]
+            val replaced = substituteGenericsType(gt, bindings, depth + 1) ?: unboundedWildcard()
+            if (replaced !== gt) changed = true
+            replaced
+        }
+        return if (changed) type.plainNodeReference.apply { setGenericsTypes(newArgs) } else type
+    }
+
+    private fun covariantWildcard(upper: ClassNode): GenericsType =
+        GenericsType(ClassHelper.OBJECT_TYPE.plainNodeReference, arrayOf(upper), null).apply {
+            isWildcard = true
+        }
+
+    private fun unboundedWildcard(): GenericsType =
+        GenericsType(ClassHelper.OBJECT_TYPE.plainNodeReference).apply { isWildcard = true }
+}
+
 private object GenericSignatureFormatter {
     @Suppress("LongParameterList")
     fun formatMethod(
@@ -673,7 +789,6 @@ private object GenericSignatureFormatter {
             method.declaringClass,
             method,
             callSite,
-            isVarArgsOverride,
         )
         val effectiveBindings = filterBoundedBindings(bindings, maxSubstitutionLength)
         return renderSignature(
@@ -704,7 +819,6 @@ private object GenericSignatureFormatter {
             extensionMethod,
             receiver,
             callSite,
-            isVarArgsOverride,
         )
         val effectiveBindings = filterBoundedBindings(bindings, maxSubstitutionLength)
         val userParams = extensionMethod.parameters.drop(1).toTypedArray()
