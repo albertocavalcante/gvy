@@ -326,6 +326,49 @@ class CrossFileSourceReaderTest {
     }
 
     @Test
+    fun `handles spaced generic constructor defaults and TYPE_USE annotations inside generics`() {
+        val source = """
+            class TypeUseAndSpacedGenerics {
+                /** Spaced generic constructor call default. */
+                void configure(Map opts = new HashMap <String, Integer>(), String name) {}
+
+                /** Type-use annotation without args inside generic type argument. */
+                void accept(Map<String, @Nullable Object> values, int count) {}
+
+                /** Parameterized type-use annotation inside generic wildcard. */
+                void marked(Map<@Mark(value = "x") ?, String> values, int count) {}
+            }
+        """.trimIndent()
+
+        fun lookup(method: String, types: List<String>) = CrossFileSourceReader.extractAtLineOrShifted(
+            sourceText = source,
+            lineNumber = 1,
+            columnNumber = 1,
+            descriptor = DeclarationLookupDescriptor(
+                simpleName = method,
+                isType = false,
+                isMethod = true,
+                parameterCount = types.size,
+                parameterTypes = types,
+                enclosingClassName = "TypeUseAndSpacedGenerics",
+            ),
+        )
+
+        assertEquals(
+            "Spaced generic constructor call default",
+            lookup("configure", listOf("java.util.Map", "java.lang.String")).summary,
+        )
+        assertEquals(
+            "Type-use annotation without args inside generic type argument",
+            lookup("accept", listOf("java.util.Map", "int")).summary,
+        )
+        assertEquals(
+            "Parameterized type-use annotation inside generic wildcard",
+            lookup("marked", listOf("java.util.Map", "int")).summary,
+        )
+    }
+
+    @Test
     fun `falls back cleanly to line scanner when file has incomplete lexical coverage`() {
         val incompleteSource = """
             class Partial {

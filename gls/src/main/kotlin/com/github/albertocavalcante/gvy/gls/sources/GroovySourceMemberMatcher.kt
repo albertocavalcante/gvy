@@ -14,6 +14,7 @@ private val GROOVY_PARAM_MODIFIERS = setOf("final", "def")
 private const val MAX_GROOVY_PARAM_SCAN_LINES = 24
 private const val MAX_GROOVY_PARAM_SCAN_CHARS = 2048
 private const val TRIPLE_QUOTE_LEN = 3
+private const val NEW_KEYWORD = "new"
 
 internal data class GroovyDeclarationMatch(val lineNumber: Int, val columnNumber: Int)
 
@@ -434,11 +435,17 @@ private class BracketDepthState {
         inDefaultValue = false
     }
 
-    fun canStartGenericAt(text: String, index: Int): Boolean {
-        if (!isTopLevel) return false
-        if (!inDefaultValue) return true
-        val prev = text.getOrNull(index - 1) ?: return false
-        return prev.isJavaIdentifierPart() || prev == '.'
+    fun canStartGenericAt(text: String, index: Int): Boolean = when {
+        !isTopLevel -> false
+        !inDefaultValue -> true
+        else -> {
+            val prev = text.getOrNull(index - 1)
+            when {
+                prev == null -> false
+                prev.isJavaIdentifierPart() || prev == '.' -> true
+                else -> prev.isWhitespace() && isPrecededByNewTypeName(text, index)
+            }
+        }
     }
 
     @Suppress("ReturnCount")
@@ -448,6 +455,10 @@ private class BracketDepthState {
         var pos = openIndex + 1
         while (pos < text.length) {
             val ch = text[pos]
+            if (ch == '@') {
+                pos = skipGenericTypeAnnotation(text, pos) ?: return null
+                continue
+            }
             when {
                 ch == '<' -> if (isSimpleAngleOpen(text, pos)) depth++ else return null
                 ch == '>' -> if (--depth == 0) return pos
@@ -457,6 +468,80 @@ private class BracketDepthState {
             pos++
         }
         return null
+    }
+
+    private fun isPrecededByNewTypeName(text: String, index: Int): Boolean {
+        var pos = skipBackwardWhitespace(text, index - 1)
+        if (pos < 0 || !text[pos].isJavaIdentifierPart()) return false
+        while (pos >= 0 && (text[pos].isJavaIdentifierPart() || text[pos] == '.')) pos--
+        val afterKeyword = pos
+        pos = skipBackwardWhitespace(text, pos)
+        val keywordStart = pos - (NEW_KEYWORD.length - 1)
+        val hasNewKeyword = pos < afterKeyword &&
+            keywordStart >= 0 &&
+            text.regionMatches(keywordStart, NEW_KEYWORD, 0, NEW_KEYWORD.length)
+        val beforeKeyword = text.getOrNull(keywordStart - 1)
+        return hasNewKeyword && (beforeKeyword == null || !beforeKeyword.isJavaIdentifierPart())
+    }
+
+    private fun skipBackwardWhitespace(text: String, fromIndex: Int): Int {
+        var pos = fromIndex
+        while (pos >= 0 && text[pos].isWhitespace()) pos--
+        return pos
+    }
+
+    @Suppress("ReturnCount")
+    private fun skipGenericTypeAnnotation(text: String, atIndex: Int): Int? {
+        var pos = atIndex + 1
+        while (pos < text.length && text[pos].isWhitespace()) pos++
+        if (pos >= text.length || !text[pos].isJavaIdentifierStart()) return null
+        val nameStart = pos
+        while (pos < text.length && (text[pos].isJavaIdentifierPart() || text[pos] == '.')) pos++
+        if (pos == nameStart || text[pos - 1] == '.') return null
+        var lookahead = pos
+        while (lookahead < text.length && text[lookahead].isWhitespace()) lookahead++
+        return if (lookahead < text.length && text[lookahead] == '(') {
+            skipBalancedParens(text, lookahead)
+        } else {
+            pos
+        }
+    }
+
+    private fun skipBalancedParens(text: String, openParen: Int): Int? {
+        var parenDepth = 0
+        var pos = openParen
+        while (pos < text.length) {
+            when (text[pos]) {
+                '\'', '"' -> pos = skipQuotedLiteral(text, pos)
+                '(' -> {
+                    parenDepth++
+                    pos++
+                }
+                ')' -> {
+                    parenDepth--
+                    if (parenDepth == 0) return pos + 1
+                    pos++
+                }
+                else -> pos++
+            }
+        }
+        return null
+    }
+
+    private fun skipQuotedLiteral(text: String, quoteStart: Int): Int {
+        val quote = text[quoteStart]
+        var pos = quoteStart + 1
+        while (pos < text.length) {
+            val ch = text[pos]
+            if (ch == '\\') {
+                pos += 2
+            } else if (ch == quote) {
+                return pos + 1
+            } else {
+                pos++
+            }
+        }
+        return text.length
     }
 
     private fun isSimpleAngleOpen(text: String, index: Int): Boolean {

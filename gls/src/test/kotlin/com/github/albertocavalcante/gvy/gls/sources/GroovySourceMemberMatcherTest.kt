@@ -100,6 +100,9 @@ class GroovySourceMemberMatcherTest {
                 void shift(int mask = 1 << 4, String name) {}
                 void spaceship(int cmp = a <=> b, String name) {}
                 void configure(Map opts = new HashMap<String, Integer>(), String name) {}
+                void configureSpaced(Map opts = new HashMap <String, Integer>(), String name) {}
+                void accept(Map<String, @Nullable Object> values, int count) {}
+                void marked(Map<@Mark(value = "x") ?, String> values, int count) {}
                 void annotated(@RequestParam(value = "id") String id) {}
             }
         """.trimIndent()
@@ -121,6 +124,9 @@ class GroovySourceMemberMatcherTest {
         assertMethodLine("shift", listOf("int", "java.lang.String"), 5)
         assertMethodLine("spaceship", listOf("int", "java.lang.String"), 6)
         assertMethodLine("configure", listOf("java.util.Map", "java.lang.String"), 7)
-        assertMethodLine("annotated", listOf("java.lang.String"), 8)
+        assertMethodLine("configureSpaced", listOf("java.util.Map", "java.lang.String"), 8)
+        assertMethodLine("accept", listOf("java.util.Map", "int"), 9)
+        assertMethodLine("marked", listOf("java.util.Map", "int"), 10)
+        assertMethodLine("annotated", listOf("java.lang.String"), 11)
     }
 }
