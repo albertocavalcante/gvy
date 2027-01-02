@@ -4,6 +4,7 @@
 package com.github.albertocavalcante.gvy.gls.sources
 
 import com.github.albertocavalcante.gvy.gls.documentation.Documentation
+import com.github.albertocavalcante.gvy.gls.documentation.GroovyDocAdapter
 import com.github.javaparser.Range
 import com.github.javaparser.ast.CompilationUnit
 import com.github.javaparser.ast.body.AnnotationDeclaration
@@ -22,8 +23,6 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
 
 private val logger = KotlinLogging.logger {}
-private val WHITESPACE_RUN = Regex("\\s+")
-private const val DOC_FALLBACK_LENGTH = 200
 
 internal fun Range.toJavaSourceSpan(): SourceSpan = SourceSpan(
     begin.line - 1,
@@ -282,7 +281,7 @@ internal fun extractTypeJavadoc(classDecl: TypeDeclaration<*>): Documentation {
 internal fun parseJavadocComment(javadocComment: JavadocComment): Documentation = try {
     val javadoc = javadocComment.parse()
     val description = javadoc.description.toText().trim()
-    val summary = extractFirstSentence(description)
+    val summary = GroovyDocAdapter.extractSummary(description)
 
     val params = javadoc.blockTags
         .filter { it.tagName == "param" && it.name.isPresent }
@@ -330,7 +329,7 @@ internal fun parseJavadocComment(javadocComment: JavadocComment): Documentation 
     logger.debug { "Failed to parse Javadoc: ${e.message}" }
     val rawText = javadocComment.content.trim()
     Documentation(
-        summary = extractFirstSentence(rawText),
+        summary = GroovyDocAdapter.extractSummary(rawText),
         description = rawText,
     )
 }
@@ -351,39 +350,4 @@ private fun javaTypeNames(declaration: TypeDeclaration<*>, checkCancelled: () ->
     }
     val outerToInner = owners.asReversed()
     return JavaTypeNames(outerToInner.joinToString("$"), outerToInner.joinToString("."))
-}
-
-private fun stripDocumentationMarkup(text: String): String = buildString(text.length) {
-    var offset = 0
-    var htmlCanClose = true
-    var inlineCanClose = true
-    while (offset < text.length) {
-        val isHtmlOpening = htmlCanClose && text[offset] == '<'
-        val htmlEnd = if (isHtmlOpening) text.indexOf('>', offset + 1) else -1
-        if (isHtmlOpening && htmlEnd < 0) htmlCanClose = false
-        val isInlineOpening = inlineCanClose && text.startsWith("{@", offset)
-        val inlineEnd = if (isInlineOpening) text.indexOf('}', offset + 2) else -1
-        if (isInlineOpening && inlineEnd < 0) inlineCanClose = false
-        when {
-            htmlEnd > offset + 1 -> {
-                append(' ')
-                offset = htmlEnd + 1
-            }
-            inlineEnd > offset + 2 -> offset = inlineEnd + 1
-            else -> append(text[offset++])
-        }
-    }
-}
-
-private fun extractFirstSentence(text: String): String {
-    if (text.isBlank()) return ""
-    val cleanText = stripDocumentationMarkup(text)
-        .replace(WHITESPACE_RUN, " ")
-        .trim()
-    val sentenceEnd = cleanText.indexOfFirst { it == '.' || it == '!' || it == '?' }
-    return if (sentenceEnd > 0 && sentenceEnd < cleanText.length - 1) {
-        cleanText.substring(0, sentenceEnd + 1).trim()
-    } else {
-        cleanText.take(DOC_FALLBACK_LENGTH).trim()
-    }
 }

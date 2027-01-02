@@ -10,6 +10,7 @@ import com.github.albertocavalcante.gvy.gls.services.DocumentProvider
 import com.github.albertocavalcante.gvy.gls.sources.collectScopedGroovyBodyLines
 import com.github.albertocavalcante.gvy.gls.sources.findGroovyClassMatchInContent
 import com.github.albertocavalcante.gvy.gls.sources.maskGroovyCommentsAndStringsPreservingColumns
+import com.github.albertocavalcante.gvy.gls.sources.splitGroovyOutsideBrackets
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.IOException
@@ -108,7 +109,7 @@ internal object CrossFileSourceReader {
         }
         val pattern = buildDeclarationPattern(descriptor.simpleName, isType = false, descriptor.isMethod)
             ?: return Documentation.EMPTY
-        val maskedLines = maskGroovyCommentsAndStringsPreservingColumns(sourceText.lines())
+        val maskedLines = maskGroovyCommentsAndStringsPreservingColumns(sourceText)
         val scopedCandidates = collectScopedCandidateLines(maskedLines, descriptor)
         val lineIndex = lineNumber - 1
         val exactMatch = scopedCandidates.firstOrNull { candidate ->
@@ -263,7 +264,7 @@ private fun matchesMethodParameters(
 ): Boolean {
     val expectedCount = descriptor.parameterCount ?: return true
     val paramListText = extractBoundedParameterListText(lines, lineIndex, openParenIndex) ?: return false
-    val params = splitOutsideBrackets(paramListText) { it == ',' }
+    val params = splitGroovyOutsideBrackets(paramListText) { it == ',' }
     if (params.size != expectedCount) return false
     return descriptor.parameterTypes.isEmpty() || params.indices.all { idx ->
         val expected = normalizeQualifiedErasedType(descriptor.parameterTypes.getOrNull(idx).orEmpty())
@@ -355,39 +356,9 @@ private fun appendBoundedParamChar(ch: Char, currentDepth: Int, sb: StringBuilde
     }
 }
 
-private fun splitOutsideBrackets(text: String, isSeparator: (Char) -> Boolean): List<String> {
-    if (text.isBlank()) return emptyList()
-    val parts = mutableListOf<String>()
-    val current = StringBuilder()
-    var angleDepth = 0
-    var parenDepth = 0
-    for (ch in text) {
-        angleDepth = when (ch) {
-            '<' -> angleDepth + 1
-            '>' -> (angleDepth - 1).coerceAtLeast(0)
-            else -> angleDepth
-        }
-        parenDepth = when (ch) {
-            '(' -> parenDepth + 1
-            ')' -> (parenDepth - 1).coerceAtLeast(0)
-            else -> parenDepth
-        }
-        if (angleDepth == 0 && parenDepth == 0 && isSeparator(ch)) {
-            val part = current.toString().trim()
-            if (part.isNotEmpty()) parts += part
-            current.clear()
-        } else {
-            current.append(ch)
-        }
-    }
-    val tail = current.toString().trim()
-    if (tail.isNotEmpty()) parts += tail
-    return parts
-}
-
 private fun extractDeclaredParameterType(rawParam: String): String {
-    val withoutDefault = rawParam.substringBefore('=').trim()
-    val tokens = splitOutsideBrackets(withoutDefault) { it.isWhitespace() }
+    val withoutDefault = splitGroovyOutsideBrackets(rawParam) { it == '=' }.firstOrNull().orEmpty().trim()
+    val tokens = splitGroovyOutsideBrackets(withoutDefault) { it.isWhitespace() }
         .dropWhile { it.startsWith("@") || it in PARAMETER_MODIFIERS }
     // Untyped / `def` Groovy parameters erase to java.lang.Object rather than wildcarding typed overloads.
     if (tokens.size < 2) return "java.lang.Object"

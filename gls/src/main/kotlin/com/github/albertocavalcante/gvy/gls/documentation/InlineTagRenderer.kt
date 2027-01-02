@@ -64,6 +64,59 @@ object InlineTagRenderer {
         if ("{@" !in text) text else transformOutsideCodeFences(text) { renderInlineProse(it, true) }
 
     /**
+     * Renders a single Javadoc inline tag `{@...}` into plain code text (without wrapping backticks or
+     * HTML entity escaping) for content already inside an HTML `<pre>` or `<code>` region.
+     */
+    @Suppress("ReturnCount")
+    internal fun renderCodeInlineTag(rawTag: String): String {
+        if (!rawTag.startsWith("{@") || !rawTag.endsWith("}")) return rawTag
+        val tagNameStart = 2
+        val tagNameEnd = rawTag.indexOfAny(charArrayOf(' ', '\t', '\n', '\r', '}'), tagNameStart)
+        if (tagNameEnd == -1) return rawTag
+        val tagName = rawTag.substring(tagNameStart, tagNameEnd)
+        val contentStart = when {
+            rawTag[tagNameEnd] == '}' -> tagNameEnd
+            rawTag[tagNameEnd] == '\r' && rawTag.getOrNull(tagNameEnd + 1) == '\n' -> tagNameEnd + 2
+            else -> tagNameEnd + 1
+        }
+        val rawBody = rawTag.substring(contentStart, rawTag.length - 1)
+        return when (tagName) {
+            "code", "literal" -> trimCodeOrLiteralBlock(rawBody)
+            "link", "linkplain" -> formatReference(rawBody.trim())
+            "value" -> rawBody.trim().removePrefix("#")
+            "inheritDoc", "docRoot" -> ""
+            else -> rawTag
+        }
+    }
+
+    private fun trimCodeOrLiteralBlock(rawBody: String): String {
+        val bodyStart = findAfterLeadingBlankLine(rawBody)
+        val bodyEnd = findBeforeTrailingBlankLine(rawBody, bodyStart)
+        return rawBody.substring(bodyStart, bodyEnd)
+    }
+
+    private fun findAfterLeadingBlankLine(text: String): Int {
+        var pos = 0
+        while (pos < text.length && (text[pos] == ' ' || text[pos] == '\t')) pos++
+        return when (text.getOrNull(pos)) {
+            '\r' -> if (text.getOrNull(pos + 1) == '\n') pos + 2 else pos + 1
+            '\n' -> pos + 1
+            else -> 0
+        }
+    }
+
+    private fun findBeforeTrailingBlankLine(text: String, bodyStart: Int): Int {
+        var end = text.length
+        while (end > bodyStart && (text[end - 1] == ' ' || text[end - 1] == '\t')) end--
+        if (end <= bodyStart) return text.length
+        return when (text[end - 1]) {
+            '\n' -> if (end - 2 >= bodyStart && text[end - 2] == '\r') end - 2 else end - 1
+            '\r' -> end - 1
+            else -> text.length
+        }
+    }
+
+    /**
      * Transforms prose segments outside Markdown fenced code blocks and block-bounded inline code spans.
      */
     internal fun transformOutsideMarkdownCode(text: String, transform: (String) -> String): String =

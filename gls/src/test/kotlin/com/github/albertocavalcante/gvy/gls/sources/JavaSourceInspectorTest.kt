@@ -211,7 +211,7 @@ class JavaSourceInspectorTest {
         }
 
         @Test
-        fun `collapses whitespace across lines when extracting the Javadoc summary`() {
+        fun `preserves raw first sentence line breaks and markup when extracting the Javadoc summary`() {
             val javaFile = tempDir.resolve("com/example/Wrapped.java")
             Files.createDirectories(javaFile.parent)
             Files.writeString(
@@ -228,9 +228,9 @@ class JavaSourceInspectorTest {
                 """.trimIndent(),
             )
 
-            val result = inspector.inspectClass(javaFile, "com.example.Wrapped")
+            val result = requireNotNull(inspector.inspectClass(javaFile, "com.example.Wrapped"))
 
-            assertEquals("First sentence that wraps across lines.", result!!.documentation.summary)
+            assertEquals("First sentence that\n  wraps   across lines", result.documentation.summary)
         }
 
         @Test

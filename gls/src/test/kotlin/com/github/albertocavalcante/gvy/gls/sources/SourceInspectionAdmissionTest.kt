@@ -127,6 +127,6 @@ class SourceInspectionAdmissionTest {
     fun `unclosed documentation markup is literal and does not repeatedly scan the same suffix`() {
         val source = "/** " + "<".repeat(100_000) + " */\nclass Example {}"
         val result = assertNotNull(JavaSourceInspector().inspectClassFromContent(source, "Example"))
-        assertEquals("<".repeat(200), result.documentation.summary)
+        assertEquals("<".repeat(100) + "...", result.documentation.summary)
     }
 }

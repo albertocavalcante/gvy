@@ -3,6 +3,7 @@
 
 package com.github.albertocavalcante.gvy.gls.providers.hover.model
 
+import org.junit.jupiter.api.Timeout
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -87,9 +88,9 @@ class HtmlToMarkdownNormalizerTest {
 
         assertTrue(md.contains("**Overview**"), md)
         assertFalse(md.contains("## Overview"), "Headings must not emit # hashes:\n$md")
-        assertTrue(md.contains("Line one\nLine two\nLine three"), md)
+        assertTrue(md.contains("Line one  \nLine two  \nLine three"), md)
         assertFalse(md.contains("---"), "Must not emit horizontal rule dashes:\n$md")
-        assertTrue(md.contains("> Quoted note\n> second line"), md)
+        assertTrue(md.contains("> Quoted note  \n> second line"), md)
     }
 
     @Test
@@ -358,5 +359,126 @@ class HtmlToMarkdownNormalizerTest {
         val orderedNested = "<ol><li>Item<ul><li>Nested</li></ul></li></ol>"
         val orderedMd = HtmlToMarkdownNormalizer.normalize(orderedNested)
         assertEquals("1. Item\n   - Nested", orderedMd)
+    }
+
+    @Test
+    fun `renders Javadoc inline tags inside pre and code blocks while preserving Markdown code verbatim`() {
+        assertEquals(
+            "```\nassert 2 == list.find { it > 1 }\n```",
+            HtmlToMarkdownNormalizer.normalize("<pre>assert 2 == list.find { it {@code >} 1 }</pre>"),
+        )
+        assertEquals(
+            "`Foo.bar`",
+            HtmlToMarkdownNormalizer.normalize("<code>{@link Foo#bar}</code>"),
+        )
+        assertEquals(
+            "`List.size()`",
+            HtmlToMarkdownNormalizer.normalize("<code>{@linkplain java.util.List#size()}</code>"),
+        )
+        assertEquals(
+            "`MAX`",
+            HtmlToMarkdownNormalizer.normalize("<code>{@value #MAX}</code>"),
+        )
+        assertEquals(
+            "```\n@Override\n```",
+            HtmlToMarkdownNormalizer.normalize("<pre>{@literal @}Override</pre>"),
+        )
+        assertEquals(
+            "```\na < b or c > d\n```",
+            HtmlToMarkdownNormalizer.normalize("<pre>{@code a < b} or {@code c > d}</pre>"),
+        )
+        assertEquals(
+            "```\nitems.each { nested }\n```",
+            HtmlToMarkdownNormalizer.normalize("<pre>{@code items.each { nested } }</pre>"),
+        )
+
+        val markdownCode = """
+            <p>Inline `{@code >}` stays raw.</p>
+
+            ```groovy
+            // {@code >} and {@link Foo#bar}
+            ```
+        """.trimIndent()
+        val md = HtmlToMarkdownNormalizer.normalize(markdownCode)
+        assertTrue(md.contains("Inline `{@code >}` stays raw."), md)
+        assertTrue(md.contains("// {@code >} and {@link Foo#bar}"), md)
+    }
+
+    @Test
+    fun `emits Markdown hard line breaks for compact table rows and inline br without extra blank lines`() {
+        val compactTable =
+            "<table><tr><th>Key</th><th>Value</th></tr><tr><td>a</td><td>1</td></tr></table>"
+        assertEquals("Key — Value  \na — 1", HtmlToMarkdownNormalizer.normalize(compactTable))
+
+        val multilineTable = """
+            <table>
+                <tr><th>Key</th><th>Value</th></tr>
+                <tr><td>a</td><td>1</td></tr>
+            </table>
+        """.trimIndent()
+        assertEquals("Key — Value  \na — 1", HtmlToMarkdownNormalizer.normalize(multilineTable))
+
+        assertEquals("one  \ntwo", HtmlToMarkdownNormalizer.normalize("<p>one<br>two</p>"))
+        assertEquals("> one  \n> two", HtmlToMarkdownNormalizer.normalize("<blockquote>one<br>two</blockquote>"))
+        assertEquals("- one  \n  two", HtmlToMarkdownNormalizer.normalize("<ul><li>one<br>two</li></ul>"))
+        assertEquals("one  \ntwo", HtmlToMarkdownNormalizer.normalize("<p>one<br>\ntwo</p>"))
+        assertEquals("one\n\ntwo", HtmlToMarkdownNormalizer.normalize("<p>one<br>\n\ntwo</p>"))
+    }
+
+    @Test
+    fun `preserves indentation in pre-code-javadoc blocks, multi-code pre blocks, and literal spaces`() {
+        val preCodeJavadoc = "<pre><code>{@code\n    def a = 1\n    def b = 2\n}</code></pre>"
+        assertEquals(
+            "```\n    def a = 1\n    def b = 2\n```",
+            HtmlToMarkdownNormalizer.normalize(preCodeJavadoc),
+        )
+
+        val twoMultilineCodeBlocks = """
+            <pre>
+            {@code
+                def a = 1
+                def b = 2
+            }
+            {@code
+                def c = 3
+                def d = 4
+            }
+            </pre>
+        """.trimIndent()
+        assertEquals(
+            "```\n    def a = 1\n    def b = 2\n    def c = 3\n    def d = 4\n```",
+            HtmlToMarkdownNormalizer.normalize(twoMultilineCodeBlocks),
+        )
+
+        assertEquals(
+            "```\na b\n```",
+            HtmlToMarkdownNormalizer.normalize("<pre>a{@literal  }b</pre>"),
+        )
+        assertEquals(
+            "`A & B`",
+            HtmlToMarkdownNormalizer.normalize("<code>{@link Foo A &amp; B}</code>"),
+        )
+        assertEquals(
+            "`A & B`",
+            HtmlToMarkdownNormalizer.normalize("<code>{@linkplain Foo <i>A</i> &amp; B}</code>"),
+        )
+        assertEquals(
+            "`A &amp; B`",
+            HtmlToMarkdownNormalizer.normalize("<code>{@code A &amp; B}</code>"),
+        )
+    }
+
+    @Test
+    @Timeout(5)
+    fun `handles repeated unclosed inline Javadoc openers in linear time`() {
+        val repeated = "{@".repeat(10_000)
+        assertEquals(
+            "```\n$repeated\n```",
+            HtmlToMarkdownNormalizer.normalize("<pre>$repeated</pre>"),
+        )
+        assertEquals(
+            "```\n$repeated}\n```",
+            HtmlToMarkdownNormalizer.normalize("<pre>$repeated}</pre>"),
+        )
     }
 }

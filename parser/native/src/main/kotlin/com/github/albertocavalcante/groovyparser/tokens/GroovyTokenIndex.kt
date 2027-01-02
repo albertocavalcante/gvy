@@ -15,6 +15,7 @@ import groovyjarjarantlr4.v4.runtime.Token
 import io.github.oshai.kotlinlogging.KotlinLogging
 import org.apache.groovy.parser.antlr4.GroovyLangLexer
 import org.apache.groovy.parser.antlr4.GroovySyntaxError
+import java.util.concurrent.CancellationException
 
 /**
  * Token classification at a given offset.
@@ -136,9 +137,35 @@ class GroovyTokenIndex private constructor(
         }
     }
 
+    /**
+     * Visits every code token on the default channel outside comments, string literals, and GString
+     * interpolations, passing its UTF-16 half-open span `[start, end)`. Stops early when [visit] returns `false`.
+     *
+     * Callers requiring complete coverage should check [hasCompleteLexicalCoverage] first.
+     */
+    fun visitCodeTokensOutsideGStrings(visit: (start: Int, end: Int) -> Boolean) {
+        var gstringDepth = 0
+        for (token in diagnosticTokens) {
+            when (token.symbolicName) {
+                GSTRING_BEGIN -> gstringDepth++
+                GSTRING_END -> gstringDepth = (gstringDepth - 1).coerceAtLeast(0)
+                else -> {
+                    val isTopLevelCode =
+                        gstringDepth == 0 &&
+                            token.channel == Token.DEFAULT_CHANNEL &&
+                            token.context == TokenContext.Code
+                    if (isTopLevelCode && !visit(token.start, token.end)) return
+                }
+            }
+        }
+    }
+
     companion object {
         private val logger = KotlinLogging.logger {}
 
+        private const val CANCEL_CHECK_INTERVAL = 256
+        private const val GSTRING_BEGIN = "GStringBegin"
+        private const val GSTRING_END = "GStringEnd"
         private const val GSTRING_PATH_PART = "GStringPathPart"
 
         private fun spells(source: CharSequence, name: String, start: Int, end: Int): Boolean =
@@ -156,11 +183,20 @@ class GroovyTokenIndex private constructor(
             fun toSortedList(): List<TokenSpan> = spans.sortedBy { it.start }
         }
 
-        private fun shouldRethrow(throwable: Throwable): Boolean = throwable is Error && throwable !is GroovySyntaxError
+        private class TokenAccumulator {
+            val collector = SpanCollector()
+            val tokens = mutableListOf<DiagnosticToken>()
+            val delimiters = DelimiterFacts()
+        }
+
+        private fun shouldRethrow(throwable: Throwable): Boolean =
+            throwable is CancellationException || (throwable is Error && throwable !is GroovySyntaxError)
 
         /** Build index from source using Groovy lexer. */
-        fun build(source: String): GroovyTokenIndex {
-            val collector = SpanCollector()
+        @JvmOverloads
+        fun build(source: String, checkCancellation: (() -> Unit)? = null): GroovyTokenIndex {
+            checkCancellation?.invoke()
+            val acc = TokenAccumulator()
 
             val lexer = createLexer(source) ?: return GroovyTokenIndex(emptyList(), emptyList(), false)
             var lexerFailed = false
@@ -179,12 +215,15 @@ class GroovyTokenIndex private constructor(
             })
             val codePointToUtf16 = codePointToUtf16Offsets(source)
 
-            handleShebang(source, collector)
-            val tokens = mutableListOf<DiagnosticToken>()
-            val delimiters = DelimiterFacts()
-            val complete = processAllTokens(lexer, collector, codePointToUtf16, tokens, delimiters)
+            handleShebang(source, acc.collector)
+            val complete = processAllTokens(lexer, codePointToUtf16, acc, checkCancellation)
 
-            return GroovyTokenIndex(collector.toSortedList(), tokens, complete && !lexerFailed, delimiters)
+            return GroovyTokenIndex(
+                acc.collector.toSortedList(),
+                acc.tokens,
+                complete && !lexerFailed,
+                acc.delimiters,
+            )
         }
 
         private fun createLexer(source: String): GroovyLangLexer? = runCatching {
@@ -220,13 +259,16 @@ class GroovyTokenIndex private constructor(
 
         private fun processAllTokens(
             lexer: GroovyLangLexer,
-            collector: SpanCollector,
             codePointToUtf16: IntArray?,
-            tokens: MutableList<DiagnosticToken>,
-            delimiters: DelimiterFacts,
+            acc: TokenAccumulator,
+            checkCancellation: (() -> Unit)?,
         ): Boolean = runCatching {
-            var token = fetchNextToken(lexer, collector)
+            var tokenCount = 0
+            var token = fetchNextToken(lexer, acc.collector)
             while (token != null && token.type != Token.EOF) {
+                if (++tokenCount % CANCEL_CHECK_INTERVAL == 0) {
+                    checkCancellation?.invoke()
+                }
                 val symbolicName = lexer.vocabulary.getSymbolicName(token.type) ?: ""
                 val start = codePointToUtf16?.get(token.startIndex) ?: token.startIndex
                 val end = codePointToUtf16?.get(token.stopIndex + 1) ?: token.stopIndex + 1
@@ -238,10 +280,10 @@ class GroovyTokenIndex private constructor(
                     token.channel,
                     mapTokenToContext(symbolicName, token.text ?: ""),
                 )
-                tokens.add(fact)
-                delimiters.accept(fact)
-                processToken(token, lexer, collector, codePointToUtf16)
-                token = fetchNextToken(lexer, collector)
+                acc.tokens.add(fact)
+                acc.delimiters.accept(fact)
+                processToken(token, lexer, acc.collector, codePointToUtf16)
+                token = fetchNextToken(lexer, acc.collector)
             }
             token?.type == Token.EOF
         }.onFailure { throwable ->

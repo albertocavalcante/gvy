@@ -3,6 +3,7 @@
 
 package com.github.albertocavalcante.gvy.gls.providers.hover
 
+import com.github.albertocavalcante.gvy.gls.documentation.formatAnnotationValue
 import org.codehaus.groovy.ast.expr.ClosureExpression
 import org.codehaus.groovy.ast.expr.ConstantExpression
 import org.codehaus.groovy.ast.expr.Expression
@@ -66,7 +67,8 @@ private fun GStringExpression.displayGString(): String = buildString {
 
 private fun ConstantExpression.displayConstant(): String = when (val constant = value) {
     is String -> "'${constant.escapedFor('\'')}'"
-    else -> text
+    is Char -> "'${constant.toString().escapedFor('\'')}'"
+    else -> formatAnnotationValue(constant) ?: text
 }
 
 private fun String.escapedFor(quote: Char): String = buildString(length) {

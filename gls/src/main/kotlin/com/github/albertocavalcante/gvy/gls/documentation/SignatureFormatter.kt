@@ -3,6 +3,7 @@
 
 package com.github.albertocavalcante.gvy.gls.documentation
 
+import com.github.albertocavalcante.gvy.gls.providers.hover.displayArgument
 import com.github.albertocavalcante.gvy.semantics.SimpleClassName
 import com.github.albertocavalcante.gvy.semantics.displayName
 import com.github.albertocavalcante.gvy.semantics.native.displayName
@@ -162,10 +163,11 @@ object SignatureFormatter {
                 append(formatType(superClass))
             }
 
-        // Implements clause
+        // Implements clause (or extends for non-trait interfaces)
         val interfaces = visibleInterfaces(classNode)
         if (interfaces.isNotEmpty()) {
-            append(" implements ")
+            val isPlainInterface = classNode.isInterface && !classNode.isGroovyTrait()
+            append(if (isPlainInterface) " extends " else " implements ")
             append(interfaces.joinToString(", ") { formatType(it) })
         }
     }
@@ -276,28 +278,40 @@ object SignatureFormatter {
     ) {
         if (options.showAnnotations && annotations.isNotEmpty()) {
             annotations.forEach { annotation ->
-                append("@${annotation.classNode.displayName()}")
-                if (annotation.members.isNotEmpty()) {
-                    append("(")
-                    append(
-                        annotation.members.entries.joinToString(", ") { (key, value) ->
-                            "$key = ${value.text}"
-                        },
-                    )
-                    append(")")
-                }
+                appendAnnotation(annotation)
                 append(trailing)
             }
         }
     }
 }
 
-private fun classDisplayModifiers(classNode: ClassNode): Int = when {
-    classNode.isAnnotationDefinition || classNode.isInterface || classNode.isGroovyTrait() ->
-        classNode.modifiers and Modifier.ABSTRACT.inv()
-    classNode.isEnum ->
-        classNode.modifiers and (Modifier.FINAL or Modifier.ABSTRACT).inv()
-    else -> classNode.modifiers
+internal fun formatAnnotationValue(value: Any?): String? = (value as? AnnotationNode)?.let { nested ->
+    buildString { appendAnnotation(nested) }
+}
+
+private fun StringBuilder.appendAnnotation(annotation: AnnotationNode) {
+    append("@${annotation.classNode.displayName()}")
+    if (annotation.members.isNotEmpty()) {
+        append("(")
+        append(
+            annotation.members.entries.joinToString(", ") { (key, value) ->
+                "$key = ${value.displayArgument()}"
+            },
+        )
+        append(")")
+    }
+}
+
+private fun classDisplayModifiers(classNode: ClassNode): Int {
+    // Classfile ACC_SUPER (0x0020) shares its bit value with Modifier.SYNCHRONIZED.
+    val withoutSuperBit = classNode.modifiers and Modifier.SYNCHRONIZED.inv()
+    return when {
+        classNode.isAnnotationDefinition || classNode.isInterface || classNode.isGroovyTrait() ->
+            withoutSuperBit and Modifier.ABSTRACT.inv()
+        classNode.isEnum ->
+            withoutSuperBit and (Modifier.FINAL or Modifier.ABSTRACT).inv()
+        else -> withoutSuperBit
+    }
 }
 
 private fun classKindPrefix(classNode: ClassNode, options: SignatureFormatter.Options): String = when {

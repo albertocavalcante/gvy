@@ -13,7 +13,6 @@ private val HTML_CODE_WRAPPER_REGEX = Regex(
     """^\s*<code\b[^>]*>(.*)</code\s*>\s*$""",
     setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL),
 )
-private val JAVADOC_CODE_WRAPPER_REGEX = Regex("""^\s*\{@code\s*(.*)\}\s*$""", RegexOption.DOT_MATCHES_ALL)
 
 /**
  * Compiler-free deterministic HTML-to-Markdown normalizer for Javadoc, Groovydoc, and Jenkins shared-library HTML.
@@ -144,10 +143,11 @@ private class HtmlBlockConverter(
     private val unclosedTags = hashSetOf<String>()
 
     fun convert(text: String): String {
+        val inlineTagEnds = computeInlineJavadocTagEnds(text)
         val out = StringBuilder(text.length)
         var pos = 0
         while (pos < text.length) {
-            pos = processNextToken(text, pos, out)
+            pos = processNextToken(text, pos, inlineTagEnds, out)
         }
         return out.toString()
     }
@@ -160,7 +160,7 @@ private class HtmlBlockConverter(
     }
 
     @Suppress("ReturnCount")
-    private fun processNextToken(text: String, pos: Int, out: StringBuilder): Int {
+    private fun processNextToken(text: String, pos: Int, inlineTagEnds: Map<Int, Int>, out: StringBuilder): Int {
         val ch = text[pos]
         if (ch == '`') {
             val span = matchInlineCodeSpan(text, pos)
@@ -169,7 +169,7 @@ private class HtmlBlockConverter(
             return end
         }
         if (ch == '{' && pos + 1 < text.length && text[pos + 1] == '@') {
-            val end = findInlineJavadocTagEnd(text, pos)
+            val end = inlineTagEnds[pos]
             if (end != null) {
                 out.append(text, pos, end)
                 return end
@@ -210,10 +210,7 @@ private class HtmlBlockConverter(
     @Suppress("CyclomaticComplexMethod")
     private fun handleTag(text: String, tag: ParsedHtmlTag, out: StringBuilder): Int = when {
         tag.name in DANGEROUS_HTML_TAGS -> skipDangerousHtmlBlock(text, tag)
-        tag.name == "br" -> {
-            out.append('\n')
-            tag.endExclusive
-        }
+        tag.name == "br" -> appendHardBreakAndAdvance(text, tag.endExclusive, out)
         tag.name == "hr" || tag.name == "p" -> {
             appendParagraphBreak(out)
             tag.endExclusive
@@ -281,7 +278,7 @@ private class HtmlBlockConverter(
         val (innerEnd, afterClose) = findCloseCached(text, tag.endExclusive, tag.name)
             ?: return tag.endExclusive
         val raw = text.substring(tag.endExclusive, innerEnd)
-        val decoded = decodeHtmlEntities(stripKnownHtmlTags(raw)).trim('\n')
+        val decoded = normalizeHtmlCodeText(raw).trim('\n')
         if (decoded.isNotEmpty()) {
             out.append(CodeFence.inlineCode(decoded))
         }
@@ -391,7 +388,7 @@ private class HtmlBlockConverter(
         if (row.isNotEmpty()) {
             appendLineBreak(out)
             out.append(row)
-            appendLineBreak(out)
+            return appendHardBreakAndAdvance(text, afterClose, out)
         }
         return afterClose
     }
@@ -430,20 +427,20 @@ private fun extractTableRowCells(rowInner: String, renderCell: (String) -> Strin
 private fun isOpeningTableCell(tag: ParsedHtmlTag): Boolean = !tag.isClosing && (tag.name == "td" || tag.name == "th")
 
 private fun extractPreCodeContent(rawInner: String): String {
-    val javadocMatch = JAVADOC_CODE_WRAPPER_REGEX.matchEntire(rawInner)
-    val codeTagMatch = if (javadocMatch == null) HTML_CODE_WRAPPER_REGEX.matchEntire(rawInner) else null
-    val trimmed = rawInner.trim()
+    val codeTagMatch = HTML_CODE_WRAPPER_REGEX.matchEntire(rawInner)
+    val unwrapped = codeTagMatch?.groupValues?.get(1) ?: rawInner
+    val javadocCode = unwrapWholeJavadocCodeBlock(unwrapped)
+    val trimmed = unwrapped.trim()
     val isSingleBacktickWrap = trimmed.startsWith('`') && !trimmed.startsWith("```")
-    val inlineSpan = if (javadocMatch == null && codeTagMatch == null && isSingleBacktickWrap) {
+    val inlineSpan = if (javadocCode == null && codeTagMatch == null && isSingleBacktickWrap) {
         matchInlineCodeSpan(trimmed, 0)?.takeIf { it.endExclusive == trimmed.length }
     } else {
         null
     }
     val rawCode = when {
-        javadocMatch != null -> javadocMatch.groupValues[1]
-        codeTagMatch != null -> decodeHtmlEntities(stripKnownHtmlTags(codeTagMatch.groupValues[1]))
+        javadocCode != null -> javadocCode
         inlineSpan != null -> trimmed.substring(inlineSpan.contentStart, inlineSpan.contentEnd)
-        else -> decodeHtmlEntities(stripKnownHtmlTags(rawInner))
+        else -> normalizeHtmlCodeText(unwrapped)
     }
     return trimOuterBlankNewlines(rawCode)
 }
@@ -499,7 +496,25 @@ private fun updateNestedListDepth(tag: ParsedHtmlTag, currentDepth: Int): Int = 
     else -> currentDepth + 1
 }
 
+private fun appendHardBreakAndAdvance(text: String, afterTag: Int, out: StringBuilder): Int {
+    var pos = afterTag
+    while (pos < text.length && (text[pos] == ' ' || text[pos] == '\t')) pos++
+    val nextPos = if (pos < text.length && text[pos] == '\n') pos + 1 else afterTag
+    val followedByBlankLine = nextPos < text.length && text[nextPos] == '\n'
+    when {
+        out.isEmpty() -> Unit
+        followedByBlankLine || out.endsWith('\n') -> appendParagraphBreak(out)
+        else -> {
+            trimTrailingHorizontalSpaces(out, onlyIfBlankLine = false)
+            if (out.isNotEmpty() && !out.endsWith('\n')) out.append("  \n")
+        }
+    }
+    return nextPos
+}
+
 private fun appendLineBreak(out: StringBuilder) {
+    if (out.isEmpty()) return
+    trimTrailingHorizontalSpaces(out, onlyIfBlankLine = true)
     if (out.isEmpty() || out.endsWith('\n')) return
     out.append('\n')
 }
@@ -508,8 +523,25 @@ private fun appendParagraphBreak(out: StringBuilder) {
     if (out.isEmpty()) return
     when {
         out.endsWith("\n\n") -> Unit
-        out.endsWith('\n') -> out.append('\n')
-        else -> out.append("\n\n")
+        out.endsWith('\n') -> {
+            out.setLength(out.length - 1)
+            trimTrailingHorizontalSpaces(out, onlyIfBlankLine = false)
+            out.append("\n\n")
+        }
+        else -> {
+            trimTrailingHorizontalSpaces(out, onlyIfBlankLine = false)
+            if (out.isNotEmpty()) out.append("\n\n")
+        }
+    }
+}
+
+private fun trimTrailingHorizontalSpaces(out: StringBuilder, onlyIfBlankLine: Boolean) {
+    var pos = out.length
+    while (pos > 0 && (out[pos - 1] == ' ' || out[pos - 1] == '\t')) {
+        pos--
+    }
+    if (!onlyIfBlankLine || pos == 0 || out[pos - 1] == '\n') {
+        out.setLength(pos)
     }
 }
 
