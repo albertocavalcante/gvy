@@ -3,7 +3,9 @@
 
 package com.github.albertocavalcante.gvy.semantics.native
 
-import com.github.albertocavalcante.groovyparser.api.internal.ast.allInterfacesChecked
+import com.github.albertocavalcante.groovyparser.api.internal.ast.implementsInterfaceSafe
+import com.github.albertocavalcante.groovyparser.api.internal.ast.isDerivedFromSafe
+import com.github.albertocavalcante.groovyparser.api.internal.ast.methodsSafe
 import com.github.albertocavalcante.gvy.semantics.SemanticType
 import com.github.albertocavalcante.gvy.semantics.SemanticTypeFormatter
 import org.codehaus.groovy.ast.ASTNode
@@ -17,6 +19,7 @@ import org.codehaus.groovy.ast.expr.CastExpression
 import org.codehaus.groovy.ast.expr.ClassExpression
 import org.codehaus.groovy.ast.expr.ElvisOperatorExpression
 import org.codehaus.groovy.ast.expr.Expression
+import org.codehaus.groovy.ast.expr.ListExpression
 import org.codehaus.groovy.ast.expr.MethodCallExpression
 import org.codehaus.groovy.ast.expr.PropertyExpression
 import org.codehaus.groovy.ast.expr.RangeExpression
@@ -549,7 +552,7 @@ private class OperatorCardBuilder(private val context: OperatorHoverContext) {
         args: List<Expression>,
     ): MethodNode? {
         val receiverClass = resolveReceiverClassNode(receiverExpr) ?: return null
-        val candidates = receiverClass.getMethods(methodName).orEmpty().filter {
+        val candidates = receiverClass.methodsSafe(methodName).filter {
             !it.isSynthetic && !it.isStatic && it.parameters.size == args.size
         }
         if (candidates.isEmpty()) return null
@@ -599,18 +602,41 @@ private class OperatorCardBuilder(private val context: OperatorHoverContext) {
         ?: context.loadClassFileNode?.invoke(fqn)
 
     private fun inferSubscriptReadType(subscript: BinaryExpression): String {
-        val semantic = context.semantics.resolveType(subscript.leftExpression, context.moduleNode)
-        val inferred = when (semantic) {
-            is SemanticType.Array -> SemanticTypeFormatter.formatForHover(semantic.componentType)
-            is SemanticType.Known -> when {
-                semantic.fqn == "java.lang.String" -> "String"
-                semantic.typeArgs.size == 1 -> SemanticTypeFormatter.formatForHover(semantic.typeArgs[0])
-                semantic.typeArgs.size == 2 -> SemanticTypeFormatter.formatForHover(semantic.typeArgs[1])
-                else -> null
+        val receiver = context.semantics.resolveType(subscript.leftExpression, context.moduleNode)
+        val isSlice = isSliceIndex(subscript.rightExpression, ::resolveReceiverClassNode)
+        val fromSemantic = when (receiver) {
+            is SemanticType.Array -> {
+                val elem = SemanticTypeFormatter.formatForHover(receiver.componentType)
+                if (isSlice) "List<$elem>" else elem
             }
+            is SemanticType.Known -> inferKnownSubscriptReadType(
+                receiver = receiver,
+                isSlice = isSlice,
+                isCollection = {
+                    isCollectionReceiver(subscript.leftExpression, receiver.fqn, ::resolveReceiverClassNode)
+                },
+            )
             else -> null
         }
+        val inferred = fromSemantic
+            ?: resolveReceiverClassNode(subscript.leftExpression)?.let { inferAstSubscriptReadType(it, isSlice) }
         return inferred ?: formatExprType(subscript)
+    }
+
+    private fun inferAstSubscriptReadType(cls: ClassNode, isSlice: Boolean): String? {
+        val args = cls.genericsTypes.orEmpty()
+        val fqn = cls.redirect().name
+        val isCollection = fqn in COLLECTION_FQNS || cls.implementsInterfaceSafe(COLLECTION_TYPE)
+        val singleArg = args.singleOrNull()?.let { it.type?.displayNameWithArguments() ?: it.name }
+        val secondArg = args.getOrNull(1)?.let { it.type?.displayNameWithArguments() ?: it.name }
+        return when {
+            cls.isArray -> formatSliceOrScalar(cls.componentType.displayNameWithArguments(), isSlice)
+            fqn == "java.lang.String" -> "String"
+            singleArg != null -> formatSliceOrScalar(singleArg, isSlice && isCollection)
+            secondArg != null -> secondArg
+            isSlice && isCollection -> "List"
+            else -> null
+        }
     }
 
     private fun inferOperatorResultType(binary: BinaryExpression, opText: String, receiverType: String): String =
@@ -684,12 +710,18 @@ private const val SCORE_UNKNOWN_ARG = 1
 private const val SCORE_MISMATCH = -4
 
 private fun selectBestOperatorCandidate(candidates: List<MethodNode>, argTypes: List<ClassNode?>): MethodNode? =
-    candidates.maxWithOrNull(
-        compareBy<MethodNode>(
-            { candidate -> scoreCandidate(candidate, argTypes) },
-            { candidate -> if (candidate.declaringClass?.name != "java.lang.Object") 1 else 0 },
-        ),
-    )
+    candidates
+        .filter { candidate ->
+            candidate.parameters.indices.all { i ->
+                scoreParameterMatch(candidate.parameters[i].type, argTypes.getOrNull(i)) != SCORE_MISMATCH
+            }
+        }
+        .maxWithOrNull(
+            compareBy<MethodNode>(
+                { candidate -> scoreCandidate(candidate, argTypes) },
+                { candidate -> if (candidate.declaringClass?.name != "java.lang.Object") 1 else 0 },
+            ),
+        )
 
 private fun scoreCandidate(candidate: MethodNode, argTypes: List<ClassNode?>): Int {
     var score = 0
@@ -712,7 +744,66 @@ private fun scoreParameterMatch(paramType: ClassNode, actualType: ClassNode?): I
 }
 
 private fun isSubtypeSafe(actual: ClassNode, expected: ClassNode): Boolean = try {
-    actual.isDerivedFrom(expected) || actual.implementsInterface(expected)
+    actual.isDerivedFromSafe(expected) || actual.implementsInterfaceSafe(expected)
+} catch (_: LinkageError) {
+    false
+} catch (_: TypeNotPresentException) {
+    false
+}
+
+private val COMPARABLE_TYPE: ClassNode = ClassHelper.makeWithoutCaching("java.lang.Comparable")
+private val COLLECTION_TYPE: ClassNode = ClassHelper.makeWithoutCaching("java.util.Collection")
+private val RANGE_TYPE: ClassNode = ClassHelper.makeWithoutCaching("groovy.lang.Range")
+private val COLLECTION_FQNS = setOf(
+    "java.util.List",
+    "java.util.ArrayList",
+    "java.util.LinkedList",
+    "java.util.Collection",
+    "java.util.Set",
+    "java.util.HashSet",
+    "java.util.LinkedHashSet",
+    "java.lang.Iterable",
+)
+
+private fun inferKnownSubscriptReadType(
+    receiver: SemanticType.Known,
+    isSlice: Boolean,
+    isCollection: () -> Boolean,
+): String? = when {
+    receiver.fqn == "java.lang.String" -> "String"
+    receiver.typeArgs.size == 1 -> {
+        val elem = SemanticTypeFormatter.formatForHover(receiver.typeArgs[0])
+        if (isSlice && isCollection()) "List<$elem>" else elem
+    }
+    receiver.typeArgs.size == 2 -> SemanticTypeFormatter.formatForHover(receiver.typeArgs[1])
+    else -> null
+}
+
+private fun formatSliceOrScalar(elementType: String, asSlice: Boolean): String =
+    if (asSlice) "List<$elementType>" else elementType
+
+private fun isSliceIndex(indexExpr: Expression, resolveClass: (Expression) -> ClassNode?): Boolean {
+    if (indexExpr is RangeExpression || indexExpr is ListExpression) return true
+    val indexClass = resolveClass(indexExpr) ?: return false
+    return isSliceType(indexClass)
+}
+
+private fun isCollectionReceiver(
+    receiverExpr: Expression,
+    fqn: String,
+    resolveClass: (Expression) -> ClassNode?,
+): Boolean {
+    if (fqn in COLLECTION_FQNS) return true
+    val cls = resolveClass(receiverExpr) ?: return false
+    return cls.redirect().name == "java.util.Collection" || cls.implementsInterfaceSafe(COLLECTION_TYPE)
+}
+
+private fun isSliceType(type: ClassNode): Boolean = try {
+    val target = type.redirect()
+    target.name == "groovy.lang.Range" ||
+        target.name == "java.util.Collection" ||
+        target.implementsInterfaceSafe(RANGE_TYPE) ||
+        target.implementsInterfaceSafe(COLLECTION_TYPE)
 } catch (_: LinkageError) {
     false
 } catch (_: TypeNotPresentException) {
@@ -758,8 +849,7 @@ private fun resolveEffectiveDispatch(
 
 private fun implementsComparable(receiverClass: ClassNode): Boolean = try {
     val target = receiverClass.redirect()
-    target.name == "java.lang.Comparable" ||
-        target.allInterfacesChecked().interfaces.any { it.redirect().name == "java.lang.Comparable" }
+    target.name == "java.lang.Comparable" || target.implementsInterfaceSafe(COMPARABLE_TYPE)
 } catch (_: LinkageError) {
     false
 } catch (_: TypeNotPresentException) {

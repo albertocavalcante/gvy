@@ -19,6 +19,7 @@ import org.codehaus.groovy.ast.expr.ClassExpression
 import org.codehaus.groovy.ast.expr.ClosureExpression
 import org.codehaus.groovy.ast.expr.ConstructorCallExpression
 import org.codehaus.groovy.ast.expr.DeclarationExpression
+import org.codehaus.groovy.ast.expr.Expression
 import org.codehaus.groovy.ast.expr.MethodCallExpression
 import org.codehaus.groovy.ast.expr.PropertyExpression
 import org.codehaus.groovy.ast.expr.StaticMethodCallExpression
@@ -88,6 +89,7 @@ private class PackageStarUsageCollector(
 ) {
     val usedSymbols = LinkedHashSet<String>()
     private val visitedTypes = Collections.newSetFromMap(IdentityHashMap<ClassNode, Boolean>())
+    private val visitedInitializers = Collections.newSetFromMap(IdentityHashMap<Expression, Boolean>())
     private val samePackage = moduleNode.packageName?.removeSuffix(".") == targetPackage
     private val codeVisitor = CodeCollector()
 
@@ -119,12 +121,13 @@ private class PackageStarUsageCollector(
         if (field.isSynthetic) return
         collectAnnotations(field)
         recordType(field.type)
-        field.initialExpression?.visit(codeVisitor)
+        field.initialExpression?.takeIf(visitedInitializers::add)?.visit(codeVisitor)
     }
 
     private fun visitProperty(property: PropertyNode) {
         collectAnnotations(property)
         recordType(property.type)
+        property.initialExpression?.takeIf(visitedInitializers::add)?.visit(codeVisitor)
     }
 
     private fun visitMethod(method: MethodNode) {
@@ -258,6 +261,7 @@ private class StaticStarUsageCollector(
         targetClass?.properties.orEmpty().filter { it.isStatic }.forEach { add(it.name) }
     }
     private val localMethodNamesStack = ArrayDeque<Set<String>>()
+    private val visitedInitializers = Collections.newSetFromMap(IdentityHashMap<Expression, Boolean>())
 
     fun visitModule(module: ModuleNode) {
         module.`package`?.let(::visitAnnotations)
@@ -277,9 +281,12 @@ private class StaticStarUsageCollector(
         localMethodNamesStack.addLast(ownMethods)
         cls.fields.orEmpty().forEach { field ->
             visitAnnotations(field)
-            field.initialExpression?.visit(this)
+            field.initialExpression?.takeIf(visitedInitializers::add)?.visit(this)
         }
-        cls.properties.orEmpty().forEach(::visitAnnotations)
+        cls.properties.orEmpty().forEach { prop ->
+            visitAnnotations(prop)
+            prop.initialExpression?.takeIf(visitedInitializers::add)?.visit(this)
+        }
         cls.objectInitializerStatements.orEmpty().forEach { it.visit(this) }
         cls.declaredConstructors.orEmpty().forEach(::visitMethod)
         cls.methods.orEmpty().forEach(::visitMethod)

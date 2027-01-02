@@ -282,7 +282,7 @@ class HoverClosuresOperatorsTransformsJenkinsTest {
         val source = """
             package com.acme
 
-            import groovy.transform.Canonical
+            import groovy.transform.ToString
             import groovy.util.logging.Log as GroovyLog
             import java.lang.annotation.ElementType
             import java.lang.annotation.Retention
@@ -300,7 +300,7 @@ class HoverClosuresOperatorsTransformsJenkinsTest {
             class CustomAnnotated {}
 
             @GroovyLog
-            @Canonical
+            @ToString
             class GroovyAnnotated {
                 String name
             }
@@ -322,10 +322,10 @@ class HoverClosuresOperatorsTransformsJenkinsTest {
         assertContains(groovyLogUsage, "java.util.logging.Logger")
         assertContains(groovyLogUsage, "**Retention:** `SOURCE`")
 
-        val canonicalUsage = hoverMarkdown(source, "@Canonical", "Canonical")
-        assertContains(canonicalUsage, "**Generates:**")
-        assertContains(canonicalUsage, "toString()")
-        assertContains(canonicalUsage, "**Target:** `TYPE`")
+        val toStringUsage = hoverMarkdown(source, "@ToString", "ToString")
+        assertContains(toStringUsage, "**Generates:**")
+        assertContains(toStringUsage, "toString()")
+        assertContains(toStringUsage, "**Target:** `TYPE`")
     }
 
     // -------------------------------------------------------------------------
@@ -356,6 +356,32 @@ class HoverClosuresOperatorsTransformsJenkinsTest {
             assertContains(deployHover, "+1 overload")
             assertContains(deployHover, "void deployApp(String env = 'staging')")
             assertContains(deployHover, "Deploys the service.")
+        }
+    }
+
+    @Test
+    fun `selects vars call overload matching argument types for same-arity calls`(): Unit = runBlocking {
+        val varsDir = Files.createDirectory(workspace.resolve("vars"))
+        Files.writeString(
+            varsDir.resolve("notifyBuild.groovy"),
+            """
+            void call(String message) {
+                echo message
+            }
+
+            void call(Map config) {
+                echo config.toString()
+            }
+            """.trimIndent(),
+        )
+
+        val jenkinsfile = "node {\n    notifyBuild([urgent: true])\n}"
+        withJenkinsHover(jenkinsfile) { hoverAt ->
+            val notifyHover = hoverAt("notifyBuild([urgent: true])", "notifyBuild").contents.right.value
+            val codeBlock = notifyHover.substringAfter("```groovy\n").substringBefore("\n```")
+            assertEquals("void notifyBuild(Map config)", codeBlock)
+            assertContains(notifyHover, "+1 overload")
+            assertContains(notifyHover, "void notifyBuild(String message)")
         }
     }
 

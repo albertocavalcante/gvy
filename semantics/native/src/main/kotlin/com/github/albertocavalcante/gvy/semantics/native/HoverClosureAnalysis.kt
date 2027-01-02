@@ -4,7 +4,9 @@
 package com.github.albertocavalcante.gvy.semantics.native
 
 import com.github.albertocavalcante.groovyparser.api.internal.ast.allInterfacesChecked
+import com.github.albertocavalcante.groovyparser.api.internal.ast.implementsInterfaceSafe
 import com.github.albertocavalcante.groovyparser.api.internal.ast.isScriptSafe
+import com.github.albertocavalcante.groovyparser.api.internal.ast.methodsSafe
 import com.github.albertocavalcante.gvy.semantics.SemanticType
 import org.codehaus.groovy.ast.ASTNode
 import org.codehaus.groovy.ast.AnnotationNode
@@ -220,6 +222,7 @@ private data class ClosureSite(
     val enclosingClass: ClassNode?,
     val outerClosure: ClosureExpression?,
     val enclosingCall: EnclosingCall?,
+    val inStaticContext: Boolean = false,
 )
 
 private data class ClosureParamMatch(val site: ClosureSite, val paramIndex: Int)
@@ -271,6 +274,7 @@ private class ClosureSiteLocator(private val module: ModuleNode) {
         private val closureStack = ArrayDeque<ClosureSite>()
         private val callStack = ArrayDeque<EnclosingCall>()
         private val visitedMethods = Collections.newSetFromMap(IdentityHashMap<MethodNode, Boolean>())
+        private var inStaticContext: Boolean = false
 
         fun visitModule(module: ModuleNode) {
             val scriptClass = module.classes.firstOrNull { it.isScriptSafe() }
@@ -287,7 +291,9 @@ private class ClosureSiteLocator(private val module: ModuleNode) {
         }
 
         private fun visitScriptMethods(module: ModuleNode, scriptClass: ClassNode) {
-            scriptClass.fields.orEmpty().forEach { it.initialExpression?.visit(this) }
+            scriptClass.fields.orEmpty().forEach { field ->
+                withStaticContext(field.isStatic) { field.initialExpression?.visit(this) }
+            }
             module.methods.orEmpty().forEach(::visitMethodOnce)
             scriptClass.methods.orEmpty()
                 .filterNot { it.isSynthetic || it.name == "run" || it.name == "main" }
@@ -296,17 +302,33 @@ private class ClosureSiteLocator(private val module: ModuleNode) {
 
         private fun visitMethodOnce(method: MethodNode) {
             if (!visitedMethods.add(method)) return
-            method.parameters?.forEach { it.initialExpression?.visit(this) }
-            method.code?.visit(this)
+            withStaticContext(method.isStatic) {
+                method.parameters?.forEach { it.initialExpression?.visit(this) }
+                method.code?.visit(this)
+            }
         }
 
         private fun visitClassNode(cls: ClassNode) {
             classStack.addLast(cls)
-            cls.fields.orEmpty().forEach { it.initialExpression?.visit(this) }
-            cls.objectInitializerStatements.orEmpty().forEach { it.visit(this) }
+            cls.fields.orEmpty().forEach { field ->
+                withStaticContext(field.isStatic) { field.initialExpression?.visit(this) }
+            }
+            withStaticContext(false) {
+                cls.objectInitializerStatements.orEmpty().forEach { it.visit(this) }
+            }
             cls.declaredConstructors.orEmpty().forEach(::visitMethodOnce)
             cls.methods.orEmpty().forEach(::visitMethodOnce)
             classStack.removeLast()
+        }
+
+        private inline fun withStaticContext(isStatic: Boolean, block: () -> Unit) {
+            val previous = inStaticContext
+            inStaticContext = isStatic
+            try {
+                block()
+            } finally {
+                inStaticContext = previous
+            }
         }
 
         override fun visitMethodCallExpression(call: MethodCallExpression) {
@@ -342,6 +364,7 @@ private class ClosureSiteLocator(private val module: ModuleNode) {
                 enclosingClass = classStack.lastOrNull(),
                 outerClosure = closureStack.lastOrNull()?.closure,
                 enclosingCall = activeCall,
+                inStaticContext = inStaticContext,
             )
             onClosure(site)
             closureStack.addLast(site)
@@ -366,7 +389,7 @@ private class ClosureTypeSupport(val context: ClosureHoverContext) {
     private val paramInferrer = ClosureParamTypeInferrer(this)
 
     fun analyze(closure: ClosureExpression, site: ClosureSite?): ClosureHoverInfo {
-        val thisObjectType = formatEnclosingClass(site?.enclosingClass)
+        val thisObjectType = formatEnclosingClass(site?.enclosingClass, site?.inStaticContext == true)
         val ownerType = if (site?.outerClosure != null) "Closure" else thisObjectType
         val call = site?.enclosingCall
         val receiverType = call?.receiverExpr?.let { resolveReceiverExpr(it, site.enclosingClass) }
@@ -518,7 +541,7 @@ private class ClosureTypeSupport(val context: ClosureHoverContext) {
         isStatic: Boolean,
     ): MethodNode? {
         val resolved = resolveClassNode(owner)
-        val candidates = resolved.getMethods(name).orEmpty().filter { !it.isSynthetic && (!isStatic || it.isStatic) }
+        val candidates = resolved.methodsSafe(name).filter { !it.isSynthetic && (!isStatic || it.isStatic) }
         val exactArity = candidates.filter { it.parameters.size == call.arguments.size }
         val pool = exactArity.ifEmpty { candidates.filter { call.arguments.size in methodArityRange(it) } }
         return pool.firstOrNull { acceptsClosureAt(it, call.closureArgIndex) } ?: pool.firstOrNull()
@@ -535,9 +558,10 @@ private class ClosureTypeSupport(val context: ClosureHoverContext) {
     private fun lookupClassNode(fqn: String): ClassNode? = context.moduleNode.classes.firstOrNull { it.name == fqn }
         ?: context.loadClassFileNode?.invoke(fqn)
 
-    private fun formatEnclosingClass(cls: ClassNode?): String? = when {
+    private fun formatEnclosingClass(cls: ClassNode?, isStatic: Boolean): String? = when {
         cls == null -> null
-        cls.isScriptSafe() -> "Script"
+        cls.isScriptSafe() -> if (isStatic) "Class<Script>" else "Script"
+        isStatic -> "Class<${cls.displayName()}>"
         else -> cls.displayName()
     }
 
@@ -649,7 +673,12 @@ private class ClosureParamTypeInferrer(private val support: ClosureTypeSupport) 
         val fromSam = targetMethod?.let { inferFromSamParameter(it, call, receiverType) }
         if (!fromSam.isNullOrEmpty()) return fromSam
 
-        return inferFromKnownGdkMethod(call, receiverType, expectedParamCount)
+        val allowBuiltInFallback = targetMethod == null || support.isGdkExtensionMethod(targetMethod, call)
+        return if (allowBuiltInFallback) {
+            inferFromKnownGdkMethod(call, receiverType, expectedParamCount)
+        } else {
+            emptyList()
+        }
     }
 
     private fun inferFromClosureParamsAnnotation(
@@ -680,8 +709,8 @@ private class ClosureParamTypeInferrer(private val support: ClosureTypeSupport) 
     private fun dispatchClosureParamsHint(input: ClosureParamsHintInput): List<String>? {
         val firstType = resolveHintArgType(input, index = 0) ?: input.receiverType
         return when (input.hintShortName) {
-            "SimpleType" -> resolveSimpleTypeOptions(input.options, input.expectedParamCount)
-            "MapEntryOrKeyValue" -> firstType?.let { extractMapClosureParams(it, input.expectedParamCount) }
+            "SimpleType" -> resolveSimpleTypeOptions(input.options)
+            "MapEntryOrKeyValue" -> resolveMapEntryOrKeyValue(input)
             "FromString" -> genericBinder.resolveFromStringOptions(
                 method = input.method,
                 call = input.call,
@@ -691,6 +720,22 @@ private class ClosureParamTypeInferrer(private val support: ClosureTypeSupport) 
             )
             else -> resolveParamPositionHint(input.hintShortName, firstType, resolveHintArgType(input, index = 1))
         }
+    }
+
+    private fun resolveMapEntryOrKeyValue(input: ClosureParamsHintInput): List<String>? {
+        var argNum = 0
+        var withIndex = false
+        val tokens = input.options.asSequence().flatMap { it.split(',').asSequence() }.map(String::trim)
+        for (token in tokens) {
+            when {
+                token.startsWith("argNum=") -> token.substringAfter('=').trim().toIntOrNull()?.let { argNum = it }
+                token.startsWith("index=") ->
+                    withIndex = token.substringAfter('=').trim().equals("true", ignoreCase = true)
+                token == "true" -> withIndex = true
+            }
+        }
+        val mapType = resolveHintArgType(input, index = argNum) ?: input.receiverType ?: return null
+        return extractMapClosureParams(mapType, input.expectedParamCount, withIndex)
     }
 
     private fun resolveHintArgType(input: ClosureParamsHintInput, index: Int): ClassNode? {
@@ -717,11 +762,10 @@ private class ClosureParamTypeInferrer(private val support: ClosureTypeSupport) 
         else -> null
     }
 
-    private fun resolveSimpleTypeOptions(options: List<String>, expectedParamCount: Int): List<String>? {
-        val parsed = options.map { opt -> splitTopLevelComma(opt).map(::simplifyTypeName) }
-        val chosen = parsed.firstOrNull { it.size == expectedParamCount } ?: parsed.singleOrNull()
-        return chosen?.takeIf { it.isNotEmpty() }
-    }
+    private fun resolveSimpleTypeOptions(options: List<String>): List<String>? = options
+        .flatMap { opt -> splitTopLevelComma(opt).map(::simplifyTypeName) }
+        .filter { it.isNotEmpty() }
+        .takeIf { it.isNotEmpty() }
 
     private fun inferFromSamParameter(
         method: MethodNode,
@@ -770,18 +814,24 @@ private class ClosureParamTypeInferrer(private val support: ClosureTypeSupport) 
         return when {
             methodName in RECEIVER_DELEGATING_METHODS -> listOf(receiverType.displayNameWithArguments())
             methodName == "inject" -> inferInjectParams(call, receiverType)
-            isMapType(receiverType) && (methodName in COLLECTION_ELEMENT_METHODS || methodName == "collectEntries") ->
-                extractMapClosureParams(receiverType, expectedParamCount)
-            methodName in INDEXED_COLLECTION_METHODS -> {
-                val elem = support.extractElementType(receiverType) ?: return emptyList()
-                listOf(elem, "int")
-            }
-            methodName in COLLECTION_ELEMENT_METHODS -> {
-                val elem = support.extractElementType(receiverType) ?: return emptyList()
-                listOf(elem)
-            }
-            else -> emptyList()
+            else -> inferCollectionOrMapGdkParams(methodName, receiverType, expectedParamCount)
         }
+    }
+
+    private fun inferCollectionOrMapGdkParams(
+        methodName: String,
+        receiverType: ClassNode,
+        expectedParamCount: Int,
+    ): List<String> = when {
+        isMapType(receiverType) && methodName in INDEXED_COLLECTION_METHODS ->
+            extractMapClosureParams(receiverType, expectedParamCount, withIndex = true)
+        isMapType(receiverType) && (methodName in COLLECTION_ELEMENT_METHODS || methodName == "collectEntries") ->
+            extractMapClosureParams(receiverType, expectedParamCount)
+        methodName in INDEXED_COLLECTION_METHODS ->
+            support.extractElementType(receiverType)?.let { listOf(it, "int") }.orEmpty()
+        methodName in COLLECTION_ELEMENT_METHODS ->
+            support.extractElementType(receiverType)?.let(::listOf).orEmpty()
+        else -> emptyList()
     }
 
     private fun inferInjectParams(call: EnclosingCall, receiverType: ClassNode): List<String> {
@@ -794,25 +844,34 @@ private class ClosureParamTypeInferrer(private val support: ClosureTypeSupport) 
         return listOf(accType, elem)
     }
 
-    private fun extractMapClosureParams(type: ClassNode, expectedParamCount: Int): List<String> {
+    private fun extractMapClosureParams(
+        type: ClassNode,
+        expectedParamCount: Int,
+        withIndex: Boolean = false,
+    ): List<String> {
         val resolved = support.enrichForGenerics(type)
-        val args = resolved.genericsTypes
-        val keyType = args?.getOrNull(0)?.takeUnless { it.isPlaceholder }?.displayText() ?: "Object"
-        val valueType = args?.getOrNull(1)?.takeUnless { it.isPlaceholder }?.displayText() ?: "Object"
-        return if (expectedParamCount >= 2) {
-            listOf(keyType, valueType)
-        } else {
-            listOf("Map.Entry<$keyType, $valueType>")
+        val mapBindings = resolveAncestorGenericsMap(resolved, "java.util.Map")
+        val keyGt = mapBindings["K"] ?: resolved.genericsTypes?.getOrNull(0)
+        val valueGt = mapBindings["V"] ?: resolved.genericsTypes?.getOrNull(1)
+        val keyType = keyGt?.takeUnless { it.isPlaceholder }?.displayText() ?: "Object"
+        val valueType = valueGt?.takeUnless { it.isPlaceholder }?.displayText() ?: "Object"
+        return when {
+            withIndex && expectedParamCount >= MAP_KEY_VALUE_INDEX_ARITY -> listOf(keyType, valueType, "int")
+            withIndex -> listOf("Map.Entry<$keyType, $valueType>", "int")
+            expectedParamCount >= 2 -> listOf(keyType, valueType)
+            else -> listOf("Map.Entry<$keyType, $valueType>")
         }
     }
 
     private fun isMapType(type: ClassNode): Boolean {
         val fqn = type.redirect().name
         if (fqn == "java.util.Map" || fqn == "java.util.LinkedHashMap" || fqn == "java.util.HashMap") return true
-        return resolveAncestorGenericsType(support.enrichForGenerics(type), "java.util.Map") != null
+        return support.enrichForGenerics(type).implementsInterfaceSafe(MAP_TYPE)
     }
 
     companion object {
+        private const val MAP_KEY_VALUE_INDEX_ARITY = 3
+        private val MAP_TYPE: ClassNode = ClassHelper.makeWithoutCaching("java.util.Map")
         private val OBJECT_METHODS = setOf("equals", "hashCode", "toString")
     }
 }

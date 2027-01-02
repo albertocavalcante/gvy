@@ -47,18 +47,18 @@ private val AST_TRANSFORM_GENERATES_BY_FQN: Map<String, String> = mapOf(
     "groovy.transform.Canonical" to
         "toString(), equals(), hashCode(), and tuple/map constructors",
     "groovy.transform.Immutable" to
-        "final class, final properties, defensive copies, copyWith(), " +
+        "final class, final properties, defensive copies, " +
         "equals(), hashCode(), toString(), and constructors",
     "groovy.transform.ImmutableBase" to
         "immutable class mechanics (final class, constructors, and property handling)",
     "groovy.transform.RecordType" to
-        "record-like final class, constructors, toString(), equals(), hashCode(), and copyWith()",
+        "record-like final class, constructors, toString(), equals(), and hashCode()",
     "groovy.transform.ToString" to "toString() method from class properties and fields",
     "groovy.transform.EqualsAndHashCode" to "equals(Object), canEqual(Object), and hashCode() methods",
     "groovy.transform.TupleConstructor" to "positional tuple constructors matching class properties and fields",
     "groovy.transform.MapConstructor" to "Map-based named-argument constructor for class properties",
     "groovy.transform.NamedVariant" to "Map-argument overload delegating to the annotated method or constructor",
-    "groovy.transform.Builder" to "fluent builder() factory and inner builder class/methods",
+    "groovy.transform.builder.Builder" to "fluent builder() factory and inner builder class/methods",
     "groovy.transform.InheritConstructors" to "constructors matching each accessible superclass constructor",
     "groovy.transform.AutoClone" to "clone() implementation (and copy constructor depending on style)",
     "groovy.transform.AutoExternalize" to "Externalizable writeExternal() and readExternal() methods",
@@ -113,7 +113,12 @@ fun analyzeAnnotationUsage(
     annotationNode: AnnotationNode,
     loadDecompiledClassNode: ((String) -> ClassNode?)? = null,
     moduleNode: ModuleNode? = null,
-): AnnotationMetaInfo = analyzeAnnotationDefinition(annotationNode.classNode, loadDecompiledClassNode, moduleNode)
+): AnnotationMetaInfo = analyzeAnnotation(
+    classNode = annotationNode.classNode,
+    usageAnnotation = annotationNode,
+    loadDecompiledClassNode = loadDecompiledClassNode,
+    moduleNode = moduleNode,
+)
 
 /**
  * Analyzes an annotation definition [classNode] (`@interface Foo`) for AST-transform `Generates:` info,
@@ -123,11 +128,23 @@ fun analyzeAnnotationDefinition(
     classNode: ClassNode,
     loadDecompiledClassNode: ((String) -> ClassNode?)? = null,
     moduleNode: ModuleNode? = null,
+): AnnotationMetaInfo = analyzeAnnotation(
+    classNode = classNode,
+    usageAnnotation = null,
+    loadDecompiledClassNode = loadDecompiledClassNode,
+    moduleNode = moduleNode,
+)
+
+private fun analyzeAnnotation(
+    classNode: ClassNode,
+    usageAnnotation: AnnotationNode?,
+    loadDecompiledClassNode: ((String) -> ClassNode?)?,
+    moduleNode: ModuleNode?,
 ): AnnotationMetaInfo {
     val redirected = classNode.redirect()
     val resolved = resolveAnnotationClassNode(redirected, loadDecompiledClassNode, moduleNode)
     val fqn = resolveAnnotationFqn(resolved, moduleNode)
-    val generates = AST_TRANSFORM_GENERATES_BY_FQN[fqn]
+    val generates = resolveGeneratesSummary(fqn, usageAnnotation)
     val targets = extractTargets(resolved)
     val retention = extractRetention(resolved)
     val allDefaults = extractMemberDefaults(resolved)
@@ -139,6 +156,18 @@ fun analyzeAnnotationDefinition(
         memberDefaults = allDefaults.take(MAX_DISPLAYED_DEFAULTS),
         totalMemberDefaultCount = allDefaults.size,
     )
+}
+
+private fun resolveGeneratesSummary(fqn: String, usageAnnotation: AnnotationNode?): String? {
+    val copyWithEnabled = (usageAnnotation?.getMember("copyWith") as? ConstantExpression)?.value == true
+    return when {
+        copyWithEnabled && fqn == "groovy.transform.Immutable" ->
+            "final class, final properties, defensive copies, copyWith(), " +
+                "equals(), hashCode(), toString(), and constructors"
+        copyWithEnabled && fqn == "groovy.transform.RecordType" ->
+            "record-like final class, constructors, toString(), equals(), hashCode(), and copyWith()"
+        else -> AST_TRANSFORM_GENERATES_BY_FQN[fqn]
+    }
 }
 
 private fun resolveAnnotationFqn(resolved: ClassNode, moduleNode: ModuleNode?): String {

@@ -7,6 +7,8 @@ package com.github.albertocavalcante.gvy.jenkins
 
 import arrow.core.Either
 import arrow.core.getOrElse
+import com.github.albertocavalcante.groovyparser.api.internal.ast.formatSimpleType
+import com.github.albertocavalcante.groovyparser.api.internal.ast.isScriptSafe
 import com.github.albertocavalcante.groovyparser.api.untrusted.UntrustedAstParser
 import com.github.albertocavalcante.groovyparser.api.untrusted.UntrustedParseLimits
 import com.github.albertocavalcante.groovyparser.api.untrusted.UntrustedParseResult
@@ -264,28 +266,14 @@ class VarsGlobalVariableProvider internal constructor(
         val sourceLines = source.lines()
         val allMethods = module.methods.orEmpty().asSequence() +
             module.classes.orEmpty().asSequence()
-                .filter { it.isScript }
+                .filter { it.isScriptSafe() }
                 .flatMap { it.methods.orEmpty().asSequence() }
         val signatures = allMethods
             .filter { it.name == CALL_METHOD_NAME && !it.isSynthetic && it.lineNumber > 0 }
             .map { method ->
-                val returnType = if (method.isDynamicReturnType) {
-                    "def"
-                } else {
-                    val ret = method.returnType
-                    val base = if (ret.isArray) "${ret.componentType.nameWithoutPackage}[]" else ret.nameWithoutPackage
-                    val args = ret.genericsTypes.orEmpty().map { it.type?.nameWithoutPackage ?: it.name ?: "?" }
-                    formatTypeWithGenerics(base, args)
-                }
+                val returnType = if (method.isDynamicReturnType) "def" else method.returnType.formatSimpleType()
                 val params = method.parameters.orEmpty().map { param ->
-                    val typeName = if (param.isDynamicTyped) {
-                        "def"
-                    } else {
-                        val t = param.type
-                        val base = if (t.isArray) "${t.componentType.nameWithoutPackage}[]" else t.nameWithoutPackage
-                        val args = t.genericsTypes.orEmpty().map { it.type?.nameWithoutPackage ?: it.name ?: "?" }
-                        formatTypeWithGenerics(base, args)
-                    }
+                    val typeName = if (param.isDynamicTyped) "def" else param.type.formatSimpleType()
                     val defaultValue = param.takeIf { it.hasInitialExpression() }?.initialExpression?.let { init ->
                         val raw = sliceSingleLine(
                             sourceLines,
@@ -375,9 +363,6 @@ class VarsGlobalVariableProvider internal constructor(
 private const val MAX_DEFAULT_PREVIEW_CHARS = 32
 private const val ELLIPSIS_LENGTH = 3
 private val WHITESPACE_RUN_REGEX = Regex("\\s+")
-
-private fun formatTypeWithGenerics(base: String, genericArgs: List<String>): String =
-    if (genericArgs.isEmpty()) base else "$base<${genericArgs.joinToString(", ")}>"
 
 private fun sliceSingleLine(lines: List<String>, startLine: Int, startCol: Int, endLine: Int, endCol: Int): String? {
     val invalidOrigin = startLine < 1 || startCol < 1

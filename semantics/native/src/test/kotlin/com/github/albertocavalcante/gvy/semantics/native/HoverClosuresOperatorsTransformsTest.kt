@@ -512,6 +512,8 @@ class HoverClosuresOperatorsTransformsTest {
         val customWith = analyzeClosure(closures[1], ctx)
         assertEquals(ClosureDelegationStrategy.OWNER_FIRST, customWith.delegationStrategy)
         assertNull(customWith.delegatesToSource)
+        assertNull(customWith.inferredItType, "Custom with(Closure) must not infer receiver type for `it`")
+        assertTrue(customWith.inferredParamTypes.isEmpty(), "Custom with(Closure) must not use GDK fallback")
     }
 
     @Test

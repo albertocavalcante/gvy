@@ -161,4 +161,32 @@ class VarsGlobalVariableCallSignatureTest {
             sig.parameters,
         )
     }
+
+    @Test
+    fun `preserves nested generics and wildcards in vars call parameter and return types`() {
+        val varsDir = Files.createDirectory(tempDir.resolve("vars"))
+        Files.writeString(
+            varsDir.resolve("matrix.groovy"),
+            """
+            Map<String, List<Integer>> call(
+                List<? extends Number> values,
+                Map<String, List<String>> tags
+            ) {
+                return [:]
+            }
+            """.trimIndent(),
+        )
+
+        val provider = VarsGlobalVariableProvider(tempDir)
+        val sig = provider.getGlobalVariables().single().callSignatures.single()
+
+        assertEquals("Map<String, List<Integer>>", sig.returnType)
+        assertEquals(
+            listOf(
+                GlobalVariableParameter("values", "List<? extends Number>", null),
+                GlobalVariableParameter("tags", "Map<String, List<String>>", null),
+            ),
+            sig.parameters,
+        )
+    }
 }

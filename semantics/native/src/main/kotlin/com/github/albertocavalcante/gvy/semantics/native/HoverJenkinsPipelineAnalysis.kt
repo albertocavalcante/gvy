@@ -3,7 +3,9 @@
 
 package com.github.albertocavalcante.gvy.semantics.native
 
+import com.github.albertocavalcante.groovyparser.api.internal.ast.isScriptSafe
 import org.codehaus.groovy.ast.ASTNode
+import org.codehaus.groovy.ast.ClassHelper
 import org.codehaus.groovy.ast.CodeVisitorSupport
 import org.codehaus.groovy.ast.DynamicVariable
 import org.codehaus.groovy.ast.MethodNode
@@ -11,7 +13,9 @@ import org.codehaus.groovy.ast.ModuleNode
 import org.codehaus.groovy.ast.expr.BinaryExpression
 import org.codehaus.groovy.ast.expr.ClosureExpression
 import org.codehaus.groovy.ast.expr.ConstantExpression
+import org.codehaus.groovy.ast.expr.ConstructorCallExpression
 import org.codehaus.groovy.ast.expr.Expression
+import org.codehaus.groovy.ast.expr.GStringExpression
 import org.codehaus.groovy.ast.expr.ListExpression
 import org.codehaus.groovy.ast.expr.MapExpression
 import org.codehaus.groovy.ast.expr.MethodCallExpression
@@ -27,6 +31,7 @@ private const val MAX_VALUE_DISPLAY_LENGTH = 52
 private const val ELLIPSIS_LENGTH = 3
 private val ENV_OR_PARAMS = setOf("env", "params")
 private val SECRET_PARAM_KINDS = setOf("password", "credentials")
+private val STAGE_CONTAINER_BLOCKS = setOf("stages", "parallel", "matrix")
 private val WHITESPACE_RUN_REGEX = Regex("\\s+")
 
 /** Workspace-declared Jenkins `environment { KEY = ... }` binding. */
@@ -72,6 +77,35 @@ fun isJenkinsEnvOrParamAccessNode(node: ASTNode): Boolean = when (node) {
 }
 
 /**
+ * Infers lightweight argument type hints (`"Map"`, `"String"`, `"Closure"`, `"List"`, `"boolean"`, `"int"`, etc.)
+ * for each positional/named argument of [call] so Jenkins `vars/<name>.groovy` overload selection prefers matching
+ * parameter types (for example `notifyBuild([urgent: true])` picking `call(Map config)` over `call(String message)`).
+ */
+fun extractCallArgumentTypeHints(call: MethodCallExpression): List<String?> =
+    extractCallArguments(call).map(::inferCallArgumentTypeHint)
+
+private fun inferCallArgumentTypeHint(arg: Expression): String? = when (arg) {
+    is MapExpression -> "Map"
+    is ListExpression -> "List"
+    is ClosureExpression -> "Closure"
+    is GStringExpression -> "String"
+    is ConstantExpression -> inferConstantTypeHint(arg.value)
+    is ConstructorCallExpression -> arg.type.nameWithoutPackage
+    else -> arg.type?.takeUnless { ClassHelper.isDynamicTyped(it) }?.nameWithoutPackage
+}
+
+private fun inferConstantTypeHint(value: Any?): String? = when (value) {
+    is String -> "String"
+    is Boolean -> "boolean"
+    is Int -> "int"
+    is Long -> "long"
+    is Double -> "double"
+    is Float -> "float"
+    is Number -> value.javaClass.simpleName
+    else -> null
+}
+
+/**
  * Resolves a hover on `env.KEY`, `env['KEY']`, `params.KEY`, or `params['KEY']` against workspace-declared
  * `pipeline { environment { ... } }`, `stage('...') { environment { ... } }`, and `pipeline { parameters { ... } }`.
  */
@@ -80,100 +114,84 @@ fun resolveJenkinsWorkspaceEnvOrParam(
     moduleNode: ModuleNode?,
     sourceText: String? = null,
 ): JenkinsWorkspaceSymbolHit? {
-    if (moduleNode == null) return null
-    val inspector = JenkinsPipelineInspector(node, sourceText)
-    inspector.visitModule(moduleNode)
-    return inspector.resolve()
+    if (moduleNode == null || !canMatchEnvOrParamNode(node)) return null
+    val locator = JenkinsAccessLocator(node)
+    locator.visitModule(moduleNode)
+    val access = locator.matchedAccess ?: return null
+    val sourceLines = lazy(LazyThreadSafetyMode.NONE) { sourceText?.lines() }
+    val collector = DeclarativePipelineCollector(access.enclosingPipeline, sourceLines)
+    collector.collect(moduleNode)
+    return collector.resolveHit(access)
+}
+
+private fun canMatchEnvOrParamNode(node: ASTNode): Boolean = when (node) {
+    is PropertyExpression -> isUnshadowedJenkinsReceiver(node.objectExpression)
+    is BinaryExpression ->
+        node.operation.type == Types.LEFT_SQUARE_BRACKET &&
+            isUnshadowedJenkinsReceiver(node.leftExpression)
+    is ConstantExpression -> (node.value as? String)?.isNotBlank() == true
+    else -> false
 }
 
 private fun isUnshadowedJenkinsReceiver(expr: Expression): Boolean {
     val variable = expr as? VariableExpression ?: return false
-    return variable.name in ENV_OR_PARAMS && variable.accessedVariable is DynamicVariable
+    val accessed = variable.accessedVariable
+    return variable.name in ENV_OR_PARAMS && (accessed == null || accessed is DynamicVariable)
 }
 
 private data class AccessMatch(
     val receiverName: String,
     val keyName: String,
     val keyNode: ASTNode,
+    val enclosingPipeline: ClosureExpression?,
     val enclosingStages: List<ClosureExpression>,
 )
 
-private class JenkinsPipelineInspector(private val targetNode: ASTNode, private val sourceText: String?) :
-    CodeVisitorSupport() {
-    private val pipelineEnvs = LinkedHashMap<String, JenkinsWorkspaceEnvDeclaration>()
-    private val stageEnvs = LinkedHashMap<ClosureExpression, MutableMap<String, JenkinsWorkspaceEnvDeclaration>>()
-    private val pipelineParams = LinkedHashMap<String, JenkinsWorkspaceParamDeclaration>()
+private class PipelineDeclarations {
+    val pipelineEnvs = LinkedHashMap<String, JenkinsWorkspaceEnvDeclaration>()
+    val stageEnvs = LinkedHashMap<ClosureExpression, MutableMap<String, JenkinsWorkspaceEnvDeclaration>>()
+    val pipelineParams = LinkedHashMap<String, JenkinsWorkspaceParamDeclaration>()
+}
+
+private class JenkinsAccessLocator(private val targetNode: ASTNode) : CodeVisitorSupport() {
+    private val pipelineStack = ArrayDeque<ClosureExpression>()
     private val stageStack = ArrayDeque<ClosureExpression>()
-    private var matchedAccess: AccessMatch? = null
+    var matchedAccess: AccessMatch? = null
+        private set
 
     fun visitModule(module: ModuleNode) {
         module.statementBlock?.visit(this)
+        if (matchedAccess != null) return
         module.methods.orEmpty().forEach(::visitMethodBody)
+        if (matchedAccess != null) return
         module.classes.orEmpty()
-            .filterNot { it.isScript }
+            .filterNot { it.isScriptSafe() }
             .flatMap { it.methods.orEmpty() }
             .forEach(::visitMethodBody)
     }
 
     private fun visitMethodBody(method: MethodNode) {
+        if (matchedAccess != null) return
         method.parameters?.forEach { it.initialExpression?.visit(this) }
         method.code?.visit(this)
     }
 
-    fun resolve(): JenkinsWorkspaceSymbolHit? {
-        val access = matchedAccess ?: return null
-        return when (access.receiverName) {
-            "env" -> resolveEnv(access)?.let { JenkinsWorkspaceSymbolHit.Env(it, access.keyNode) }
-            "params" -> pipelineParams[access.keyName]?.let { JenkinsWorkspaceSymbolHit.Param(it, access.keyNode) }
-            else -> null
-        }
-    }
-
-    private fun resolveEnv(access: AccessMatch): JenkinsWorkspaceEnvDeclaration? {
-        for (stageClosure in access.enclosingStages.asReversed()) {
-            stageEnvs[stageClosure]?.get(access.keyName)?.let { return it }
-        }
-        return pipelineEnvs[access.keyName]
-    }
-
     override fun visitMethodCallExpression(call: MethodCallExpression) {
-        val name = call.methodAsString
-        val bodyClosure = extractTrailingClosure(call)
+        if (matchedAccess != null) return
+        val bodyClosure = if (call.isImplicitThis) extractTrailingClosure(call) else null
         when {
-            name == "stage" && bodyClosure != null -> visitStageCall(call, bodyClosure)
-            name == "environment" && bodyClosure != null -> visitEnvironmentCall(bodyClosure)
-            name == "parameters" && bodyClosure != null -> visitParametersCall(bodyClosure)
+            call.methodAsString == "pipeline" && bodyClosure != null -> {
+                pipelineStack.addLast(bodyClosure)
+                super.visitMethodCallExpression(call)
+                pipelineStack.removeLast()
+            }
+            call.methodAsString == "stage" && bodyClosure != null && pipelineStack.isNotEmpty() -> {
+                stageStack.addLast(bodyClosure)
+                super.visitMethodCallExpression(call)
+                stageStack.removeLast()
+            }
             else -> super.visitMethodCallExpression(call)
         }
-    }
-
-    private fun visitStageCall(call: MethodCallExpression, bodyClosure: ClosureExpression) {
-        val stageName = extractFirstStringArg(call)
-        stageStack.addLast(bodyClosure)
-        val bodyStatements = (bodyClosure.code as? BlockStatement)?.statements.orEmpty()
-        for (stmt in bodyStatements) {
-            val childCall = (stmt as? ExpressionStatement)?.expression as? MethodCallExpression
-            val childClosure = childCall?.let(::extractTrailingClosure)
-            if (childCall?.methodAsString == "environment" && childClosure != null) {
-                val scopeLabel = if (stageName != null) "stage('$stageName')" else "stage"
-                val bucket = stageEnvs.getOrPut(bodyClosure) { LinkedHashMap() }
-                collectEnvironmentEntries(childClosure, scopeLabel, bucket)
-            }
-        }
-        super.visitMethodCallExpression(call)
-        stageStack.removeLast()
-    }
-
-    private fun visitEnvironmentCall(bodyClosure: ClosureExpression) {
-        if (stageStack.isEmpty()) {
-            collectEnvironmentEntries(bodyClosure, "pipeline", pipelineEnvs)
-        }
-        bodyClosure.code?.visit(this)
-    }
-
-    private fun visitParametersCall(bodyClosure: ClosureExpression) {
-        collectParameterEntries(bodyClosure)
-        bodyClosure.code?.visit(this)
     }
 
     override fun visitPropertyExpression(expression: PropertyExpression) {
@@ -182,7 +200,14 @@ private class JenkinsPipelineInspector(private val targetNode: ASTNode, private 
             val receiver = (expression.objectExpression as? VariableExpression)?.name
             val keyName = expression.propertyAsString
             if (isTarget && receiver != null && !keyName.isNullOrBlank()) {
-                matchedAccess = AccessMatch(receiver, keyName, expression.property, stageStack.toList())
+                matchedAccess = AccessMatch(
+                    receiverName = receiver,
+                    keyName = keyName,
+                    keyNode = expression.property,
+                    enclosingPipeline = pipelineStack.lastOrNull(),
+                    enclosingStages = stageStack.toList(),
+                )
+                return
             }
         }
         super.visitPropertyExpression(expression)
@@ -198,10 +223,86 @@ private class JenkinsPipelineInspector(private val targetNode: ASTNode, private 
             val receiver = (expression.leftExpression as? VariableExpression)?.name
             val isTarget = expression === targetNode || keyExpr === targetNode
             if (isTarget && receiver != null && keyName != null) {
-                matchedAccess = AccessMatch(receiver, keyName, keyExpr, stageStack.toList())
+                matchedAccess = AccessMatch(
+                    receiverName = receiver,
+                    keyName = keyName,
+                    keyNode = keyExpr,
+                    enclosingPipeline = pipelineStack.lastOrNull(),
+                    enclosingStages = stageStack.toList(),
+                )
+                return
             }
         }
         super.visitBinaryExpression(expression)
+    }
+}
+
+private class DeclarativePipelineCollector(
+    private val targetPipeline: ClosureExpression?,
+    private val sourceLines: Lazy<List<String>?>,
+) : CodeVisitorSupport() {
+    val declarations = PipelineDeclarations()
+
+    fun collect(module: ModuleNode) {
+        if (targetPipeline != null) {
+            collectPipelineClosure(targetPipeline)
+            return
+        }
+        module.statementBlock?.visit(this)
+        module.methods.orEmpty().forEach { it.code?.visit(this) }
+        module.classes.orEmpty()
+            .filterNot { it.isScriptSafe() }
+            .flatMap { it.methods.orEmpty() }
+            .forEach { it.code?.visit(this) }
+    }
+
+    override fun visitMethodCallExpression(call: MethodCallExpression) {
+        val bodyClosure = if (call.isImplicitThis && call.methodAsString == "pipeline") {
+            extractTrailingClosure(call)
+        } else {
+            null
+        }
+        if (bodyClosure != null) {
+            collectPipelineClosure(bodyClosure)
+        } else {
+            super.visitMethodCallExpression(call)
+        }
+    }
+
+    private fun collectPipelineClosure(pipelineClosure: ClosureExpression) {
+        for (call in directImplicitBlockCalls(pipelineClosure)) {
+            val childClosure = extractTrailingClosure(call) ?: continue
+            when (call.methodAsString) {
+                "environment" -> collectEnvironmentEntries(childClosure, "pipeline", declarations.pipelineEnvs)
+                "parameters" -> collectParameterEntries(childClosure)
+                in STAGE_CONTAINER_BLOCKS -> collectStagesContainer(childClosure)
+            }
+        }
+    }
+
+    private fun collectStagesContainer(containerClosure: ClosureExpression) {
+        for (call in directImplicitBlockCalls(containerClosure)) {
+            val childClosure = extractTrailingClosure(call) ?: continue
+            when (call.methodAsString) {
+                "stage" -> collectStageClosure(call, childClosure)
+                in STAGE_CONTAINER_BLOCKS -> collectStagesContainer(childClosure)
+            }
+        }
+    }
+
+    private fun collectStageClosure(stageCall: MethodCallExpression, stageClosure: ClosureExpression) {
+        val stageName = extractFirstStringArg(stageCall)
+        val scopeLabel = if (stageName != null) "stage('$stageName')" else "stage"
+        for (call in directImplicitBlockCalls(stageClosure)) {
+            val childClosure = extractTrailingClosure(call) ?: continue
+            when (call.methodAsString) {
+                "environment" -> {
+                    val bucket = declarations.stageEnvs.getOrPut(stageClosure) { LinkedHashMap() }
+                    collectEnvironmentEntries(childClosure, scopeLabel, bucket)
+                }
+                in STAGE_CONTAINER_BLOCKS -> collectStagesContainer(childClosure)
+            }
+        }
     }
 
     private fun collectEnvironmentEntries(
@@ -211,7 +312,7 @@ private class JenkinsPipelineInspector(private val targetNode: ASTNode, private 
     ) {
         val statements = (closure.code as? BlockStatement)?.statements.orEmpty()
         for (stmt in statements) {
-            parseEnvironmentEntry(stmt, scope, sourceText)?.let { entry ->
+            parseEnvironmentEntry(stmt, scope, sourceLines)?.let { entry ->
                 target[entry.name] = entry
             }
         }
@@ -222,21 +323,40 @@ private class JenkinsPipelineInspector(private val targetNode: ASTNode, private 
         for (stmt in statements) {
             val call = (stmt as? ExpressionStatement)?.expression as? MethodCallExpression ?: continue
             parseParameterDeclaration(call)?.let { decl ->
-                pipelineParams[decl.name] = decl
+                declarations.pipelineParams[decl.name] = decl
             }
         }
+    }
+
+    private fun directImplicitBlockCalls(closure: ClosureExpression): List<MethodCallExpression> {
+        val statements = (closure.code as? BlockStatement)?.statements.orEmpty()
+        return statements.mapNotNull { stmt ->
+            ((stmt as? ExpressionStatement)?.expression as? MethodCallExpression)?.takeIf { it.isImplicitThis }
+        }
+    }
+
+    fun resolveHit(access: AccessMatch): JenkinsWorkspaceSymbolHit? = when (access.receiverName) {
+        "env" -> {
+            val resolved = access.enclosingStages.asReversed()
+                .firstNotNullOfOrNull { stage -> declarations.stageEnvs[stage]?.get(access.keyName) }
+                ?: declarations.pipelineEnvs[access.keyName]
+            resolved?.let { JenkinsWorkspaceSymbolHit.Env(it, access.keyNode) }
+        }
+        "params" -> declarations.pipelineParams[access.keyName]
+            ?.let { JenkinsWorkspaceSymbolHit.Param(it, access.keyNode) }
+        else -> null
     }
 }
 
 private fun parseEnvironmentEntry(
     stmt: Statement,
     scope: String,
-    sourceText: String?,
+    sourceLines: Lazy<List<String>?>,
 ): JenkinsWorkspaceEnvDeclaration? {
     val assign = (stmt as? ExpressionStatement)?.expression as? BinaryExpression ?: return null
     if (assign.operation.type != Types.ASSIGN) return null
     val varExpr = assign.leftExpression as? VariableExpression ?: return null
-    val (displayValue, isCredentials) = formatEnvRightHandSide(assign.rightExpression, sourceText)
+    val (displayValue, isCredentials) = formatEnvRightHandSide(assign.rightExpression, sourceLines)
     return JenkinsWorkspaceEnvDeclaration(
         name = varExpr.name,
         displayValue = displayValue,
@@ -280,7 +400,7 @@ private fun jenkinsParamDisplayType(paramKind: String): String = when (paramKind
     else -> "Object"
 }
 
-private fun formatEnvRightHandSide(expr: Expression, sourceText: String?): Pair<String, Boolean> {
+private fun formatEnvRightHandSide(expr: Expression, sourceLines: Lazy<List<String>?>): Pair<String, Boolean> {
     if (expr is MethodCallExpression && expr.methodAsString == "credentials") {
         val credId = extractFirstStringArg(expr)
         val rendered = if (credId != null) "credentials('$credId')" else "credentials(...)"
@@ -288,7 +408,7 @@ private fun formatEnvRightHandSide(expr: Expression, sourceText: String?): Pair<
     }
     val literal = formatSimpleLiteral(expr)
     if (literal != null) return literal to false
-    val raw = extractSourceSlice(sourceText, expr) ?: expr.text
+    val raw = extractSourceSlice(sourceLines.value, expr) ?: expr.text
     val singleLine = raw.replace(WHITESPACE_RUN_REGEX, " ").trim()
     val bounded = if (singleLine.length > MAX_VALUE_DISPLAY_LENGTH) {
         singleLine.take(MAX_VALUE_DISPLAY_LENGTH - ELLIPSIS_LENGTH) + "..."
@@ -343,10 +463,10 @@ private fun extractFirstStringArg(call: MethodCallExpression): String? {
     return (args.firstOrNull() as? ConstantExpression)?.value as? String
 }
 
-private fun extractSourceSlice(sourceText: String?, node: ASTNode): String? {
-    if (sourceText == null || node.lineNumber < 1 || node.columnNumber < 1) return null
+private fun extractSourceSlice(sourceLines: List<String>?, node: ASTNode): String? {
+    if (sourceLines == null || node.lineNumber < 1 || node.columnNumber < 1) return null
     if (node.lastLineNumber != node.lineNumber || node.lastColumnNumber < node.columnNumber) return null
-    val line = sourceText.lines().getOrNull(node.lineNumber - 1) ?: return null
+    val line = sourceLines.getOrNull(node.lineNumber - 1) ?: return null
     val startCol = codePointColumnToUtf16Offset(line, node.columnNumber)
     val utf16SpanEnd = (startCol + (node.lastColumnNumber - node.columnNumber)).coerceIn(startCol, line.length)
     val cpEnd = codePointColumnToUtf16Offset(line, node.lastColumnNumber).coerceAtLeast(startCol)
