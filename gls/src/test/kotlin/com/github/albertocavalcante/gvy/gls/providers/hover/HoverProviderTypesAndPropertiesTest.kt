@@ -310,7 +310,11 @@ class HoverProviderTypesAndPropertiesTest {
         assertEquals("Integer boxed", use("boxed"), "a boxed declaration stays boxed")
         val operator = code.lines()[7].indexOf("+")
         val operands = hoverValue("PrimitiveUses", code, Position(7, operator)).orEmpty()
-        assertEquals("operator\n\n```groovy\nint + double\n```", operands)
+        assertEquals(
+            "int · operator\n\n```groovy\nDouble plus(double)\n```\n\n---\n\n" +
+                "**Dispatch:** `+` → `plus`\n\nDispatches `left.plus(right)`.",
+            operands,
+        )
 
         // Parameters and fields have their own cards and already showed primitives; these guard that.
         assertEquals("int step", use("step"), "parameter")

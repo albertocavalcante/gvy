@@ -67,6 +67,9 @@ import com.github.albertocavalcante.gvy.jenkins.JenkinsFileDetector
 import com.github.albertocavalcante.gvy.jenkins.WorkspaceRoots
 import com.github.albertocavalcante.gvy.semantics.native.findDestructuringDeclaration
 import com.github.albertocavalcante.gvy.semantics.native.findTypeTokenAt
+import com.github.albertocavalcante.gvy.semantics.native.isClosureClosingOrBodyPosition
+import com.github.albertocavalcante.gvy.semantics.native.isClosureSpecialVariable
+import com.github.albertocavalcante.gvy.semantics.native.unwrapClosureAtOpenBrace
 import com.github.albertocavalcante.gvy.source.Utf16Offset
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
@@ -243,24 +246,44 @@ class HoverProvider(
 
     private suspend fun resolveHostHover(index: TextIndex, position: Position, request: HoverRenderRequest): Hover? {
         val codePointPos = checkNotNull(index.codePointPosition(position))
-        val groovyPosition = codePointPos.toGroovyPosition()
         val currentModule = module(request.documentUri, request.snapshot)
-        if (currentModule != null && findImportNodeAtLine(currentModule, codePointPos.line) == null) {
-            val offset = index.offsetOf(position)
-            val typeHit = findTypeTokenAt(currentModule, request.sourceText, offset, codePointPos.line + 1)
-            if (typeHit != null) {
-                val targetType = enrichExternalClassNode(typeHit.type)
-                val tightRange = Range(index.positionOf(typeHit.startOffset), index.positionOf(typeHit.endOffset))
-                return createHoverContent(ClassExpression(targetType), request)?.apply {
-                    range = tightRange
-                }
+        resolveTokenOrOperatorHover(currentModule, index, position, codePointPos, request)?.let { return it }
+        val rawNode = resolveHoverNode(request.documentUri, codePointPos.toGroovyPosition(), request.snapshot)
+        val node = rawNode?.let { unwrapClosureAtOpenBrace(it, codePointPos.line + 1, codePointPos.character + 1) }
+        val shouldSkip = node == null ||
+            !node.isHoverable() ||
+            isClosureClosingOrBodyPosition(node, codePointPos.line + 1, codePointPos.character + 1)
+        return if (shouldSkip) {
+            null
+        } else {
+            createHoverContent(node, request)?.apply {
+                range = range?.let { index.utf16Range(it) } ?: hoverIdentifierRange(index, position)
             }
         }
-        val node = resolveHoverNode(request.documentUri, groovyPosition, request.snapshot)
-        if (node == null || !node.isHoverable()) return null
-        return createHoverContent(node, request)?.apply {
-            range = range?.let { index.utf16Range(it) } ?: hoverIdentifierRange(index, position)
+    }
+
+    private suspend fun resolveTokenOrOperatorHover(
+        currentModule: ModuleNode?,
+        index: TextIndex,
+        position: Position,
+        codePointPos: Position,
+        request: HoverRenderRequest,
+    ): Hover? {
+        if (currentModule == null || findImportNodeAtLine(currentModule, codePointPos.line) != null) return null
+        val offset = index.offsetOf(position)
+        val typeHit = findTypeTokenAt(currentModule, request.sourceText, offset, codePointPos.line + 1)
+        if (typeHit != null) {
+            val targetType = enrichExternalClassNode(typeHit.type)
+            val tightRange = Range(index.positionOf(typeHit.startOffset), index.positionOf(typeHit.endOffset))
+            return createHoverContent(ClassExpression(targetType), request)?.apply { range = tightRange }
         }
+        val operatorModel = contentGenerator.findOperatorHoverModel(
+            moduleNode = currentModule,
+            sourceText = request.sourceText,
+            cursorOffset = offset,
+            cursorLine1Based = codePointPos.line + 1,
+        ) { start, end -> Range(index.positionOf(start), index.positionOf(end)) }
+        return operatorModel?.let { HoverRenderer.render(it, request.renderProfile) }
     }
 
     private fun enrichExternalClassNode(type: ClassNode): ClassNode {
@@ -354,17 +377,17 @@ class HoverProvider(
         val symbolTable = snapshot?.parseResult?.symbolTable ?: compilationService.getSymbolTable(documentUri)
 
         // 1. Find the node at position
+        val importNodeAtLine = findImportNodeAtLine(module(documentUri, snapshot), position.line)
         val nodeAtPosition = if (astVisitor != null) {
             astVisitor.getNodeAt(documentUri, position)
         } else {
             val ast = module(documentUri, snapshot)
             ast?.findNodeAt(position.line, position.character)
-        } ?: return null
+        } ?: importNodeAtLine ?: return null
 
         // Special-case imports:
         // Even when the position query returns a ClassNode (e.g. hovering on `List` in `import java.util.List`),
         // it is more intuitive to show the import statement hover rather than the referenced class.
-        val importNodeAtLine = findImportNodeAtLine(module(documentUri, snapshot), position.line)
         val importAwareNode = when {
             nodeAtPosition is ClassNode && importNodeAtLine != null -> importNodeAtLine
             else -> nodeAtPosition
@@ -475,7 +498,7 @@ class HoverProvider(
         if (!direct.doc.isEmpty()) {
             return HoverDocEnrichment(doc = direct.doc)
         }
-        if (direct.fromAuthoritativeOpenBuffer) {
+        if (direct.fromAuthoritativeOpenBuffer && !(node is ImportNode && node.isStar)) {
             return HoverDocEnrichment(clearExistingDoc = true)
         }
 
@@ -1109,6 +1132,7 @@ private fun resolveVariable(
     return when {
         parent is DeclarationExpression && parent.leftExpression == node -> parent
         findDestructuringDeclaration(node, moduleNode) != null -> node
+        isClosureSpecialVariable(node, moduleNode) -> node
         parent is MethodCallExpression && parent.isImplicitThis && parent.objectExpression === node -> parent
         else -> {
             val definition = node.resolveToDefinition(visitor, symbolTable, strict = false)

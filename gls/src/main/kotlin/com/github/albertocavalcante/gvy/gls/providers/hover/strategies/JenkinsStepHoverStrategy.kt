@@ -12,6 +12,7 @@ import com.github.albertocavalcante.gvy.gls.project.JenkinsCapabilities
 import com.github.albertocavalcante.gvy.gls.providers.completion.JenkinsStepCompletionProvider
 import com.github.albertocavalcante.gvy.gls.providers.hover.HoverContext
 import com.github.albertocavalcante.gvy.gls.providers.hover.HoverStrategy
+import com.github.albertocavalcante.gvy.gls.providers.hover.model.BadgeTone
 import com.github.albertocavalcante.gvy.gls.providers.hover.model.CodeFence
 import com.github.albertocavalcante.gvy.gls.providers.hover.model.DeprecationNotice
 import com.github.albertocavalcante.gvy.gls.providers.hover.model.DocumentedParam
@@ -27,6 +28,8 @@ import com.github.albertocavalcante.gvy.gls.providers.hover.model.StructuredDocu
 import com.github.albertocavalcante.gvy.gls.providers.jenkins.CredentialBindingSite
 import com.github.albertocavalcante.gvy.gls.providers.jenkins.credentialBindingSite
 import com.github.albertocavalcante.gvy.gls.providers.jenkins.isDeclarativeNodeAgentPath
+import com.github.albertocavalcante.gvy.jenkins.GlobalVariable
+import com.github.albertocavalcante.gvy.jenkins.GlobalVariableCallSignature
 import com.github.albertocavalcante.gvy.jenkins.metadata.MergedDeclarativeOption
 import com.github.albertocavalcante.gvy.jenkins.metadata.MergedParameter
 import com.github.albertocavalcante.gvy.jenkins.metadata.MergedStepMetadata
@@ -34,6 +37,7 @@ import com.github.albertocavalcante.gvy.jenkins.metadata.SymbolKind
 import com.github.albertocavalcante.gvy.jenkins.metadata.TypedParameter
 import com.github.albertocavalcante.gvy.jenkins.metadata.TypedSymbol
 import com.github.albertocavalcante.gvy.jenkins.metadata.declarative.DeclarativePipelineSchema
+import com.github.albertocavalcante.gvy.semantics.native.extractCallArgumentTypeHints
 import org.codehaus.groovy.ast.ASTNode
 import org.codehaus.groovy.ast.expr.ClosureExpression
 import org.codehaus.groovy.ast.expr.MapEntryExpression
@@ -240,23 +244,15 @@ class JenkinsStepHoverStrategy(
 
     /**
      * Try to create a hover for a vars/ global variable call.
-     * Shows the documentation from the companion .txt file if available; omits Band 3 when undocumented.
+     * Shows real `call(...)` signatures (including overloads) alongside companion .txt documentation.
      */
     private fun tryCreateVarsGlobalVariableHover(varName: String, node: MethodCallExpression): HoverModel? {
         val globalVariables = jenkinsCapabilities?.getGlobalVariables() ?: return null
         val globalVar = globalVariables.find { it.name == varName } ?: return null
-
-        return HoverModel(
-            kind = HoverSymbolKind.JENKINS_SHARED_LIBRARY,
-            provenance = ProvenanceHeader(tags = listOf(ProvenanceTag("Jenkins Shared Library"))),
-            signature = SignatureBlock(code = "$varName(...)"),
-            documentation = HtmlToMarkdownNormalizer.normalize(globalVar.documentation)
-                .takeIf { it.isNotEmpty() }
-                ?.let { StructuredDocumentation(summary = it) },
-            footer = FooterMetadata(artifact = "vars/${globalVar.path.fileName}"),
-            // Only the method name: block calls like `myPipeline { ... }` span the entire block.
-            range = hoverRangeOf(node.method) ?: hoverRangeOf(node),
-        )
+        val argTypes = extractCallArgumentTypeHints(node)
+        // Only the method name: block calls like `myPipeline { ... }` span the entire block.
+        val range = hoverRangeOf(node.method) ?: hoverRangeOf(node)
+        return buildVarsGlobalVariableModel(varName, globalVar, argTypes, range)
     }
 
     /**
@@ -520,4 +516,125 @@ private fun buildStepDocumentation(
         },
         omittedParamCount = omittedCount,
     )
+}
+
+private const val VARS_ARG_EXACT_SCORE = 4
+private const val VARS_ARG_COMPATIBLE_SCORE = 3
+private const val VARS_ARG_DYNAMIC_SCORE = 1
+private const val VARS_ARG_MISMATCH_SCORE = -4
+
+private fun buildVarsGlobalVariableModel(
+    varName: String,
+    globalVar: GlobalVariable,
+    argTypes: List<String?>,
+    range: Range?,
+): HoverModel {
+    val signatures = globalVar.callSignatures
+    val primary = selectPrimaryVarsSignature(signatures, argTypes)
+    val others = signatures.filterNot { it === primary }
+
+    val signatureCode = primary?.let { formatVarsCallSignature(varName, it, wrap = true) } ?: "$varName(...)"
+    val tags = buildList {
+        add(ProvenanceTag("Jenkins Shared Library"))
+        if (others.isNotEmpty()) {
+            val noun = if (others.size == 1) "overload" else "overloads"
+            add(ProvenanceTag("+${others.size} $noun", BadgeTone.MUTED))
+        }
+    }
+    val notes = if (others.isNotEmpty()) {
+        val formattedOthers = others.joinToString(", ") {
+            CodeFence.inlineCode(formatVarsCallSignature(varName, it, wrap = false))
+        }
+        listOf(SemanticNote("Overloads", formattedOthers))
+    } else {
+        emptyList()
+    }
+    return HoverModel(
+        kind = HoverSymbolKind.JENKINS_SHARED_LIBRARY,
+        provenance = ProvenanceHeader(tags = tags),
+        signature = SignatureBlock(code = signatureCode),
+        semanticNotes = notes,
+        documentation = HtmlToMarkdownNormalizer.normalize(globalVar.documentation)
+            .takeIf { it.isNotEmpty() }
+            ?.let { StructuredDocumentation(summary = it) },
+        footer = FooterMetadata(artifact = "vars/${globalVar.path.fileName}"),
+        range = range,
+    )
+}
+
+private fun selectPrimaryVarsSignature(
+    signatures: List<GlobalVariableCallSignature>,
+    argTypes: List<String?>,
+): GlobalVariableCallSignature? {
+    val arityMatches = signatures.filter { sig ->
+        val required = sig.parameters.count { it.defaultValue == null }
+        argTypes.size in required..sig.parameters.size
+    }
+    if (arityMatches.isEmpty()) return signatures.firstOrNull()
+    return arityMatches.withIndex()
+        .maxWithOrNull(
+            compareBy(
+                { (_, sig) -> scoreVarsOverload(sig, argTypes) },
+                { (_, sig) -> if (sig.parameters.size == argTypes.size) 1 else 0 },
+                { (idx, _) -> -idx },
+            ),
+        )
+        ?.value
+}
+
+private fun scoreVarsOverload(sig: GlobalVariableCallSignature, argTypes: List<String?>): Int {
+    var score = 0
+    for (i in argTypes.indices) {
+        val paramBase = sig.parameters[i].type.substringBefore('<').trim()
+        score += scoreVarsArgMatch(paramBase, argTypes[i])
+    }
+    return score
+}
+
+private fun scoreVarsArgMatch(paramBase: String, argHint: String?): Int {
+    if (argHint == null || paramBase == "def" || paramBase == "Object") return VARS_ARG_DYNAMIC_SCORE
+    val pNorm = normalizeVarsType(paramBase)
+    val aNorm = normalizeVarsType(argHint)
+    return when {
+        pNorm == aNorm -> VARS_ARG_EXACT_SCORE
+        isCompatibleVarsType(pNorm, aNorm) -> VARS_ARG_COMPATIBLE_SCORE
+        else -> VARS_ARG_MISMATCH_SCORE
+    }
+}
+
+private fun normalizeVarsType(raw: String): String = when (raw) {
+    "Integer", "int" -> "int"
+    "Long", "long" -> "long"
+    "Boolean", "boolean" -> "boolean"
+    "Double", "double" -> "double"
+    "Float", "float" -> "float"
+    "LinkedHashMap", "HashMap", "TreeMap", "ConcurrentHashMap" -> "Map"
+    "ArrayList", "LinkedList" -> "List"
+    "GString" -> "String"
+    else -> raw
+}
+
+private val NUMERIC_VARS_TYPES = setOf("int", "long", "double", "float", "BigDecimal", "BigInteger")
+private val DOUBLE_COMPAT_VARS_TYPES = setOf("int", "long", "float", "BigDecimal")
+
+private fun isCompatibleVarsType(paramType: String, argType: String): Boolean = when (paramType) {
+    "CharSequence" -> argType == "String"
+    "Collection", "Iterable" -> argType == "List" || argType == "Set"
+    "Number" -> argType in NUMERIC_VARS_TYPES
+    "long" -> argType == "int"
+    "double" -> argType in DOUBLE_COMPAT_VARS_TYPES
+    else -> false
+}
+
+private fun formatVarsCallSignature(varName: String, sig: GlobalVariableCallSignature, wrap: Boolean): String {
+    val formattedParams = sig.parameters.map { param ->
+        val base = "${param.type} ${param.name}"
+        if (param.defaultValue != null) "$base = ${param.defaultValue}" else base
+    }
+    val prefix = "${sig.returnType} $varName"
+    val singleLine = "$prefix(${formattedParams.joinToString(", ")})"
+    if (!wrap || singleLine.length <= MAX_SIGNATURE_LINE_LENGTH || formattedParams.size <= 1) {
+        return singleLine
+    }
+    return "$prefix(\n${formattedParams.joinToString(",\n") { "    $it" }}\n)"
 }

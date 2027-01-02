@@ -685,3 +685,29 @@ private fun formatSignatureLine(prefix: String, formattedParams: List<String>): 
     }
     return "$prefix(\n${formattedParams.joinToString(",\n") { "    $it" }}\n)"
 }
+
+internal fun MethodCallMetadataResolver.loadDecompiledClassNode(fqn: String): ClassNode? =
+    reflectSafely({ "reading class file $fqn" }, null) {
+        loadBinaryClass(fqn)?.let(ClassFileClassNodes::readDecompiled)
+            ?: ClassFileClassNodes.readDecompiled(fqn)
+    }
+
+internal fun MethodCallMetadataResolver.resolveDecompiledMethodTarget(
+    call: MethodCallExpression,
+    moduleNode: ModuleNode?,
+    model: GroovyAstModel?,
+): MethodNode? {
+    val metadata = resolveMethodCall(call, moduleNode, model) ?: return null
+    val ownerFqn = (metadata.sourceClassName ?: metadata.declaringClass)
+        .takeUnless { it.isBlank() || it == "unknown" }
+    val methodName = metadata.methodName
+    val paramTypes = metadata.parameterTypes
+    return metadata.targetMethodNode ?: if (ownerFqn != null && methodName != null && paramTypes != null) {
+        val isStatic = metadata.isExtension || receiverFor(call, moduleNode, model).isStatic
+        loadDecompiledClassNode(ownerFqn)?.let { decompiled ->
+            matchDecompiledMethod(decompiled, methodName, paramTypes, isStatic)
+        }
+    } else {
+        null
+    }
+}

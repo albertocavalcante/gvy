@@ -15,6 +15,7 @@ import com.github.albertocavalcante.gvy.gls.providers.hover.model.ProvenanceTag
 import com.github.albertocavalcante.gvy.gls.providers.hover.model.SemanticNote
 import com.github.albertocavalcante.gvy.gls.providers.hover.model.SignatureBlock
 import com.github.albertocavalcante.gvy.gls.services.reflectSafely
+import com.github.albertocavalcante.gvy.semantics.native.AnnotationMetaInfo
 import com.github.albertocavalcante.gvy.semantics.native.EvaluatedConstant
 import com.github.albertocavalcante.gvy.semantics.native.StaticConstantEvaluator
 import com.github.albertocavalcante.gvy.semantics.native.analyzeTypeHierarchy
@@ -73,7 +74,7 @@ internal object DeclarationNodeRenderer {
         )
     }
 
-    fun renderClassNode(node: ClassNode): HoverModel {
+    fun renderClassNode(node: ClassNode, annotationMeta: AnnotationMetaInfo? = null): HoverModel {
         if (node.name == "void") {
             return HoverModel(
                 kind = HoverSymbolKind.PRIMITIVE_TYPE,
@@ -94,6 +95,9 @@ internal object DeclarationNodeRenderer {
         val memberSummary = formatMemberSummary(visibleMethods(node).size, visibleFields(node).size)
         val hierarchy = analyzeTypeHierarchy(node)
         val notes = buildList {
+            if (kind == HoverSymbolKind.ANNOTATION_TYPE) {
+                addAll(buildAnnotationMetaNotes(annotationMeta))
+            }
             if (hierarchy.traits.isNotEmpty()) {
                 add(SemanticNote("Traits", hierarchy.traits.joinToString(", ") { CodeFence.inlineCode(it) }))
             }
@@ -152,7 +156,17 @@ internal object DeclarationNodeRenderer {
         )
     }
 
-    fun renderParameter(node: Parameter): HoverModel {
+    fun renderParameter(node: Parameter, inferredType: String? = null): HoverModel {
+        if (node.isDynamicTyped && inferredType != null) {
+            return HoverModel(
+                kind = HoverSymbolKind.PARAMETER,
+                provenance = ProvenanceHeader(
+                    container = "parameter",
+                    tags = listOf(ProvenanceTag("inferred", BadgeTone.TYPE_ACCENT)),
+                ),
+                signature = SignatureBlock(code = "$inferredType ${node.name}"),
+            )
+        }
         val provenance = if (node.isDynamicTyped) {
             ProvenanceHeader(
                 container = "parameter",

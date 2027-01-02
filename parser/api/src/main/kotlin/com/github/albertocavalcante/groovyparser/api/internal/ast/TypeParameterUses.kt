@@ -41,6 +41,39 @@ fun Parameter.sourceTypeUse(): ClassNode? {
     return use.takeIf { it !== target && target.isPrimaryClassNode && it.hasTypePosition() }
 }
 
+private const val MAX_SIMPLE_TYPE_DEPTH = 8
+
+/**
+ * Formats a Groovy [ClassNode] into a concise source-level type name preserving nested generic arguments,
+ * wildcards (`?`, `? extends T`, `? super T`), and arrays, bounded at [maxDepth] to terminate safely on
+ * cyclic or pathologically deep ASTs.
+ */
+fun ClassNode.formatSimpleType(maxDepth: Int = MAX_SIMPLE_TYPE_DEPTH): String = formatSimpleTypeAt(maxDepth, depth = 0)
+
+private fun ClassNode.formatSimpleTypeAt(maxDepth: Int, depth: Int): String = when {
+    depth >= maxDepth -> nameWithoutPackage
+    isArray -> "${componentType.formatSimpleTypeAt(maxDepth, depth + 1)}[]"
+    isGenericsPlaceHolder -> unresolvedName?.takeIf { it.isNotBlank() } ?: nameWithoutPackage
+    genericsTypes.isNullOrEmpty() -> nameWithoutPackage
+    else -> {
+        val formattedArgs = genericsTypes.joinToString(", ") { gt ->
+            when {
+                gt.isWildcard -> formatWildcard(gt.lowerBound, gt.upperBounds, maxDepth, depth + 1)
+                gt.isPlaceholder -> gt.name?.takeIf { it.isNotBlank() } ?: "?"
+                else -> gt.type?.formatSimpleTypeAt(maxDepth, depth + 1) ?: gt.name ?: "?"
+            }
+        }
+        "$nameWithoutPackage<$formattedArgs>"
+    }
+}
+
+private fun formatWildcard(lower: ClassNode?, uppers: Array<ClassNode>?, maxDepth: Int, depth: Int): String = when {
+    lower != null -> "? super ${lower.formatSimpleTypeAt(maxDepth, depth)}"
+    !uppers.isNullOrEmpty() && uppers.singleOrNull()?.name != "java.lang.Object" ->
+        "? extends ${uppers.joinToString(" & ") { it.formatSimpleTypeAt(maxDepth, depth) }}"
+    else -> "?"
+}
+
 private fun ClassNode.isCompoundType() = isArray || !genericsTypes.isNullOrEmpty()
 
 private fun ClassNode.hasTypePosition(): Boolean {

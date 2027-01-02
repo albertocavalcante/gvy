@@ -149,6 +149,9 @@ fun matchDecompiledMethod(
 internal fun resolveAncestorGenericsType(type: ClassNode, ancestorFqn: String): GenericsType? =
     AncestorGenericsResolver.resolve(type, ancestorFqn).values.singleOrNull()
 
+internal fun resolveAncestorGenericsMap(type: ClassNode, ancestorFqn: String): Map<String, GenericsType> =
+    AncestorGenericsResolver.resolve(type, ancestorFqn, preserveRootPlaceholders = true)
+
 /**
  * Counts distinct non-synthetic, non-bridge callable overloads in [methods], deduplicating
  * overridden declarations by erased parameter signature.
@@ -616,8 +619,12 @@ private object GenericTypeHelpers {
 }
 
 private object AncestorGenericsResolver {
-    fun resolve(receiver: ClassNode, targetName: String): Map<String, GenericsType> {
-        val initial = extractBindings(receiver, emptyMap())
+    fun resolve(
+        receiver: ClassNode,
+        targetName: String,
+        preserveRootPlaceholders: Boolean = false,
+    ): Map<String, GenericsType> {
+        val initial = extractBindings(receiver, emptyMap(), preserveRootPlaceholders)
         if (receiver.redirect().name == targetName) return initial
         return bfs(receiver, initial, targetName).orEmpty()
     }
@@ -665,6 +672,7 @@ private object AncestorGenericsResolver {
     private fun extractBindings(
         actualNode: ClassNode,
         parentBindings: Map<String, GenericsType>,
+        preserveUnboundPlaceholders: Boolean = false,
     ): Map<String, GenericsType> {
         if (actualNode === actualNode.redirect()) return emptyMap()
         val formalParams = actualNode.redirect().genericsTypes.orEmpty()
@@ -677,6 +685,7 @@ private object AncestorGenericsResolver {
             val paramName = formalParams[index].name
             val resolved = if (paramName != null) {
                 substituteGenericsType(actualArgs[index], parentBindings, depth = 0)
+                    ?: actualArgs[index].takeIf { preserveUnboundPlaceholders }
             } else {
                 null
             }
