@@ -172,9 +172,10 @@ private fun detectWithTraitsCall(
         call.objectExpression.type?.takeUnless { ClassHelper.isDynamicTyped(it) }
             ?: resolveReceiverClass?.invoke(call.objectExpression)
         )?.redirect()
+    val isClassReceiver = call.objectExpression is ClassExpression
     val hasCustomWithTraits = receiverType != null &&
         !ClassHelper.isDynamicTyped(receiverType) &&
-        hasDeclaredWithTraitsMethod(receiverType, args.size)
+        hasDeclaredWithTraitsMethod(receiverType, args.size, isClassReceiver)
     if (hasCustomWithTraits) return null
     val traits = args.map { (it as ClassExpression).type.displayName() }
     val baseType = resolveBaseExpressionType(call.objectExpression, resolveBaseType)
@@ -185,27 +186,31 @@ private fun detectWithTraitsCall(
     )
 }
 
-private fun hasDeclaredWithTraitsMethod(receiverType: ClassNode, argCount: Int): Boolean = try {
-    receiverType.methodsSafe("withTraits").any { method ->
-        val ownerName = method.declaringClass?.name
-        ownerName != "groovy.lang.GroovyObject" &&
-            ownerName != "java.lang.Object" &&
-            !method.isStatic &&
-            acceptsClassArguments(method, argCount)
+private fun hasDeclaredWithTraitsMethod(receiverType: ClassNode, argCount: Int, isClassReceiver: Boolean): Boolean =
+    try {
+        receiverType.methodsSafe("withTraits").any { method ->
+            val ownerName = method.declaringClass?.name
+            val staticMatches = if (isClassReceiver) method.isStatic else !method.isStatic
+            ownerName != "groovy.lang.GroovyObject" &&
+                ownerName != "java.lang.Object" &&
+                staticMatches &&
+                acceptsClassArguments(method, argCount)
+        }
+    } catch (_: LinkageError) {
+        false
+    } catch (_: TypeNotPresentException) {
+        false
     }
-} catch (_: LinkageError) {
-    false
-} catch (_: TypeNotPresentException) {
-    false
-}
 
 private fun acceptsClassArguments(method: MethodNode, argCount: Int): Boolean {
     if (argCount !in methodArityRange(method)) return false
     val params = method.parameters.orEmpty()
-    val hasVarargs = params.lastOrNull()?.let { it.type.isArray && it.isVarargs() } == true
-    val fixed = if (hasVarargs) params.dropLast(1) else params.toList()
-    val fixedOk = fixed.all { isClassCompatibleParam(it.type) }
-    val varargOk = !hasVarargs || isClassCompatibleParam(params.last().type.componentType)
+    val hasVarargs = params.lastOrNull()?.let { it.isVarargs() || it.type.isArray } == true
+    val fixedCount = if (hasVarargs) params.lastIndex else params.size
+    val activeFixed = selectActiveFixedParameters(params, fixedCount, minOf(argCount, fixedCount))
+    val fixedOk = activeFixed.all { isClassCompatibleParam(it.type) }
+    val varargSupplied = hasVarargs && argCount > activeFixed.size
+    val varargOk = !varargSupplied || isClassCompatibleParam(params.last().type.componentType)
     return fixedOk && varargOk
 }
 

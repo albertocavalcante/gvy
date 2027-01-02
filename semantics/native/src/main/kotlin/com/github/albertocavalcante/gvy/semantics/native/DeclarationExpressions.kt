@@ -235,7 +235,11 @@ private fun inferFromClassNode(node: ClassNode, index: Int): SemanticType? {
 }
 
 private fun inferIterableElementType(node: ClassNode, fqn: String, typeArgs: Array<out GenericsType>): SemanticType? {
-    val fromHierarchy = resolveAncestorTypeArguments(node, "java.lang.Iterable").values.singleOrNull()
+    val fromHierarchy = resolveAncestorTypeArguments(
+        node,
+        "java.lang.Iterable",
+        unwrapCovariantWildcards = true,
+    ).values.singleOrNull()
     if (fromHierarchy != null) {
         return classNodeToSemanticTypeWithGenerics(fromHierarchy, depth = 0)
     }

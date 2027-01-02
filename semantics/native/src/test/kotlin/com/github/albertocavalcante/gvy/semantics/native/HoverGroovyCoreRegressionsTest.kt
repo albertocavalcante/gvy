@@ -352,4 +352,120 @@ class HoverGroovyCoreRegressionsTest {
         val maxExp = assertNotNull(eval("MAX_EXP"))
         assertTrue(maxExp.length <= 40 && "2147483647" in maxExp, maxExp)
     }
+
+    @Test
+    fun `handles trailing-array varargs arity and skips default omission when spread is present`() {
+        val module = parse(
+            """
+            class Util {
+                void collect(String[] values) {}
+                static <T> T choose(T value = 42, String label) { value }
+            }
+            class Use {
+                void run(List values) {
+                    Util.choose('label', *values)
+                }
+            }
+            """.trimIndent(),
+        )
+        val util = module.classes.single { it.name == "Util" }
+        val collect = util.methods.single { it.name == "collect" }
+        assertTrue(0 in methodArityRange(collect))
+        assertTrue(3 in methodArityRange(collect))
+
+        val calls = mutableListOf<MethodCallExpression>()
+        module.classes.single { it.name == "Use" }.methods.single { it.name == "run" }.code.visit(
+            object : CodeVisitorSupport() {
+                override fun visitMethodCallExpression(call: MethodCallExpression) {
+                    calls += call
+                    super.visitMethodCallExpression(call)
+                }
+            },
+        )
+        val sig = formatSubstitutedMethodSignature(
+            util.methods.single { it.name == "choose" },
+            util,
+            extractCallArguments(calls.single()),
+        )
+        assertEquals("static <T> T choose(T value = 42, String label)", sig)
+    }
+
+    @Test
+    fun `respects static withTraits on class receivers and defaulted params on custom withTraits`() {
+        val module = parse(
+            """
+            trait TraitA {}
+            class StaticHost {
+                static String withTraits(Class traitType) { 'static-custom' }
+            }
+            class DefaultParamHost {
+                String withTraits(Class traitType, String label = '') { label }
+            }
+            class Use {
+                void run(DefaultParamHost host) {
+                    StaticHost.withTraits(TraitA)
+                    host.withTraits(TraitA)
+                }
+            }
+            """.trimIndent(),
+        )
+        val calls = mutableListOf<MethodCallExpression>()
+        module.classes.single { it.name == "Use" }.methods.single { it.name == "run" }.code.visit(
+            object : CodeVisitorSupport() {
+                override fun visitMethodCallExpression(call: MethodCallExpression) {
+                    if (call.methodAsString == "withTraits") calls += call
+                    super.visitMethodCallExpression(call)
+                }
+            },
+        )
+        assertNull(detectCompositeTraitExpression(calls[0]) { it.type.displayName() })
+        assertNull(detectCompositeTraitExpression(calls[1]) { it.type.displayName() })
+    }
+
+    @Test
+    fun `propagates wildcard upper bounds through Iterable subclasses and disambiguates overloaded setters`() {
+        val module = parse(
+            """
+            class Rows<T> extends ArrayList<T> {}
+            class OverloadedBean {
+                private Object title
+                void setTitle(String s) { title = s }
+                void setTitle(Integer n) { title = n }
+            }
+            class Use {
+                void run(Rows<? extends Number> rows, def dyn) {
+                    def (a, b) = rows
+                    def b1 = new OverloadedBean(title: 'hello')
+                    def b2 = new OverloadedBean(title: 42)
+                    def b3 = new OverloadedBean(title: dyn)
+                }
+            }
+            """.trimIndent(),
+        )
+        val semantics = GroovySemantics(ClasspathTypeLookup.jre())
+        val declarations = mutableListOf<DeclarationExpression>()
+        val ctorCalls = mutableListOf<ConstructorCallExpression>()
+        module.classes.single { it.name == "Use" }.methods.single { it.name == "run" }.code.visit(
+            object : CodeVisitorSupport() {
+                override fun visitDeclarationExpression(expression: DeclarationExpression) {
+                    if (expression.isMultipleAssignmentDeclaration) declarations += expression
+                    super.visitDeclarationExpression(expression)
+                }
+
+                override fun visitConstructorCallExpression(call: ConstructorCallExpression) {
+                    ctorCalls += call
+                    super.visitConstructorCallExpression(call)
+                }
+            },
+        )
+        val rowTypes = semantics.resolveDestructuredDeclaration(declarations.single(), module).map { (_, t) ->
+            SemanticTypeFormatter.formatForDeclaration(t)
+        }
+        assertEquals(listOf("Number", "Number"), rowTypes)
+
+        val bean = module.classes.single { it.name == "OverloadedBean" }
+        assertEquals(listOf("title: String"), resolveMapConstructorProperties(bean, ctorCalls[0]))
+        assertEquals(listOf("title: Integer"), resolveMapConstructorProperties(bean, ctorCalls[1]))
+        assertEquals(listOf("title: Object"), resolveMapConstructorProperties(bean, ctorCalls[2]))
+    }
 }

@@ -143,7 +143,7 @@ fun resolveMapConstructorProperties(constructed: ClassNode, call: ConstructorCal
     val owner = constructed.redirect()
     mapExpr.mapEntryExpressions.orEmpty().mapNotNull { entry ->
         val key = (entry.keyExpression as? ConstantExpression)?.value as? String ?: return@mapNotNull null
-        val type = findWritablePropertyType(owner, key) ?: return@mapNotNull null
+        val type = MapConstructorPropertyResolver.resolve(owner, key, entry.valueExpression) ?: return@mapNotNull null
         val displayType = if (ClassHelper.isDynamicTyped(type)) "def" else type.displayNameWithArguments()
         "$key: $displayType"
     }
@@ -211,22 +211,57 @@ private fun extractMapArgument(call: ConstructorCallExpression): MapExpression? 
     else -> null
 }
 
-private fun findWritablePropertyType(owner: ClassNode, name: String): ClassNode? {
-    val setterName = if (name.isNotEmpty()) "set${name.replaceFirstChar { it.uppercaseChar() }}" else null
-    val chain = sequenceOf(owner) + owner.superClassChain().map { it.redirect() }
-    return chain.firstNotNullOfOrNull { cls ->
-        setterName?.let { findPublicSetterParamType(cls, it) }
-            ?: cls.getProperty(name)
+private object MapConstructorPropertyResolver {
+    fun resolve(owner: ClassNode, name: String, valueExpression: Expression?): ClassNode? {
+        val chain = (sequenceOf(owner) + owner.superClassChain().map { it.redirect() }).toList()
+        if (name.isNotEmpty()) {
+            val setterName = "set${name.replaceFirstChar { it.uppercaseChar() }}"
+            resolveSetterParamType(chain, setterName, valueExpression)?.let { return it }
+        }
+        return chain.firstNotNullOfOrNull { cls ->
+            cls.getProperty(name)
                 ?.takeUnless { it.isStatic || Modifier.isFinal(it.modifiers) || it.field?.isFinal == true }
                 ?.type
-            ?: cls.getDeclaredField(name)?.takeUnless { it.isStatic || it.isFinal }?.type
+                ?: cls.getDeclaredField(name)?.takeUnless { it.isStatic || it.isFinal }?.type
+        }
+    }
+
+    private fun resolveSetterParamType(
+        chain: List<ClassNode>,
+        setterName: String,
+        valueExpression: Expression?,
+    ): ClassNode? {
+        val paramTypes = chain.flatMap { cls ->
+            cls.getDeclaredMethods(setterName).orEmpty().filter { method ->
+                !method.isStatic && !method.isSynthetic && method.isPublic && method.parameters.size == 1
+            }.map { it.parameters.single().type }
+        }.distinctBy { it.redirect().name }
+        if (paramTypes.size <= 1) return paramTypes.singleOrNull()
+
+        val isNullValue = valueExpression is ConstantExpression && valueExpression.isNullExpression
+        val valueType = valueExpression?.type?.takeUnless { isNullValue || ClassHelper.isDynamicTyped(it) }
+            ?: return null
+
+        val exact = paramTypes.filter { paramType ->
+            val boxedParam = ClassHelper.getWrapper(paramType)
+            val boxedValue = ClassHelper.getWrapper(valueType)
+            paramType == valueType || boxedParam.redirect().name == boxedValue.redirect().name
+        }
+        return exact.singleOrNull()
+            ?: paramTypes.filter { isAssignableToSetter(valueType, it) }.singleOrNull()
+    }
+
+    private fun isAssignableToSetter(valueType: ClassNode, paramType: ClassNode): Boolean {
+        val actual = ClassHelper.getWrapper(valueType).redirect()
+        val boxedTarget = ClassHelper.getWrapper(paramType.redirect()).redirect()
+        return when {
+            boxedTarget.name == "java.lang.Object" -> true
+            actual.name == boxedTarget.name -> true
+            boxedTarget.isInterface -> actual.implementsInterfaceSafe(boxedTarget)
+            else -> actual.isDerivedFrom(boxedTarget)
+        }
     }
 }
-
-private fun findPublicSetterParamType(cls: ClassNode, setterName: String): ClassNode? =
-    cls.getDeclaredMethods(setterName).orEmpty().firstOrNull { method ->
-        !method.isStatic && !method.isSynthetic && method.isPublic && method.parameters.size == 1
-    }?.parameters?.single()?.type
 
 private object ConstructorHeaderFormatter {
     fun format(classNode: ClassNode, superClass: ClassNode?, interfaces: List<ClassNode>): String = buildString {
