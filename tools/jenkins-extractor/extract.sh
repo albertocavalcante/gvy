@@ -226,8 +226,8 @@ main() {
 
     # Create output directory and resolve to an absolute path so relative paths
     # stay valid regardless of the caller's or Gradle's working directory.
-    mkdir -p "${output_dir}"
-    output_dir="$(cd "${output_dir}" && pwd)"
+    mkdir -p -- "${output_dir}"
+    output_dir="$(CDPATH='' cd -- "${output_dir}" && pwd)"
 
     # Build the image if needed
     log_info "Building Jenkins extractor image..."

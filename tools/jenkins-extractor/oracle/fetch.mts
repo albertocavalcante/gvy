@@ -46,17 +46,19 @@ export async function fetchArtifact(
     const output = await open(partial, 'wx', 0o600);
     try {
       let size = 0;
+      let checkedBeforeWrite = false;
       let bytesSinceGuard = 0;
       for await (const chunk of response.body) {
         signal.throwIfAborted();
         size += chunk.length;
         if (size > 256 * 1024 * 1024) throw Error('artifact exceeds 256 MiB');
-        bytesSinceGuard += chunk.length;
-        if (bytesSinceGuard >= DISK_GUARD_INTERVAL_BYTES) {
+        if (!checkedBeforeWrite || bytesSinceGuard >= DISK_GUARD_INTERVAL_BYTES) {
           await guard(cache);
+          checkedBeforeWrite = true;
           bytesSinceGuard = 0;
         }
         await output.writeFile(chunk);
+        bytesSinceGuard += chunk.length;
       }
     } finally { await output.close(); }
     await verifyArtifact(partial, sha256);

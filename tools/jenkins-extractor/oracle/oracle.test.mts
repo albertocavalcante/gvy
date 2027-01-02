@@ -470,7 +470,32 @@ test('download throttles diskGuard checks across streamed chunks instead of runn
   };
   try {
     await fetchArtifact(artifact, cache, download, guard);
-    assert.equal(guardCalls, 3, 'expected initial guard plus two 4 MiB interval checks');
+    assert.equal(guardCalls, 3, 'expected pre-network, pre-first-write, and 4 MiB interval checks');
     assert.equal((await readFile(join(cache, artifact.file))).length, fullBytes.length);
+  } finally { await rm(cache, { recursive: true, force: true }); }
+});
+
+test('download rechecks diskGuard before the first write on small downloads', async () => {
+  const cache = await mkdtemp(join(tmpdir(), 'gvy-oracle-fetch-test-'));
+  const bytes = Buffer.from('small artifact under 4 MiB');
+  const artifact = {
+    id: 'sample',
+    version: '1.0',
+    file: 'sample-1.0.hpi',
+    url: 'https://updates.jenkins.io/download/plugins/sample/1.0/sample.hpi',
+    sha256: digest(bytes),
+  };
+  let guardCalls = 0;
+  const guard = async (): Promise<void> => {
+    guardCalls++;
+    if (guardCalls === 2) throw Error('oracle needs at least 4 GiB free: ' + cache);
+  };
+  try {
+    await assert.rejects(
+      fetchArtifact(artifact, cache, async () => new Response(bytes), guard),
+      /at least 4 GiB free/,
+    );
+    assert.equal(guardCalls, 2);
+    assert.deepEqual(await readdir(cache), []);
   } finally { await rm(cache, { recursive: true, force: true }); }
 });

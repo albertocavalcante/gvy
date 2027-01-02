@@ -254,6 +254,22 @@ for label_dir in \
     expect "extract.sh (${label}): writes outputs in caller relative directory" "ok" "${r}"
 done
 
+# Ensure CDPATH=. does not duplicate the resolved output_dir path.
+outside_real=$(cd "${outside_dir}" && pwd)
+cdpath_log="${tmp}/gradle-cdpath.log"
+(
+    cd "${outside_real}"
+    CDPATH='.' PATH="${fake_bin}:${PATH}" FAKE_GRADLE_LOG="${cdpath_log}" \
+        bash "${fake_repo_real}/tools/jenkins-extractor/extract.sh" "out-cdpath" >/dev/null 2>&1
+)
+expected_cdpath_out="${outside_real}/out-cdpath"
+cdpath_args=$(cat "${cdpath_log}")
+case "${cdpath_args}" in
+    *"-PgdslFile=${expected_cdpath_out}/gdsl-output.groovy -PoutputDir=${expected_cdpath_out}/json"*) r="ok" ;;
+    *) r="unexpected args under CDPATH=.: ${cdpath_args}" ;;
+esac
+expect "extract.sh (CDPATH=.): resolves output_dir cleanly without duplicated path" "ok" "${r}"
+
 if [[ "${fails}" -gt 0 ]]; then
     echo "${fails} assertion(s) failed" >&2
     exit 1
