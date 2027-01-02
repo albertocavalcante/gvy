@@ -1206,7 +1206,7 @@
     "chai": "^6.3.0",
     "esbuild": "^0.28.2",
     "eslint": "^10.13.0",
-    "fast-check": "^4.10.2",
+    "fast-check": "^5.0.0",
     "jdk-utils": "^0.7.0",
     "mocha": "^12.0.3",
     "prettier": "^3.9.10",
