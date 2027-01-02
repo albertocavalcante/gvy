@@ -293,6 +293,7 @@ class HoverGroovyCoreEdgeCasesTest {
                 import java.util.Collections
                 class Util {
                     static <T> T identity(T value) { value }
+                    static <T> T make(Class<T> type) { null }
                 }
                 class Use {
                     void run(StringBuilder sb) {
@@ -301,6 +302,7 @@ class HoverGroovyCoreEdgeCasesTest {
                         sb.substring(1)
                         Collections.singletonList(String)
                         Util.<Object>identity('abc')
+                        Util.make(String)
                     }
                 }
             """.trimIndent()
@@ -314,6 +316,9 @@ class HoverGroovyCoreEdgeCasesTest {
 
             val explicit = hoverMarkdown(source, "Util.<Object>identity('abc')", "identity")
             assertContains(explicit, "static Object identity(Object value)")
+
+            val made = hoverMarkdown(source, "Util.make(String)", "make")
+            assertContains(made, "static String make(Class<String> type)")
         }
 
     @Test

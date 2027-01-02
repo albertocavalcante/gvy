@@ -153,7 +153,6 @@ internal fun resolveAncestorTypeArguments(
     receiver = type,
     owner = null,
     targetNameOverride = ancestorFqn,
-    fallbackToInitial = false,
     unwrapCovariantWildcards = unwrapCovariantWildcards,
 )
 
@@ -176,9 +175,15 @@ fun methodOverloadKey(method: MethodNode): String {
     }
 }
 
+/**
+ * Returns the effective call-site type of [expression], normalizing [ClassExpression] literals
+ * (`String`, `int`) to parameterized `Class<T>` without mutating the AST.
+ */
+fun effectiveCallArgumentType(expression: Expression): ClassNode = GenericTypeHelpers.effectiveArgumentType(expression)
+
 /** Returns whether [arguments] contain a dynamic or spread expression that prevents static overload disambiguation. */
 fun hasDynamicOrSpreadArgument(arguments: List<Expression>): Boolean =
-    arguments.any { it is SpreadExpression || ClassHelper.isDynamicTyped(it.type) }
+    arguments.any { it is SpreadExpression || ClassHelper.isDynamicTyped(effectiveCallArgumentType(it)) }
 
 /** Returns whether [arguments] contain a Groovy spread argument (`*args`). */
 fun hasSpreadArgument(arguments: List<Expression>): Boolean = arguments.any { it is SpreadExpression }
@@ -276,7 +281,6 @@ private object GenericBindingResolver {
         receiver: ClassNode,
         owner: ClassNode?,
         targetNameOverride: String? = null,
-        fallbackToInitial: Boolean = true,
         unwrapCovariantWildcards: Boolean = false,
     ): Map<String, ClassNode> {
         val targetName = targetNameOverride ?: owner?.redirect()?.name
@@ -286,8 +290,7 @@ private object GenericBindingResolver {
             return initialBindings
         }
         val query = AncestorQuery(targetName, owner, unwrapCovariantWildcards)
-        val matched = bfsAncestorBindings(receiver, initialBindings, query)
-        return matched ?: if (fallbackToInitial) initialBindings else emptyMap()
+        return bfsAncestorBindings(receiver, initialBindings, query).orEmpty()
     }
 
     private fun bfsAncestorBindings(

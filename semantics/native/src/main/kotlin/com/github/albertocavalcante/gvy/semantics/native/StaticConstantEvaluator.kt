@@ -128,10 +128,16 @@ private fun evalExpr(
     if (expression == null || depth > StaticConstantEvaluator.MAX_DEPTH) return null
     return when (expression) {
         is ConstantExpression -> extractLiteral(expression)
-        is UnaryMinusExpression -> evalUnaryMinus(expression, owner, targetType, visited, depth)
-        is UnaryPlusExpression -> evalExpr(expression.expression, owner, targetType, visited, depth + 1) as? Number
-        is BitwiseNegationExpression -> evalBitwiseNot(expression, owner, targetType, visited, depth)
-        is CastExpression -> evalCast(expression, owner, visited, depth)
+        is UnaryMinusExpression -> evalUnaryMinus(expression, owner, visited, depth)
+        is UnaryPlusExpression -> evalExpr(
+            expression.expression,
+            owner,
+            targetType = null,
+            visited,
+            depth + 1,
+        ) as? Number
+        is BitwiseNegationExpression -> evalBitwiseNot(expression, owner, visited, depth)
+        is CastExpression -> evalCast(expression, owner, targetType, visited, depth)
         is BinaryExpression -> evalBinary(expression, owner, targetType, visited, depth)
         is VariableExpression -> evalPeerConstant(expression.name, owner, visited, depth)
         is PropertyExpression -> evalPropertyConstant(expression, owner, visited, depth)
@@ -148,10 +154,9 @@ private fun extractLiteral(expr: ConstantExpression): Any? = when (val value = e
 private fun evalUnaryMinus(
     expr: UnaryMinusExpression,
     owner: ClassNode?,
-    targetType: ClassNode?,
     visited: MutableSet<FieldNode>,
     depth: Int,
-): Any? = when (val inner = evalExpr(expr.expression, owner, targetType, visited, depth + 1)) {
+): Any? = when (val inner = evalExpr(expr.expression, owner, targetType = null, visited, depth + 1)) {
     is Byte -> -inner.toInt()
     is Short -> -inner.toInt()
     is Int -> if (inner == Int.MIN_VALUE) null else -inner
@@ -166,17 +171,22 @@ private fun evalUnaryMinus(
 private fun evalBitwiseNot(
     expr: BitwiseNegationExpression,
     owner: ClassNode?,
-    targetType: ClassNode?,
     visited: MutableSet<FieldNode>,
     depth: Int,
-): Any? = when (val inner = evalExpr(expr.expression, owner, targetType, visited, depth + 1)) {
+): Any? = when (val inner = evalExpr(expr.expression, owner, targetType = null, visited, depth + 1)) {
     is Byte, is Short, is Int -> (inner as Number).toInt().inv()
     is Long -> inner.inv()
     else -> null
 }
 
-private fun evalCast(expr: CastExpression, owner: ClassNode?, visited: MutableSet<FieldNode>, depth: Int): Any? {
-    val inner = evalExpr(expr.expression, owner, expr.type, visited, depth + 1) ?: return null
+private fun evalCast(
+    expr: CastExpression,
+    owner: ClassNode?,
+    targetType: ClassNode?,
+    visited: MutableSet<FieldNode>,
+    depth: Int,
+): Any? {
+    val inner = evalExpr(expr.expression, owner, targetType, visited, depth + 1) ?: return null
     val target = expr.type
     if (target == ClassHelper.STRING_TYPE) {
         return inner.toString().takeIf { it.length <= StaticConstantEvaluator.MAX_STRING_LENGTH }
@@ -208,8 +218,8 @@ private fun evalBinary(
     visited: MutableSet<FieldNode>,
     depth: Int,
 ): Any? {
-    val left = evalExpr(expr.leftExpression, owner, targetType = null, visited, depth + 1) ?: return null
-    val right = evalExpr(expr.rightExpression, owner, targetType = null, visited, depth + 1) ?: return null
+    val left = evalExpr(expr.leftExpression, owner, targetType, visited, depth + 1) ?: return null
+    val right = evalExpr(expr.rightExpression, owner, targetType, visited, depth + 1) ?: return null
     val op = expr.operation.type
     return when {
         op == Types.PLUS && (left is String || right is String) ->
@@ -474,7 +484,7 @@ private object ConstantFieldCoercion {
         is BigDecimal -> raw
         is BigInteger -> if (raw.bitLength() <= MAX_BIGINTEGER_BITS) BigDecimal(raw) else null
         is Byte, is Short, is Int, is Long -> BigDecimal.valueOf((raw as Number).toLong())
-        is Float -> if (raw.isFinite()) BigDecimal.valueOf(raw.toDouble()) else null
+        is Float -> if (raw.isFinite()) BigDecimal(raw.toString()) else null
         is Double -> if (raw.isFinite()) BigDecimal.valueOf(raw) else null
         else -> null
     }

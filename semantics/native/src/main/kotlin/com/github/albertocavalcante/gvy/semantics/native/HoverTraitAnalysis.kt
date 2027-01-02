@@ -190,7 +190,7 @@ private fun hasDeclaredWithTraitsMethod(receiverType: ClassNode, argCount: Int, 
     try {
         receiverType.methodsSafe("withTraits").any { method ->
             val ownerName = method.declaringClass?.name
-            val staticMatches = if (isClassReceiver) method.isStatic else !method.isStatic
+            val staticMatches = !isClassReceiver || method.isStatic
             ownerName != "groovy.lang.GroovyObject" &&
                 ownerName != "java.lang.Object" &&
                 staticMatches &&

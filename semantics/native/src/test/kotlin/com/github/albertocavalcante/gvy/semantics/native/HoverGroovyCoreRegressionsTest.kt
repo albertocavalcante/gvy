@@ -328,7 +328,7 @@ class HoverGroovyCoreRegressionsTest {
     }
 
     @Test
-    fun `handles as-coercion vs cast, float before BigDecimal, boxed division, and max BigDecimal scale`() {
+    fun `handles as-coercion vs cast, float promotion, nested primitive division, and float BigDecimal`() {
         val module = parse(
             """
             class Groovy4Consts {
@@ -337,6 +337,13 @@ class HoverGroovyCoreRegressionsTest {
                 static final double FLOAT_BD = 0.1G + 0.2d
                 static final Integer BOXED_DIV = (5 / 2) * 2
                 static final int PRIM_DIV = 5 / 2
+                static final int NESTED_PRIM = (5 / 2) * 2
+                static final int SUM_PRIM = 5 / 2 + 5 / 2
+                static final long LONG_NESTED = (5 / 2) * 2
+                static final int UNARY_NESTED = -((5 / 2) * 2)
+                static final int CAST_BOXED_OUTER_PRIM = (Integer) ((5 / 2) * 2)
+                static final Integer CAST_PRIM_OUTER_BOXED = (int) ((5 / 2) * 2)
+                static final BigDecimal FLOAT_TO_BD = 0.1f
                 static final BigDecimal MAX_EXP = 1e2147483647
             }
             """.trimIndent(),
@@ -349,6 +356,13 @@ class HoverGroovyCoreRegressionsTest {
         assertEquals((0.1 + 0.2).toString(), eval("FLOAT_BD"))
         assertEquals("5", eval("BOXED_DIV"))
         assertEquals("2", eval("PRIM_DIV"))
+        assertEquals("4", eval("NESTED_PRIM"))
+        assertEquals("4", eval("SUM_PRIM"))
+        assertEquals("4", eval("LONG_NESTED"))
+        assertEquals("-5", eval("UNARY_NESTED"))
+        assertEquals("4", eval("CAST_BOXED_OUTER_PRIM"))
+        assertEquals("5", eval("CAST_PRIM_OUTER_BOXED"))
+        assertEquals("0.1", eval("FLOAT_TO_BD"))
         val maxExp = assertNotNull(eval("MAX_EXP"))
         assertTrue(maxExp.length <= 40 && "2147483647" in maxExp, maxExp)
     }
@@ -404,6 +418,7 @@ class HoverGroovyCoreRegressionsTest {
             class Use {
                 void run(DefaultParamHost host) {
                     StaticHost.withTraits(TraitA)
+                    new StaticHost().withTraits(TraitA)
                     host.withTraits(TraitA)
                 }
             }
@@ -420,6 +435,7 @@ class HoverGroovyCoreRegressionsTest {
         )
         assertNull(detectCompositeTraitExpression(calls[0]) { it.type.displayName() })
         assertNull(detectCompositeTraitExpression(calls[1]) { it.type.displayName() })
+        assertNull(detectCompositeTraitExpression(calls[2]) { it.type.displayName() })
     }
 
     @Test
@@ -467,5 +483,44 @@ class HoverGroovyCoreRegressionsTest {
         assertEquals(listOf("title: String"), resolveMapConstructorProperties(bean, ctorCalls[0]))
         assertEquals(listOf("title: Integer"), resolveMapConstructorProperties(bean, ctorCalls[1]))
         assertEquals(listOf("title: Object"), resolveMapConstructorProperties(bean, ctorCalls[2]))
+    }
+
+    @Test
+    fun `does not reuse receiver generic bindings when bounded ancestor walk fails to reach owner`() {
+        val markers = (1..36).joinToString("\n") { "interface M$it {}" }
+        val impls = (1..36).joinToString(", ") { "M$it" }
+        val source = """
+            $markers
+            class Root<T> {
+                T get() { null }
+            }
+            interface Mid extends $impls {}
+            class Leaf<T> extends Root<String> implements Mid {}
+            class Use {
+                void run(Leaf<Integer> leaf) {}
+            }
+        """.trimIndent()
+        val module = parse(source, "DeepHierarchy.groovy")
+        val rootGet = module.classes.single { it.name == "Root" }.methods.single { it.name == "get" }
+        val leafInt = module.classes.single { it.name == "Use" }.methods.single { it.name == "run" }.parameters[0].type
+
+        // Either BFS reaches Root<String> ("String get()") or exceeds its depth cap and keeps raw "T get()";
+        // it must NEVER leak Leaf's own Integer binding onto Root's T!
+        val rendered = formatSubstitutedMethodSignature(rootGet, leafInt)
+        assertTrue(rendered == "String get()" || rendered == "T get()", rendered)
+
+        // Direct test where declaring class is unreachable (> 32 superclass hops away)
+        val deepSource = buildString {
+            appendLine("class C0<T> { T get() { null } }")
+            appendLine("class C1 extends C0<String> {}")
+            for (i in 2..36) appendLine("class C$i extends C${i - 1} {}")
+            appendLine("class DeepLeaf<T> extends C36 {}")
+            appendLine("class DeepUse { void run(DeepLeaf<Integer> leaf) {} }")
+        }
+        val deepModule = parse(deepSource, "DeepChain.groovy")
+        val c0Get = deepModule.classes.single { it.name == "C0" }.methods.single { it.name == "get" }
+        val deepLeaf = deepModule.classes.single { it.name == "DeepUse" }
+            .methods.single { it.name == "run" }.parameters[0].type
+        assertEquals("T get()", formatSubstitutedMethodSignature(c0Get, deepLeaf))
     }
 }

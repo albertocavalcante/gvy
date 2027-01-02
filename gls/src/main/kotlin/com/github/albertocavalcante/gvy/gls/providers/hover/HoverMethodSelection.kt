@@ -3,6 +3,7 @@
 
 package com.github.albertocavalcante.gvy.gls.providers.hover
 
+import com.github.albertocavalcante.gvy.semantics.native.effectiveCallArgumentType
 import org.codehaus.groovy.ast.ClassHelper
 import org.codehaus.groovy.ast.ClassNode
 import org.codehaus.groovy.ast.MethodNode
@@ -15,7 +16,9 @@ import org.codehaus.groovy.transform.stc.StaticTypeCheckingSupport
 internal object HoverMethodSelection {
     fun select(receiver: ClassNode, methods: List<MethodNode>, arguments: List<Expression>): List<MethodNode> {
         // Dynamic and spread arguments cannot establish a unique target from their static AST types.
-        if (arguments.any { it is SpreadExpression || ClassHelper.isDynamicTyped(it.type) }) return emptyList()
+        if (arguments.any { it is SpreadExpression || ClassHelper.isDynamicTyped(effectiveCallArgumentType(it)) }) {
+            return emptyList()
+        }
         val variants = methods.flatMap { original ->
             parameterVariants(original.parameters).map { parameters ->
                 val method = MethodNode(
@@ -37,7 +40,7 @@ internal object HoverMethodSelection {
         val selected = StaticTypeCheckingSupport.chooseBestMethod(
             receiver,
             variants.map { it.first },
-            *arguments.map { it.type }.toTypedArray(),
+            *arguments.map(::effectiveCallArgumentType).toTypedArray(),
         )
         return selected.mapNotNull { method -> variants.find { it.first === method }?.second }.distinct()
     }
